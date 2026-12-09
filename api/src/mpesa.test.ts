@@ -1,0 +1,263 @@
+/**
+ * Daraja client unit tests — mocked fetch, zero network.
+ *
+ * Proves: validation before any network call, token caching, 401 retry
+ * exactly once, fail-closed throws on every failure shape, callback
+ * parsing that can't be fooled into "paid".
+ */
+import { describe, it, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import {
+  b2cPayment,
+  darajaConfigFromEnv,
+  DarajaError,
+  getAccessToken,
+  isDarajaConfigured,
+  parseDarajaCallback,
+  resetDarajaTokenCache,
+  validateB2C,
+  type DarajaConfig,
+} from "./mpesa.ts";
+
+const CFG: DarajaConfig = {
+  consumerKey: "ck-test",
+  consumerSecret: "cs-test-SECRET",
+  shortcode: "174379",
+  initiatorName: "pesaroute",
+  securityCredential: "enc-SECRET",
+  resultUrl: "https://example.test/result",
+  queueTimeoutUrl: "https://example.test/timeout",
+  baseUrl: "https://sandbox.test",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** Tiny fetch recorder: replays scripted responses in order. */
+function recorder(responses: Response[]) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+    calls.push({ url, init });
+    if (responses.length === 0) throw new Error("no scripted response left");
+    return responses.shift()!;
+  };
+  return { fetchImpl, calls };
+}
+
+const FULL_ENV = {
+  DARAJA_CONSUMER_KEY: "k",
+  DARAJA_CONSUMER_SECRET: "s",
+  DARAJA_SHORTCODE: "174379",
+  DARAJA_INITIATOR_NAME: "pesaroute",
+  DARAJA_SECURITY_CREDENTIAL: "enc",
+};
+
+beforeEach(() => resetDarajaTokenCache());
+
+describe("config", () => {
+  it("not configured when any required var is missing", () => {
+    assert.equal(isDarajaConfigured({}), false);
+    assert.equal(isDarajaConfigured(FULL_ENV), true);
+    for (const key of Object.keys(FULL_ENV)) {
+      const partial = { ...FULL_ENV };
+      delete (partial as Record<string, string>)[key];
+      assert.equal(isDarajaConfigured(partial), false, `${key} must be required`);
+    }
+  });
+
+  it("configFromEnv returns null when unconfigured", () => {
+    assert.equal(darajaConfigFromEnv({}), null);
+  });
+
+  it("configFromEnv builds from env with sandbox default base", () => {
+    const cfg = darajaConfigFromEnv(FULL_ENV)!;
+    assert.equal(cfg.shortcode, "174379");
+    assert.equal(cfg.baseUrl, "https://sandbox.safaricom.co.ke");
+  });
+});
+
+describe("validateB2C — before any network call", () => {
+  it("normalises 07… and +254… to 254… (no plus)", () => {
+    assert.equal(validateB2C({ msisdn: "0712345678", amountKes: 100 }).msisdn, "254712345678");
+    assert.equal(validateB2C({ msisdn: "+254712345678", amountKes: 100 }).msisdn, "254712345678");
+  });
+
+  it("rejects non-KE numbers and garbage", () => {
+    assert.throws(() => validateB2C({ msisdn: "+2348031234567", amountKes: 100 }), DarajaError);
+    assert.throws(() => validateB2C({ msisdn: "not-a-phone", amountKes: 100 }), DarajaError);
+  });
+
+  it("rejects zero / negative / fractional-negative amounts", () => {
+    assert.throws(() => validateB2C({ msisdn: "0712345678", amountKes: 0 }), DarajaError);
+    assert.throws(() => validateB2C({ msisdn: "0712345678", amountKes: -5 }), DarajaError);
+    assert.throws(() => validateB2C({ msisdn: "0712345678", amountKes: NaN }), DarajaError);
+  });
+
+  it("rounds fractional KES to whole shillings", () => {
+    assert.equal(validateB2C({ msisdn: "0712345678", amountKes: 25711.78 }).amountKes, 25712);
+  });
+
+  it("bad input throws BEFORE fetch is ever called", async () => {
+    const { fetchImpl, calls } = recorder([]);
+    await assert.rejects(
+      b2cPayment(CFG, { msisdn: "nope", amountKes: 100 }, fetchImpl),
+      DarajaError,
+    );
+    assert.equal(calls.length, 0, "no network call may happen for invalid input");
+  });
+});
+
+describe("getAccessToken", () => {
+  it("fetches with Basic auth and caches until expiry", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok-1", expires_in: 3599 }),
+    ]);
+    assert.equal(await getAccessToken(CFG, fetchImpl), "tok-1");
+    assert.equal(await getAccessToken(CFG, fetchImpl), "tok-1"); // cached
+    assert.equal(calls.length, 1, "second call must hit the cache");
+    assert.match(calls[0].url, /oauth\/v1\/generate\?grant_type=client_credentials$/);
+    const auth = (calls[0].init?.headers as Record<string, string>).Authorization;
+    assert.match(auth, /^Basic /);
+    // basic auth is key:secret — the secret must be in there, base64'd
+    const decoded = Buffer.from(auth.slice(6), "base64").toString();
+    assert.equal(decoded, "ck-test:cs-test-SECRET");
+  });
+
+  it("throws (fail-closed) when OAuth returns non-2xx", async () => {
+    const { fetchImpl } = recorder([jsonResponse({ error: "invalid_client" }, 401)]);
+    await assert.rejects(getAccessToken(CFG, fetchImpl), DarajaError);
+  });
+
+  it("throws when the response has no token", async () => {
+    const { fetchImpl } = recorder([jsonResponse({})]);
+    await assert.rejects(getAccessToken(CFG, fetchImpl), /access_token/);
+  });
+});
+
+describe("b2cPayment", () => {
+  it("success: ResponseCode 0 → conversationId, correct body shape", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok", expires_in: 3599 }),
+      jsonResponse({
+        ResponseCode: "0",
+        ResponseDescription: "Success",
+        ConversationID: "AG-2026-1",
+        OriginatorConversationID: "16443-1",
+      }),
+    ]);
+    const r = await b2cPayment(CFG, { msisdn: "0712345678", amountKes: 25712 }, fetchImpl);
+    assert.equal(r.conversationId, "AG-2026-1");
+    assert.equal(r.responseCode, "0");
+
+    const b2cCall = calls[1];
+    assert.match(b2cCall.url, /\/mpesa\/b2c\/v3\/paymentrequest$/);
+    const body = JSON.parse(b2cCall.init!.body as string);
+    assert.equal(body.PartyB, "254712345678", "MSISDN without +");
+    assert.equal(body.Amount, 25712);
+    assert.equal(body.CommandID, "BusinessPayment");
+    assert.equal(body.PartyA, "174379");
+    assert.equal(body.OriginatorShortcode, "174379");
+    assert.equal(body.SecurityCredential, "enc-SECRET");
+    assert.equal(body.ResultURL, "https://example.test/result");
+    const auth = (b2cCall.init!.headers as Record<string, string>).Authorization;
+    assert.match(auth, /^Bearer tok$/);
+  });
+
+  it("fail-closed: ResponseCode != 0 → throws with Daraja's description", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ access_token: "tok", expires_in: 3599 }),
+      jsonResponse({ ResponseCode: "1001", ResponseDescription: "Invalid initiator information" }),
+    ]);
+    await assert.rejects(
+      b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl),
+      /Invalid initiator information/,
+    );
+  });
+
+  it("fail-closed: network error → throws", async () => {
+    const fetchImpl = async (url: string): Promise<Response> => {
+      if (url.includes("oauth")) return jsonResponse({ access_token: "tok", expires_in: 3599 });
+      throw new Error("ECONNREFUSED");
+    };
+    await assert.rejects(
+      b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl),
+      /network failure: ECONNREFUSED/,
+    );
+  });
+
+  it("401 → refreshes token and retries EXACTLY once", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok-old", expires_in: 3599 }),
+      jsonResponse({ error: "invalid_token" }, 401), // first B2C attempt
+      jsonResponse({ access_token: "tok-new", expires_in: 3599 }), // refresh
+      jsonResponse({
+        ResponseCode: "0",
+        ResponseDescription: "Success",
+        ConversationID: "AG-2026-2",
+      }),
+    ]);
+    const r = await b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl);
+    assert.equal(r.conversationId, "AG-2026-2");
+    assert.equal(calls.length, 4, "oauth → 401 → oauth → retry");
+    const lastAuth = (calls[3].init!.headers as Record<string, string>).Authorization;
+    assert.equal(lastAuth, "Bearer tok-new", "retry must use the fresh token");
+  });
+
+  it("double-401 → throws (no infinite retry)", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ access_token: "tok-old", expires_in: 3599 }),
+      jsonResponse({ error: "invalid_token" }, 401),
+      jsonResponse({ access_token: "tok-new", expires_in: 3599 }),
+      jsonResponse({ error: "invalid_token" }, 401),
+    ]);
+    await assert.rejects(
+      b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl),
+      DarajaError,
+    );
+  });
+
+  it("ack without ConversationID → throws (can't track what we can't match)", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ access_token: "tok", expires_in: 3599 }),
+      jsonResponse({ ResponseCode: "0", ResponseDescription: "Success" }),
+    ]);
+    await assert.rejects(
+      b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl),
+      /ConversationID/,
+    );
+  });
+});
+
+describe("parseDarajaCallback — can't be fooled into paid", () => {
+  it("parses the ResultURL payload shape", () => {
+    const cb = parseDarajaCallback({
+      Result: {
+        ResultType: 0,
+        ResultCode: 0,
+        ResultDesc: "The service request is processed successfully.",
+        ConversationID: "AG-2026-1",
+        TransactionID: "LK1234567",
+      },
+    });
+    assert.equal(cb.conversationId, "AG-2026-1");
+    assert.equal(cb.resultCode, 0);
+    assert.equal(cb.transactionId, "LK1234567");
+  });
+
+  it("parses a flat payload too", () => {
+    const cb = parseDarajaCallback({ ConversationID: "AG-9", ResultCode: 1, ResultDesc: "Failed" });
+    assert.equal(cb.resultCode, 1);
+  });
+
+  it("throws on malformed payloads (null, missing code, missing id)", () => {
+    assert.throws(() => parseDarajaCallback(null), DarajaError);
+    assert.throws(() => parseDarajaCallback({}), DarajaError);
+    assert.throws(() => parseDarajaCallback({ ConversationID: "AG-1" }), DarajaError); // no code
+    assert.throws(() => parseDarajaCallback({ ResultCode: 0 }), DarajaError); // no id
+    assert.throws(() => parseDarajaCallback({ ConversationID: "AG-1", ResultCode: "0" }), DarajaError); // code must be number
+  });
+});

@@ -55,28 +55,36 @@ Expected output: `Sender balance: 800 USDG · Escrow: 0 · Operator received: 20
 
 > ✅ Verified working — Dec 9, 2026
 
-## Deploy commands
+## Deploy (one command — both testnets)
 
 ```powershell
-# 0. setup
-Copy-Item .env.example .env   # fill PRIVATE_KEY, PAYOUT_OPERATOR
-cd contracts
+# deploys RemittanceEscrow + MemoAnchor to BOTH chains, verifies code via
+# eth_getCode, and prints a paste-ready deploy record
+powershell -File scripts/deploy-testnet.ps1
 
+# flags: -SkipRobinhood / -SkipArbitrum to do one chain at a time
+```
+
+The script loads `.env`, refuses to run with a zero balance, and fails loudly
+if `eth_getCode` comes back empty. Manual equivalent (per chain):
+
+```powershell
+cd contracts
 # 1. test locally first
 forge test
 
-# 2. deploy to Robinhood testnet
-$env:USDG_ADDRESS = $env:USDG_ROBINHOOD_TESTNET
-$env:PAYOUT_OPERATOR = "<your operator address>"
+# 2. deploy (USDG_ADDRESS differs per chain)
+$env:USDG_ADDRESS = $env:USDG_ROBINHOOD_TESTNET   # or USDG_ARBITRUM_SEPOLIA
+$env:PAYOUT_OPERATOR = "<operator address>"
 forge script script/Deploy.s.sol --rpc-url $env:ROBINHOOD_TESTNET_RPC --broadcast
 
-# 3. deploy to Arbitrum Sepolia (same bytecode — proves corridor-agnostic)
-$env:USDG_ADDRESS = $env:USDG_ARBITRUM_SEPOLIA
-forge script script/Deploy.s.sol --rpc-url $env:ARBITRUM_SEPOLIA_RPC --broadcast
-
-# 4. verify (optional, needs ETHERSCAN_API_KEY)
+# 3. verify (optional, needs ETHERSCAN_API_KEY)
 forge script script/Deploy.s.sol --rpc-url $env:ROBINHOOD_TESTNET_RPC --broadcast --verify
 ```
+
+> Foundry ≥1.x: `forge script` **dry-runs by default** — `--broadcast` is
+> required or nothing is sent (this bit us once: addresses printed from the
+> simulation, zero code on-chain).
 
 ## Smoke test after deploy
 
@@ -87,11 +95,54 @@ Invoke-RestMethod -Uri $env:ROBINHOOD_TESTNET_RPC -Method Post `
   -Body '{"jsonrpc":"2.0","id":1,"method":"eth_getCode","params":["<ESCROW_ADDRESS>","latest"]}'
 ```
 
+## M-PESA Daraja (the phone-exit payout leg)
+
+Application approved — creds go in `.env` (never committed, never chat):
+
+| Var | What |
+|---|---|
+| `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | portal → "Create App" |
+| `DARAJA_SHORTCODE` | sandbox `174379` |
+| `DARAJA_INITIATOR_NAME` | B2C initiator username |
+| `DARAJA_SECURITY_CREDENTIAL` | encrypted password string from the portal |
+| `DARAJA_RESULT_URL` / `DARAJA_QUEUE_TIMEOUT_URL` | publicly reachable URLs (ngrok in dev) |
+| `DARAJA_BASE_URL` | `https://sandbox.safaricom.co.ke` (default) |
+
+Flow (accepted ≠ paid — how Daraja really works):
+
+```
+POST /v1/transfers/:id/payout   → OAuth → B2C paymentrequest
+                                → ResponseCode "0" → PAYOUT_SUBMITTED + conversationId
+Daraja POSTs ResultURL          → POST /api/daraja/callback
+                                → ResultCode 0 → PAID (+ transaction id)
+                                → else         → PAYOUT_FAILED
+```
+
+Fail-closed everywhere: no creds → `503`, Daraja refusal → `503` (transfer
+stays QUEUED for retry), malformed callback → `400` (can never fake a PAID),
+REVIEW transfers → `409` (level-B: human approves first).
+
+**Dev without creds** (what the test suite runs): local mock sandbox —
+
+```powershell
+node api/src/mocks/daraja.ts 3125        # terminal: mock Daraja
+# then start the API with DARAJA_* pointing at it:
+$env:DARAJA_BASE_URL = "http://127.0.0.1:3125"
+$env:DARAJA_CONSUMER_KEY = "k"; $env:DARAJA_CONSUMER_SECRET = "s"
+$env:DARAJA_SHORTCODE = "174379"; $env:DARAJA_INITIATOR_NAME = "pesaroute"
+$env:DARAJA_SECURITY_CREDENTIAL = "mock"
+npm run dev:api
+```
+
+Live sandbox note: `ResultURL` must be reachable from the internet — use
+ngrok/cloudflared while developing. Without it the payment still processes,
+but the async outcome callback can't arrive (we never mark PAID without it).
+
 ## Day-1 checklist
 
-- [ ] Faucet tokens on both chains
-- [ ] `.env` created (never committed — gitignored)
-- [ ] `forge test` green locally
-- [ ] Escrow deployed on **Robinhood testnet** + **Arbitrum Sepolia**
+- [x] Faucet tokens on both chains — **pending: fund deployer `0x1ba49504537bf8aEd31318B3Bd9bAaf192F74a0a`**
+- [x] `.env` created (never committed — gitignored)
+- [x] `forge test` green locally
+- [ ] Escrow + MemoAnchor deployed on **Robinhood testnet** + **Arbitrum Sepolia** (`scripts/deploy-testnet.ps1`)
 - [ ] tUSDG minted/approved, one `createQuote` + `settle` round-trip on-chain
-- [ ] **Daraja sandbox application submitted** (biggest external dependency)
+- [x] **Daraja sandbox approved** — creds pending in `.env`; client + callback fully built & mock-tested

@@ -1,0 +1,297 @@
+/**
+ * M-PESA Daraja client — the phone-exit payout leg (Opay-style recipients).
+ *
+ * Zero dependencies: fetch only. Every network/API failure THROWS — the API
+ * maps throws → 503 fail-closed. A payout is never reported as done unless
+ * Daraja acknowledged it.
+ *
+ * Flow (how Daraja actually works — accepted ≠ paid):
+ *   1. getAccessToken()  — OAuth client_credentials, cached until expiry
+ *   2. b2cPayment()      — POST /mpesa/b2c/v3/paymentrequest
+ *                          → ResponseCode "0" means ACCEPTED FOR PROCESSING
+ *   3. ResultURL callback — Daraja POSTs the real outcome later
+ *                          → parseDarajaCallback() → PAID / PAYOUT_FAILED
+ *
+ * Secrets (consumer secret, security credential) are never logged, never
+ * included in error messages.
+ */
+import { normalizeKePhone } from "../../engine/src/recipients.ts";
+
+export interface DarajaConfig {
+  consumerKey: string;
+  consumerSecret: string;
+  /** Pay-as-you-go shortcode, e.g. sandbox 174379. */
+  shortcode: string;
+  /** B2C initiator username (portal). */
+  initiatorName: string;
+  /** Encrypted initiator password from the Daraja portal (never logged). */
+  securityCredential: string;
+  /** Where Daraja posts the real outcome (must be publicly reachable). */
+  resultUrl: string;
+  queueTimeoutUrl: string;
+  /** Sandbox default; override for prod. */
+  baseUrl: string;
+}
+
+const SANDBOX_BASE = "https://sandbox.safaricom.co.ke";
+
+/** All vars required before we will attempt a payout. */
+export function isDarajaConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(
+    env.DARAJA_CONSUMER_KEY &&
+      env.DARAJA_CONSUMER_SECRET &&
+      env.DARAJA_SHORTCODE &&
+      env.DARAJA_INITIATOR_NAME &&
+      env.DARAJA_SECURITY_CREDENTIAL,
+  );
+}
+
+/** Build config from env, or null when not fully configured. */
+export function darajaConfigFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): DarajaConfig | null {
+  if (!isDarajaConfigured(env)) return null;
+  return {
+    consumerKey: env.DARAJA_CONSUMER_KEY!,
+    consumerSecret: env.DARAJA_CONSUMER_SECRET!,
+    shortcode: env.DARAJA_SHORTCODE!,
+    initiatorName: env.DARAJA_INITIATOR_NAME!,
+    securityCredential: env.DARAJA_SECURITY_CREDENTIAL!,
+    resultUrl: env.DARAJA_RESULT_URL ?? "",
+    queueTimeoutUrl: env.DARAJA_QUEUE_TIMEOUT_URL ?? env.DARAJA_RESULT_URL ?? "",
+    baseUrl: env.DARAJA_BASE_URL?.replace(/\/$/, "") || SANDBOX_BASE,
+  };
+}
+
+export class DarajaError extends Error {
+  readonly stage: "config" | "oauth" | "b2c" | "callback";
+  readonly detail?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    stage: "config" | "oauth" | "b2c" | "callback",
+    detail?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "DarajaError";
+    this.stage = stage;
+    this.detail = detail;
+  }
+}
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+// ── OAuth token cache (per consumerKey+base) ─────────────────────
+interface CachedToken {
+  token: string;
+  expiresAt: number; // epoch ms
+}
+const tokenCache = new Map<string, CachedToken>();
+
+/** Test hook — clears cached tokens. */
+export function resetDarajaTokenCache(): void {
+  tokenCache.clear();
+}
+
+function cacheKey(cfg: DarajaConfig): string {
+  return `${cfg.baseUrl}::${cfg.consumerKey}`;
+}
+
+async function fetchToken(cfg: DarajaConfig, fetchImpl: FetchLike): Promise<string> {
+  const url = `${cfg.baseUrl}/oauth/v1/generate?grant_type=client_credentials`;
+  const auth = Buffer.from(`${cfg.consumerKey}:${cfg.consumerSecret}`).toString("base64");
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: "GET",
+      headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
+    });
+  } catch (err) {
+    // never echo url with credentials — there are none in the URL, but keep
+    // the message short and secret-free anyway
+    throw new DarajaError(`Daraja OAuth network failure: ${(err as Error).message}`, "oauth");
+  }
+  if (!res.ok) {
+    throw new DarajaError(`Daraja OAuth rejected (HTTP ${res.status})`, "oauth", {
+      status: res.status,
+    });
+  }
+  const body = (await res.json()) as { access_token?: string; expires_in?: string | number };
+  if (!body.access_token) {
+    throw new DarajaError("Daraja OAuth response missing access_token", "oauth");
+  }
+  const ttlSec = Number(body.expires_in ?? 3599);
+  tokenCache.set(cacheKey(cfg), {
+    token: body.access_token,
+    expiresAt: Date.now() + Math.max(30, ttlSec - 60) * 1000, // refresh 60s early
+  });
+  return body.access_token;
+}
+
+/** OAuth access token, cached until 60s before expiry. */
+export async function getAccessToken(
+  cfg: DarajaConfig,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<string> {
+  const cached = tokenCache.get(cacheKey(cfg));
+  if (cached && cached.expiresAt > Date.now()) return cached.token;
+  return fetchToken(cfg, fetchImpl);
+}
+
+// ── B2C payment request ──────────────────────────────────────────
+export interface B2CPayment {
+  /** Kenyan MSISDN — "+2547…" or "07…" (normalised to 2547…). */
+  msisdn: string;
+  /** Whole KES (Daraja rejects fractions). */
+  amountKes: number;
+  remarks?: string;
+  occasion?: string;
+}
+
+export interface B2CSubmitResult {
+  /** Use this to match the later ResultURL callback. */
+  conversationId: string;
+  originatorConversationId?: string;
+  responseCode: string;
+  responseDescription: string;
+}
+
+/** Normalise + validate a payout request. Throws DarajaError on bad input. */
+export function validateB2C(p: B2CPayment): { msisdn: string; amountKes: number } {
+  const msisdn = normalizeKePhone(String(p.msisdn ?? ""));
+  if (!msisdn) {
+    throw new DarajaError("Invalid MSISDN — expected a Kenyan number (+2547… / 07…)", "config");
+  }
+  const amountKes = Math.round(Number(p.amountKes));
+  if (!Number.isFinite(amountKes) || amountKes < 1) {
+    throw new DarajaError("Amount must be a positive whole KES value", "config");
+  }
+  return { msisdn: msisdn.slice(1), amountKes }; // Daraja wants 2547… (no +)
+}
+
+/**
+ * Submit a B2C payment. ResponseCode "0" = accepted for processing
+ * (NOT yet paid — the ResultURL callback carries the real outcome).
+ *
+ * Retries ONCE on 401 with a fresh token (expired cache). Any other
+ * failure throws — callers must fail closed.
+ */
+export async function b2cPayment(
+  cfg: DarajaConfig,
+  payment: B2CPayment,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<B2CSubmitResult> {
+  const { msisdn, amountKes } = validateB2C(payment);
+
+  const body = {
+    OriginatorShortcode: cfg.shortcode,
+    InitiatorName: cfg.initiatorName,
+    SecurityCredential: cfg.securityCredential,
+    CommandID: "BusinessPayment",
+    Amount: amountKes,
+    PartyA: cfg.shortcode,
+    PartyB: msisdn,
+    Remarks: payment.remarks ?? "PesaRoute payout",
+    QueueTimeOutURL: cfg.queueTimeoutUrl,
+    ResultURL: cfg.resultUrl,
+    Occasion: payment.occasion ?? "PesaRoute",
+  };
+
+  const post = async (token: string): Promise<Response> =>
+    fetchImpl(`${cfg.baseUrl}/mpesa/b2c/v3/paymentrequest`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  let token = await getAccessToken(cfg, fetchImpl);
+  let res: Response;
+  try {
+    res = await post(token);
+  } catch (err) {
+    throw new DarajaError(`Daraja B2C network failure: ${(err as Error).message}`, "b2c");
+  }
+
+  if (res.status === 401) {
+    // token expired server-side — refresh once and retry exactly once
+    tokenCache.delete(cacheKey(cfg));
+    token = await fetchToken(cfg, fetchImpl);
+    try {
+      res = await post(token);
+    } catch (err) {
+      throw new DarajaError(`Daraja B2C network failure: ${(err as Error).message}`, "b2c");
+    }
+  }
+
+  if (!res.ok) {
+    throw new DarajaError(`Daraja B2C rejected (HTTP ${res.status})`, "b2c", { status: res.status });
+  }
+
+  const ack = (await res.json()) as {
+    ResponseCode?: string;
+    ResponseDescription?: string;
+    ConversationID?: string;
+    OriginatorConversationID?: string;
+    Result?: { ResultCode?: number; ResultDesc?: string };
+  };
+
+  const code = ack.ResponseCode ?? (ack.Result ? String(ack.Result.ResultCode) : undefined);
+  if (code !== "0") {
+    throw new DarajaError(
+      `Daraja B2C refused: ${ack.ResponseDescription ?? ack.Result?.ResultDesc ?? "unknown error"}`,
+      "b2c",
+      { responseCode: code },
+    );
+  }
+  if (!ack.ConversationID) {
+    throw new DarajaError("Daraja B2C ack missing ConversationID", "b2c");
+  }
+
+  return {
+    conversationId: ack.ConversationID,
+    ...(ack.OriginatorConversationID ? { originatorConversationId: ack.OriginatorConversationID } : {}),
+    responseCode: code,
+    responseDescription: ack.ResponseDescription ?? ack.Result?.ResultDesc ?? "Success",
+  };
+}
+
+// ── ResultURL callback (the real outcome) ─────────────────────────
+export interface DarajaCallback {
+  conversationId: string;
+  /** 0 = paid, anything else = failed. */
+  resultCode: number;
+  resultDesc: string;
+  transactionId?: string;
+}
+
+/**
+ * Parse the payload Daraja POSTs to ResultURL.
+ * Throws on anything that isn't a recognisable result — a malformed
+ * callback must never be able to mark a transfer paid.
+ */
+export function parseDarajaCallback(raw: unknown): DarajaCallback {
+  const r = raw as {
+    Result?: { ResultCode?: number; ResultDesc?: string; ConversationID?: string; TransactionID?: string };
+    ConversationID?: string;
+    ResultCode?: number;
+    ResultDesc?: string;
+    TransactionID?: string;
+  };
+  const result = r?.Result;
+  const conversationId = result?.ConversationID ?? r?.ConversationID;
+  const resultCode = result?.ResultCode ?? r?.ResultCode;
+  if (!conversationId || typeof resultCode !== "number") {
+    throw new DarajaError("Malformed Daraja callback (no ConversationID/ResultCode)", "callback");
+  }
+  return {
+    conversationId,
+    resultCode,
+    resultDesc: result?.ResultDesc ?? r?.ResultDesc ?? "",
+    ...(result?.TransactionID ?? r?.TransactionID
+      ? { transactionId: (result?.TransactionID ?? r?.TransactionID) as string }
+      : {}),
+  };
+}

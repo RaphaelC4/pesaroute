@@ -22,6 +22,7 @@ import type { RiskInput } from "../../engine/src/types.ts";
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
+import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback } from "./mpesa.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PRICE_USDG = 0.5; // price per transfer call, paid in USDG via x402
@@ -57,7 +58,17 @@ const transfers = new Map<
     recipient: string;
     recipientType: "phone" | "wallet";
     amountUsdg: number;
+    /** KES the recipient gets (from the locked route) — what Daraja pays out. */
+    amountOutKes?: number;
     createdAt: number;
+    /** M-PESA payout trail (phone exit only). */
+    mpesa?: {
+      conversationId: string;
+      originatorConversationId?: string;
+      submittedAt: number;
+      transactionId?: string;
+      resultDesc?: string;
+    };
   }
 >();
 
@@ -285,6 +296,7 @@ async function handle(
       recipient: rec.type === "phone" ? rec.msisdn : rec.address,
       recipientType: rec.type,
       amountUsdg: amountNum,
+      amountOutKes: best.amountOutMinor,
       createdAt: Date.now(),
     });
 
@@ -366,6 +378,131 @@ async function handle(
     return json(res, 200, t);
   }
 
+  // ── M-PESA payout (phone exit) ────────────────────────────
+  // Operator-side action: submits Daraja B2C. Not x402-gated — it is our
+  // own disbursement leg, called after the human-approved transfer is
+  // queued. Level-B: REVIEW transfers are refused here (human first).
+  const payoutMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/payout$/);
+  if (req.method === "POST" && payoutMatch) {
+    const id = payoutMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (t.recipientType !== "phone") {
+      return json(res, 409, {
+        error: "wallet_transfer_settles_on_chain",
+        message: "Wallet exits settle on-chain — no M-PESA payout exists for this transfer",
+      });
+    }
+    if (t.status === "REVIEW") {
+      return json(res, 409, {
+        error: "manual_review_required",
+        message: "Risk verdict is REVIEW — level-B: a human must approve before payout",
+      });
+    }
+    if (t.status !== "QUEUED") {
+      return json(res, 409, {
+        error: `transfer is ${t.status}`,
+        message: "Only QUEUED transfers can be paid out",
+      });
+    }
+    const cfg = darajaConfigFromEnv();
+    if (!cfg) {
+      return json(res, 503, {
+        error: "payout_unavailable",
+        failClosed: true,
+        reason: "DARAJA_* not configured (sandbox credentials pending)",
+        message: "Payout refused: M-PESA credentials are not configured",
+      });
+    }
+    if (!t.amountOutKes || t.amountOutKes < 1) {
+      return json(res, 409, { error: "transfer has no KES amount to pay out" });
+    }
+    try {
+      const ack = await b2cPayment(cfg, {
+        msisdn: t.recipient,
+        amountKes: Math.round(t.amountOutKes),
+        remarks: `PesaRoute ${id}`,
+      });
+      transfers.set(id, {
+        ...t,
+        status: "PAYOUT_SUBMITTED",
+        mpesa: {
+          conversationId: ack.conversationId,
+          ...(ack.originatorConversationId
+            ? { originatorConversationId: ack.originatorConversationId }
+            : {}),
+          submittedAt: Date.now(),
+        },
+      });
+      // Accepted ≠ paid: Daraja processes async and reports the real
+      // outcome to ResultURL (POST /api/daraja/callback).
+      return json(res, 200, {
+        transfer_id: id,
+        status: "PAYOUT_SUBMITTED",
+        mpesa: {
+          conversationId: ack.conversationId,
+          responseDescription: ack.responseDescription,
+        },
+        note: "accepted by Daraja — final outcome arrives via ResultURL callback",
+      });
+    } catch (err) {
+      // Fail closed: the transfer stays QUEUED, nothing is marked paid.
+      return json(res, 503, {
+        error: "payout_failed",
+        failClosed: true,
+        reason: (err as Error).message,
+        message: "Payout refused — transfer remains QUEUED",
+      });
+    }
+  }
+
+  // ── Daraja ResultURL callback (the real payout outcome) ───
+  // Unauthenticated by design (Daraja posts from their IPs); in production
+  // restrict by source IP / shared secret — documented limitation.
+  if (req.method === "POST" && url.pathname === "/api/daraja/callback") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    let cb;
+    try {
+      cb = parseDarajaCallback(body);
+    } catch (err) {
+      // A malformed callback must never mark anything paid.
+      return json(res, 400, { error: (err as Error).message });
+    }
+    const entry = [...transfers.values()].find(
+      (t) => t.mpesa?.conversationId === cb.conversationId,
+    );
+    if (!entry) {
+      return json(res, 404, { error: "unknown conversation", conversationId: cb.conversationId });
+    }
+    if (entry.status === "PAID") {
+      return json(res, 200, {
+        Result: { ResultCode: 0, ResultDesc: "already processed" },
+        transfer_id: entry.id,
+        status: "PAID",
+      });
+    }
+    const paid = cb.resultCode === 0;
+    transfers.set(entry.id, {
+      ...entry,
+      status: paid ? "PAID" : "PAYOUT_FAILED",
+      mpesa: {
+        ...entry.mpesa!,
+        ...(cb.transactionId ? { transactionId: cb.transactionId } : {}),
+        resultDesc: cb.resultDesc,
+      },
+    });
+    return json(res, 200, {
+      Result: { ResultCode: 0, ResultDesc: "accepted" },
+      transfer_id: entry.id,
+      status: paid ? "PAID" : "PAYOUT_FAILED",
+    });
+  }
+
   return json(res, 404, { error: "not found" });
 }
 
@@ -399,5 +536,7 @@ server.listen(PORT, () => {
   console.log(`  GET  /health`);
   console.log(`  GET  /v1/quote?corridor=NGN_KES&amount=200`);
   console.log(`  POST /v1/transfers          (402 → pay → retry)`);
-  console.log(`  GET  /v1/transfers/:id\n`);
+  console.log(`  GET  /v1/transfers/:id`);
+  console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C, phone exits)`);
+  console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)\n`);
 });

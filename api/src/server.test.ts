@@ -257,6 +257,26 @@ describe("api fail-closed (RISK_RPC down)", () => {
     assert.equal(body.evidenceSource, "phone-signals");
     assert.equal(body.recipientType, "phone");
   });
+
+  it("payout without DARAJA creds → 503 fail-closed, transfer stays QUEUED", async () => {
+    // this server has no DARAJA_* vars — the payout leg must refuse
+    const create = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-pay" },
+      body: JSON.stringify({ amountUsdg: 200, recipient: "+254712345678", phoneAgeDays: 800 }),
+    });
+    assert.equal(create.status, 202);
+    const id = (await create.json()).transfer_id;
+
+    const r = await fetch(`${base}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 503, "unconfigured payout must fail closed");
+    const body = await r.json();
+    assert.equal(body.failClosed, true);
+    assert.match(body.reason, /DARAJA/);
+
+    const status = await (await fetch(`${base}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "QUEUED", "nothing may be marked paid without creds");
+  });
 });
 
 // ── Real x402: payment verified against the chain ────────────
@@ -427,5 +447,231 @@ describe("api x402 on-chain payment verification", () => {
     const body = await r.json();
     assert.equal(body.failClosed, true);
     assert.match(body.reason, /failing closed/);
+  });
+});
+
+// ── M-PESA payout leg (Daraja sandbox mock, real HTTP) ──────────
+describe("api M-PESA payout (Daraja mock)", () => {
+  const apiBase = "http://localhost:3126";
+  const DARAJA_BASE = "http://127.0.0.1:3125";
+  let apiProc: any;
+  let mockProc: any;
+
+  async function waitUp(url: string, tries = 50): Promise<void> {
+    for (let i = 0; i < tries; i++) {
+      try {
+        const r = await fetch(url);
+        if (r.status < 500) return;
+      } catch {
+        /* not up yet */
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`service did not start: ${url}`);
+  }
+
+  async function createPhone(recipient: string, extra: Record<string, unknown> = {}) {
+    const r = await fetch(`${apiBase}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": `nonce-${recipient}` },
+      body: JSON.stringify({ amountUsdg: 200, recipient, phoneAgeDays: 800, ...extra }),
+    });
+    assert.equal(r.status, 202, `setup: transfer for ${recipient} must be created`);
+    return (await r.json()).transfer_id as string;
+  }
+
+  before(async () => {
+    const { spawn } = await import("node:child_process");
+    const cwd = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+
+    mockProc = spawn("node", ["src/mocks/daraja.ts", "3125"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    await waitUp(`${DARAJA_BASE}/oauth/v1/generate?grant_type=client_credentials`);
+
+    apiProc = spawn("node", ["src/server.ts"], {
+      cwd,
+      env: {
+        ...process.env,
+        PORT: "3126",
+        PAY_TO_ADDRESS: "0xTestTreasury",
+        DARAJA_CONSUMER_KEY: "mock-key",
+        DARAJA_CONSUMER_SECRET: "mock-secret",
+        DARAJA_SHORTCODE: "174379",
+        DARAJA_INITIATOR_NAME: "pesaroute",
+        DARAJA_SECURITY_CREDENTIAL: "mock-encrypted",
+        DARAJA_BASE_URL: DARAJA_BASE,
+        DARAJA_RESULT_URL: "https://example.test/result",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await waitUp(`${apiBase}/health`);
+  });
+
+  after(() => {
+    apiProc?.kill();
+    mockProc?.kill();
+  });
+
+  it("phone transfer → payout → 200 PAYOUT_SUBMITTED (Daraja ack), not PAID yet", async () => {
+    const id = await createPhone("+254712345678");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    // accepted ≠ paid: Daraja processes async and reports via ResultURL
+    assert.equal(body.status, "PAYOUT_SUBMITTED");
+    assert.match(body.mpesa.conversationId, /^AG-MOCK-\d+$/);
+    assert.match(body.note, /ResultURL callback/);
+
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "PAYOUT_SUBMITTED");
+    assert.equal(status.mpesa.conversationId, body.mpesa.conversationId);
+    assert.ok(status.amountOutKes > 0, "KES amount must be stored for the payout");
+  });
+
+  it("local-format recipient is normalised before the B2C call", async () => {
+    const id = await createPhone("0799887766"); // local format
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 200);
+    // mock rejects any PartyB that isn't 254[17]xxxxxxxx — reaching
+    // PAYOUT_SUBMITTED proves the MSISDN was normalised correctly
+    const body = await r.json();
+    assert.equal(body.status, "PAYOUT_SUBMITTED");
+  });
+
+  it("ResultURL callback (ResultCode 0) → PAID with transaction id", async () => {
+    const id = await createPhone("+254711122233");
+    const payout = await (await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" })).json();
+    const cid = payout.mpesa.conversationId;
+
+    const cb = await fetch(`${apiBase}/api/daraja/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        Result: {
+          ResultType: 0,
+          ResultCode: 0,
+          ResultDesc: "The service request is processed successfully.",
+          ConversationID: cid,
+          TransactionID: "LK1234567",
+        },
+      }),
+    });
+    assert.equal(cb.status, 200);
+    assert.equal((await cb.json()).status, "PAID");
+
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "PAID");
+    assert.equal(status.mpesa.transactionId, "LK1234567");
+  });
+
+  it("replaying the same callback is idempotent (stays PAID)", async () => {
+    const id = await createPhone("+254733344455");
+    const payout = await (await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" })).json();
+    const body = JSON.stringify({
+      Result: { ResultCode: 0, ResultDesc: "ok", ConversationID: payout.mpesa.conversationId },
+    });
+    const post = () =>
+      fetch(`${apiBase}/api/daraja/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+    assert.equal((await (await post()).json()).status, "PAID");
+    assert.equal((await (await post()).json()).status, "PAID"); // again
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "PAID");
+  });
+
+  it("failure callback (ResultCode != 0) → PAYOUT_FAILED, never PAID", async () => {
+    const id = await createPhone("+254755566677");
+    const payout = await (await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" })).json();
+    const cb = await fetch(`${apiBase}/api/daraja/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        Result: { ResultCode: 1032, ResultDesc: "Recipient not found", ConversationID: payout.mpesa.conversationId },
+      }),
+    });
+    assert.equal((await cb.json()).status, "PAYOUT_FAILED");
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "PAYOUT_FAILED");
+    assert.match(status.mpesa.resultDesc, /Recipient not found/);
+  });
+
+  it("malformed callback → 400, transfer untouched (can't be fooled into paid)", async () => {
+    const id = await createPhone("+254766677788");
+    const payout = await (await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" })).json();
+
+    const bad1 = await fetch(`${apiBase}/api/daraja/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hello: "world" }),
+    });
+    assert.equal(bad1.status, 400);
+
+    const bad2 = await fetch(`${apiBase}/api/daraja/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ Result: { ResultCode: "0", ConversationID: payout.mpesa.conversationId } }),
+    });
+    assert.equal(bad2.status, 400, "string ResultCode must not parse");
+
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "PAYOUT_SUBMITTED", "bad callbacks must not change state");
+  });
+
+  it("callback for unknown conversation → 404", async () => {
+    const r = await fetch(`${apiBase}/api/daraja/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ Result: { ResultCode: 0, ConversationID: "AG-DOES-NOT-EXIST" } }),
+    });
+    assert.equal(r.status, 404);
+  });
+
+  it("Daraja refusal (1032 recipient not found) → 503 fail-closed, stays QUEUED", async () => {
+    // mock refuses this exact MSISDN, like the real API would
+    const id = await createPhone("+254700000066");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 503, "refused payout must fail closed");
+    const body = await r.json();
+    assert.equal(body.failClosed, true);
+    assert.match(body.reason, /Recipient not found/);
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "QUEUED", "transfer must stay payable for a retry");
+  });
+
+  it("wallet transfer → 409 (settles on-chain, no M-PESA leg)", async () => {
+    const create = await fetch(`${apiBase}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-wallet" },
+      body: JSON.stringify({
+        amountUsdg: 200,
+        recipient: "0x2222222222222222222222222222222222222222",
+        addressAgeDays: 800,
+        priorTxCount: 42,
+      }),
+    });
+    assert.equal(create.status, 202);
+    const id = (await create.json()).transfer_id;
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 409);
+    const body = await r.json();
+    assert.equal(body.error, "wallet_transfer_settles_on_chain");
+  });
+
+  it("REVIEW transfer → 409 manual_review_required (level-B: human first)", async () => {
+    const id = await createPhone("+254777788899", { phoneAgeDays: 3, amountUsdg: 2000 });
+    const status0 = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status0.status, "REVIEW", "setup: high-value new SIM must land in REVIEW");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 409);
+    const body = await r.json();
+    assert.equal(body.error, "manual_review_required");
+    assert.match(body.message, /human must approve/);
+  });
+
+  it("payout of unknown transfer → 404", async () => {
+    const r = await fetch(`${apiBase}/v1/transfers/no-such-id/payout`, { method: "POST" });
+    assert.equal(r.status, 404);
   });
 });

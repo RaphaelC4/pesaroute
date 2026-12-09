@@ -12,7 +12,7 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **150 tests green** — routing, fraud scoring, recipients, x402 payment verification, receipts, contracts | 1 min |
+| `npm test` | **182 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA payout, receipts, contracts | 1 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
 | `cd agent && node src/index.ts` | agent quotes → risk-checks (chain reads for wallets, SIM signals for phones) → prepares → *"user signs once"* | 10 s |
 | `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.5 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
@@ -85,7 +85,7 @@ POST /v1/transfers   recipient = "+2547…" (M-PESA) or "0x…" (wallet)
 | Quote gas evidence | **Real** `eth_gasPrice` when `QUOTE_RPC` set — labelled offline otherwise | `Quote.evidence` |
 | Receipt integrity | **Real** — canonical JSON → SHA-256 → anchored on-chain, re-verifiable | `MemoAnchor` |
 | FX rate, venue liquidity | **Modelled** — labelled `reference-rate` / `venue-model` in every quote | honesty by design |
-| M-PESA disbursement | **Sandbox pending** — Daraja access applied for (biggest external dep) | [docs/TESTNET.md](docs/TESTNET.md) |
+| M-PESA disbursement | **Built & mock-tested** — Daraja OAuth + B2C + ResultURL callback, fail-closed; flips live when sandbox creds arrive | `api/src/mpesa.ts` |
 
 ## Why this wins
 
@@ -104,7 +104,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **150 tests**: 63 engine + 66 API + 21 contracts — `npm test`
+- **182 tests**: 63 engine + 98 API + 21 contracts — `npm test`
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
 - **Anchoring e2e**: API receipt → SHA-256 → `forge script AnchorMemos` → `cast call isAnchored` → `true`
 - **Crash-proof**: hostile input can't kill the server (proven in the suite)
@@ -123,7 +123,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 150 tests — engine + api + contracts
+npm test                # 182 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:api         # API on :3000 → 402 → pay → 202
 ```

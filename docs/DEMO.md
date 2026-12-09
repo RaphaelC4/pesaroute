@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 150 green
+npm test                     # confirm 182 green
 anvil --silent               # terminal 1 — local chain
 npm run dev:api              # terminal 2 — API on :3000
 ```
@@ -57,6 +57,27 @@ curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
 > "Other apps pay for this API in USDG — x402. The server doesn't trust the
 > header: it reads the transaction receipt, checks the token, the treasury,
 > the amount, and burns the hash so it can't be replayed."
+
+## Beat 3b — the money lands (15s)
+
+```bash
+# phone transfer above → payout via Daraja B2C
+# (dev setup: start the local Daraja mock + set DARAJA_* — docs/TESTNET.md § Daraja)
+curl -s -X POST localhost:3000/v1/transfers/<transfer-id>/payout | head -20
+# → status: PAYOUT_SUBMITTED, conversationId: AG-MOCK-1   (accepted ≠ paid)
+
+# Daraja posts the real outcome to ResultURL — simulate it:
+curl -s -X POST localhost:3000/api/daraja/callback \
+  -H "Content-Type: application/json" \
+  -d '{"Result":{"ResultCode":0,"ResultDesc":"ok","ConversationID":"AG-MOCK-1","TransactionID":"LK1234567"}}'
+# → status: PAID
+
+curl -s localhost:3000/v1/transfers/<transfer-id> | head -20   # PAID + M-PESA tx id
+```
+
+> "Accepted by M-PESA isn't paid — we wait for the callback that says so.
+> No callback, no 'PAID'. The scorer's verdict, the payout state, the
+> receipt: nothing gets marked done on a guess."
 
 ## Beat 4 — Break it (20s)
 

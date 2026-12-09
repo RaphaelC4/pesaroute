@@ -5,6 +5,7 @@ defence that stops it. One command runs the whole matrix:
 
 ```bash
 cd api && node --test src/breakit.test.ts   # 24/24 defended
+cd api && node --test                       # 98 — full API matrix incl. payout legs
 ```
 
 The suite boots **one API server wired to one mock chain**
@@ -75,6 +76,17 @@ full picture.
 | 32 | Brand-new SIM + $2,000 + velocity burst | `high_value_new_phone` + velocity (combined 80) | `403` |
 | 33 | Reuse a wallet payment for a phone transfer | Single-use tx hash holds across recipient types | `402 replay` |
 | 34 | Phone payout while the risk chain is dead | Phone signals need no chain — proceeds on `phone-signals` | `202` (wallet would be `503`) |
+
+## M-PESA payout attacks (Daraja leg)
+
+| # | Attack | Defence | Result |
+|---|--------|---------|--------|
+| 35 | Payout with no Daraja creds configured | `isDarajaConfigured` gate before any call | `503 failClosed`, stays QUEUED |
+| 36 | Payout a REVIEW transfer (skip the human) | Level-B gate — only QUEUED is payable | `409 manual_review_required` |
+| 37 | Forge a ResultURL callback (malformed / string code) | `parseDarajaCallback` shape check — numeric `ResultCode` + known `ConversationID` | `400`, state unchanged |
+| 38 | Payout a wallet transfer (no M-PESA leg exists) | `recipientType !== "phone"` guard | `409 settles_on_chain` |
+| 39 | Daraja refuses (e.g. 1032 recipient not found) | Fail-closed — never mark paid on a refusal | `503`, transfer stays QUEUED |
+| 40 | Replay an already-processed callback | Idempotent: PAID stays PAID, no state churn | `200 already processed` |
 
 ## Known, documented limitations (honesty section)
 
