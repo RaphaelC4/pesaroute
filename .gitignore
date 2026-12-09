@@ -22,6 +22,9 @@ contracts/broadcast/
 *.log
 npm-debug.log*
 
+# Runtime data (transfer ledger — regenerate by running the API)
+api/data/*.json
+
 # Editors / OS
 .DS_Store
 Thumbs.db

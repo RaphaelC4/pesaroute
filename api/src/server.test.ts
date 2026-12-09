@@ -90,6 +90,78 @@ describe("api", () => {
     const body = await r.json();
     assert.equal(body.error, "blocked_by_risk_scorer");
   });
+
+  // ── Receipts, ledger, memo verify ────────────────────────────
+
+  let createdId = "";
+  let createdHash = "";
+  let createdReceipt: any = null;
+
+  it("POST /v1/transfers returns a signed-decision receipt", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-receipt" },
+      body: JSON.stringify({
+        amountUsdg: 200,
+        recipient: "0x2222222222222222222222222222222222222222",
+        addressAgeDays: 800,
+        priorTxCount: 42,
+      }),
+    });
+    assert.equal(r.status, 202);
+    const body = await r.json();
+    assert.match(body.receipt.hash, /^0x[0-9a-f]{64}$/);
+    createdId = body.transfer_id;
+    createdHash = body.receipt.hash;
+  });
+
+  it("GET /api/ledger lists the receipt", async () => {
+    const r = await fetch(`${base}/api/ledger`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.ok(body.count >= 1);
+    const entry = body.receipts.find((x: any) => x.id === createdId);
+    assert.ok(entry, "created transfer must be in the ledger");
+    createdReceipt = entry;
+  });
+
+  it("GET /api/memo/:id returns the receipt + its hash", async () => {
+    const r = await fetch(`${base}/api/memo/${createdId}`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.hash, createdHash);
+    assert.equal(body.receipt.id, createdId);
+  });
+
+  it("POST /api/memo/verify → INTEGRITY OK for the untouched receipt", async () => {
+    const r = await fetch(`${base}/api/memo/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receipt: createdReceipt, hash: createdHash }),
+    });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.matches, true);
+    assert.match(body.verdict, /INTEGRITY OK/);
+  });
+
+  it("POST /api/memo/verify → TAMPERED when one field is altered (break-it)", async () => {
+    const tampered = { ...createdReceipt, amountUsdg: 1 };
+    const r = await fetch(`${base}/api/memo/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receipt: tampered, hash: createdHash }),
+    });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.matches, false);
+    assert.match(body.verdict, /TAMPERED/);
+  });
+
+  it("GET /api/memo/unknown → 404", async () => {
+    const r = await fetch(`${base}/api/memo/nope-123`);
+    assert.equal(r.status, 404);
+  });
 });
 
 // ── Fail-closed: RISK_RPC configured but dead → transfer refused ──

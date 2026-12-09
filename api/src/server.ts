@@ -18,6 +18,8 @@ import { assessRisk } from "../../engine/src/risk.ts";
 import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
 import type { RiskInput } from "../../engine/src/types.ts";
+import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
+import { appendReceipt, listReceipts, getReceipt } from "./ledger.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PRICE_USDG = 0.5; // price per transfer call, paid in USDG via x402
@@ -151,13 +153,70 @@ const server = createServer(async (req, res) => {
     });
 
     const best = getQuotes(corridor, Number(amountUsdg)).routes[0];
+    const status = risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED";
+
+    // Signed-decision memo: canonical receipt + SHA-256, anchored on-chain later
+    const receipt: TransferReceipt = {
+      version: 1,
+      id,
+      corridor,
+      amountUsdg: Number(amountUsdg),
+      recipient: String(recipient),
+      route: {
+        id: best.id,
+        label: best.label,
+        totalCostUsdg: best.totalCostUsdg,
+        etaSeconds: best.etaSeconds,
+      },
+      risk: { verdict: risk.verdict, riskScore: risk.riskScore, reasons: risk.reasons },
+      evidenceSource: risk.evidence ? "chain" : "client-supplied",
+      status,
+      createdAt: Date.now(),
+    };
+    const memoHash = receiptHash(receipt);
+    appendReceipt(receipt, memoHash);
+
+    transfers.set(id, { ...transfers.get(id)!, status });
+
     return json(res, 202, {
       transfer_id: id,
-      status: transfers.get(id)!.status,
+      status,
       route: best,
       risk,
-      evidenceSource: risk.evidence ? "chain" : "client-supplied",
+      evidenceSource: receipt.evidenceSource,
+      receipt: { hash: `0x${memoHash}`, verify: "POST /api/memo/verify" },
       payment: { charged: `${API_PRICE_USDG} USDG`, nonce: paymentHeader },
+    });
+  }
+
+  // ── Ledger + memos (audit trail) ───────────────────────────
+  if (req.method === "GET" && url.pathname === "/api/ledger") {
+    const receipts = listReceipts();
+    return json(res, 200, { count: receipts.length, receipts });
+  }
+
+  const memoMatch = url.pathname.match(/^\/api\/memo\/([\w-]+)$/);
+  if (req.method === "GET" && memoMatch) {
+    const r = getReceipt(memoMatch[1]);
+    if (!r) return json(res, 404, { error: "memo not found" });
+    return json(res, 200, { receipt: r, hash: `0x${receiptHash(r)}` });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/memo/verify") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    const { receipt, hash } = body ?? {};
+    if (!receipt || !hash) {
+      return json(res, 400, { error: "receipt and hash are required" });
+    }
+    const result = verifyReceipt(receipt as TransferReceipt, String(hash));
+    return json(res, 200, {
+      ...result,
+      verdict: result.matches ? "INTEGRITY OK — receipt unchanged" : "TAMPERED — digest mismatch",
     });
   }
 
