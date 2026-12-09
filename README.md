@@ -134,8 +134,12 @@ instead of guessing.
 
 ## Status
 
-✅ Week 1 complete locally: contracts, engine, agent, API, receipts/anchoring,
-real x402 verification, quote evidence, break-it suite — all green.
-⏭ Next: testnet deploy (Robinhood + Arbitrum Sepolia), M-PESA sandbox,
-demo film ([docs/DEMO.md](docs/DEMO.md)).
+✅ **Testnets:** `RemittanceEscrow` + `MemoAnchor` deployed on Robinhood testnet
+(46630) *and* Arbitrum Sepolia (421614), constructor state read back —
+[docs/TESTNET.md](docs/TESTNET.md) for the deploy record.
+✅ Contracts, engine, agent, API, phone-or-wallet recipients, x402 verification,
+M-PESA Daraja payout leg (mock-tested), receipts/anchoring, break-it suite —
+**182 tests green**.
+⏭ Next: tUSDG round-trip on testnet, Daraja sandbox creds → live payout,
+product UI, demo film ([docs/DEMO.md](docs/DEMO.md)).
 See [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the week-by-week plan.

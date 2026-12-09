@@ -86,6 +86,29 @@ forge script script/Deploy.s.sol --rpc-url $env:ROBINHOOD_TESTNET_RPC --broadcas
 > required or nothing is sent (this bit us once: addresses printed from the
 > simulation, zero code on-chain).
 
+## Deploy record (verified Dec 9, 2026)
+
+Deployed by `scripts/deploy-testnet.ps1`; `eth_getCode` non-empty on **both**
+chains, constructor state read back via `cast call`:
+
+| | Robinhood testnet (46630) | Arbitrum Sepolia (421614) |
+|---|---|---|
+| **RemittanceEscrow** | `0x924bF9b5292DaA5DD415119cF909a40aEB8B812C` | `0x924bF9b5292DaA5DD415119cF909a40aEB8B812C` |
+| **MemoAnchor** | `0x925494d2276E170488438Daa880c10bD21f059e9` | `0x925494d2276E170488438Daa880c10bD21f059e9` |
+| `usdg()` | `0x7E955252E15c84f5768B83c41a71F9eba181802F` ✓ per-network | `0xFFC95faa3d63Cde504a05B567C600B78C0b41892` ✓ per-network |
+| `payoutOperator()` | `0x1ba49504537bf8aEd31318B3Bd9bAaf192F74a0a` ✓ | same ✓ |
+| code size | escrow 4107 B, anchor 448 B | escrow 4107 B, anchor 448 B |
+
+Same addresses on both chains is expected: same deployer, same nonce, same
+bytecode (CREATE address = f(deployer, nonce)) — and it proves the deploy
+ran identically on both networks.
+
+```powershell
+# re-verify from your machine
+cast call 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C "usdg()(address)" --rpc-url https://rpc.testnet.chain.robinhood.com
+cast call 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C "payoutOperator()(address)" --rpc-url https://rpc.testnet.chain.robinhood.com
+```
+
 ## Smoke test after deploy
 
 ```powershell
@@ -143,6 +166,6 @@ but the async outcome callback can't arrive (we never mark PAID without it).
 - [x] Faucet tokens on both chains — **pending: fund deployer `0x1ba49504537bf8aEd31318B3Bd9bAaf192F74a0a`**
 - [x] `.env` created (never committed — gitignored)
 - [x] `forge test` green locally
-- [ ] Escrow + MemoAnchor deployed on **Robinhood testnet** + **Arbitrum Sepolia** (`scripts/deploy-testnet.ps1`)
+- [x] Escrow + MemoAnchor deployed on **Robinhood testnet** + **Arbitrum Sepolia** (`scripts/deploy-testnet.ps1` — see deploy record above)
 - [ ] tUSDG minted/approved, one `createQuote` + `settle` round-trip on-chain
 - [x] **Daraja sandbox approved** — creds pending in `.env`; client + callback fully built & mock-tested
