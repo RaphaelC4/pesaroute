@@ -118,6 +118,29 @@ Invoke-RestMethod -Uri $env:ROBINHOOD_TESTNET_RPC -Method Post `
   -Body '{"jsonrpc":"2.0","id":1,"method":"eth_getCode","params":["<ESCROW_ADDRESS>","latest"]}'
 ```
 
+## Round-trip record (verified Dec 9, 2026 — BOTH chains)
+
+Real tUSDG from the Paxos faucet → `approve` → `createQuote` (20 USDG
+escrowed, route `arb_curve` locked, KES amountOut recorded) → `settle`
+(operator release). Post-settle verification on each chain: escrow
+balance `0`, `quoteCount 1`, `quotes(id).settled true`.
+
+Run it yourself: `powershell -File scripts/testnet-roundtrip.ps1`
+
+| Step | Robinhood testnet (46630) | Arbitrum Sepolia (421614) |
+|---|---|---|
+| approve | [`0x943d649b…49808`](https://explorer.testnet.chain.robinhood.com/tx/0x943d649bbb9699a6b01f4453d2dea2e3a54d9b319db12a287b4f78e515849808) | [`0x31c060e0…50720`](https://sepolia.arbiscan.io/tx/0x31c060e0a405940ce716045e7b0fc921bfe4f468015eb7059cab6af187a50720) |
+| createQuote | [`0xcb33ac5c…4343cc`](https://explorer.testnet.chain.robinhood.com/tx/0xcb33ac5c1e795c8b09555ecfafc043a221c3f65d20a6e8a7e7832c09af4343cc) | [`0xf1eb1223…716cf`](https://sepolia.arbiscan.io/tx/0xf1eb12234974ff396e4ef385784b30abd07cf66617d3e0a2dfd60de23b9716cf) |
+| settle | [`0x98172bd1…5b2d9`](https://explorer.testnet.chain.robinhood.com/tx/0x98172bd1ea6e54991772a2fadf338175d5818edbb1e6f2013af64c1cf7b5b2d9) | [`0x9872fc0b…585c9`](https://sepolia.arbiscan.io/tx/0x9872fc0bbcfcac9907f080c215b0e02920aaad90d1a6b71da32a097ab27585c9) |
+
+quoteId (identical on both chains — derived from the quote inputs, so
+the same transfer produces the same id everywhere):
+`0xd1a5285e73def24f393ab4e17e44f314fa727c9252692d2bf65ff21fdf44b8a3`
+(verified via `cast call quotes(bytes32)` on both chains: settled=true)
+
+Balances after: deployer 80 USDG per chain (100 faucet − 20 escrowed + 20
+released by settle), escrow 0.
+
 ## M-PESA Daraja (the phone-exit payout leg)
 
 Application approved — creds go in `.env` (never committed, never chat):
@@ -163,9 +186,9 @@ but the async outcome callback can't arrive (we never mark PAID without it).
 
 ## Day-1 checklist
 
-- [x] Faucet tokens on both chains — **pending: fund deployer `0x1ba49504537bf8aEd31318B3Bd9bAaf192F74a0a`**
+- [x] Faucet tokens on both chains — deployer `0x1ba49504537bf8aEd31318B3Bd9bAaf192F74a0a` funded (100 USDG each)
 - [x] `.env` created (never committed — gitignored)
 - [x] `forge test` green locally
 - [x] Escrow + MemoAnchor deployed on **Robinhood testnet** + **Arbitrum Sepolia** (`scripts/deploy-testnet.ps1` — see deploy record above)
-- [ ] tUSDG minted/approved, one `createQuote` + `settle` round-trip on-chain
+- [x] tUSDG minted/approved, one `createQuote` + `settle` round-trip on-chain — **passed on BOTH chains** (see round-trip record above)
 - [x] **Daraja sandbox approved** — creds pending in `.env`; client + callback fully built & mock-tested
