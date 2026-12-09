@@ -16,6 +16,9 @@ one that wins in week 3. *Never cut the demo. Cut features.*
 | 4–5 | Routing engine: mock liquidity, ranked quotes, unit tests | router returns ranked routes with reasons |
 | 6–7 | Glue script: quote → settle → event emitted. **Demo v0 passes** | end-to-end script succeeds on testnet |
 
+> ✅ **Local equivalent done (Dec 9):** `script/LocalDemo.s.sol` runs the full
+> quote→settle round trip on anvil — sender 800 / escrow 0 / operator 200.
+
 **⚠️ Day 1 external dependency:** M-PESA Daraja sandbox access — apply immediately.
 If not approved by Day 5 → mock the payout with a clean UI and note "sandbox integration ready."
 

@@ -31,6 +31,26 @@ Source: https://docs.paxos.com/guides/stablecoin/usdg/testnet
 3. **tUSDG:** https://faucet.paxos.com/ — or call `mint()` on the Supply Control contract
 4. (If needed) Ethereum Sepolia gas → bridge: https://sepoliafaucet.com/ → https://bridge.arbitrum.io/
 
+## Local round-trip demo (works today, no faucet needed)
+
+Proves the full flow — deploy → mint → approve → createQuote → settle — on a local node:
+
+```powershell
+# terminal 1
+anvil
+
+# terminal 2
+cd contracts
+forge script script/LocalDemo.s.sol --tc LocalDemo --broadcast `
+  --rpc-url http://127.0.0.1:8545 `
+  --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+```
+
+Expected output: `Sender balance: 800 USDG · Escrow: 0 · Operator received: 200 USDG` ✅
+(the anvil key is the public local-dev key — never use it anywhere real)
+
+> ✅ Verified working — Dec 9, 2026
+
 ## Deploy commands
 
 ```powershell

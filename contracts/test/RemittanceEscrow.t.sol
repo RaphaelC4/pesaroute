@@ -2,20 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {RemittanceEscrow} from "../src/RemittanceEscrow.sol";
-
-/// @dev Minimal USDG stand-in for tests.
-contract MockUSDG is ERC20 {
-    constructor() ERC20("Paxos USDG", "USDG") {}
-
-    function mint(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
+import {MockUSDG} from "../src/mocks/MockUSDG.sol";
 
 contract RemittanceEscrowTest is Test {
     MockUSDG internal usdg;
@@ -27,7 +18,7 @@ contract RemittanceEscrowTest is Test {
     address internal recipient = makeAddr("recipient");
 
     bytes32 internal constant ROUTE = keccak256("robinhood->arbitrum->mpesa");
-    uint256 internal constant AMOUNT_IN = 200e18; // 200 USDG
+    uint256 internal constant AMOUNT_IN = 200e6; // 200 USDG (6 decimals, like the real token)
     uint256 internal constant AMOUNT_OUT = 25_600_00; // 25,600.00 KES in minor units
 
     event QuoteCreated(
@@ -46,7 +37,7 @@ contract RemittanceEscrowTest is Test {
         usdg = new MockUSDG();
         escrow = new RemittanceEscrow(IERC20(address(usdg)), operator);
 
-        usdg.mint(sender, 1_000e18);
+        usdg.mint(sender, 1_000e6);
         vm.prank(sender);
         usdg.approve(address(escrow), type(uint256).max);
     }
@@ -62,7 +53,7 @@ contract RemittanceEscrowTest is Test {
         bytes32 id = escrow.createQuote(recipient, AMOUNT_IN, AMOUNT_OUT, ROUTE, 10 minutes);
 
         assertEq(usdg.balanceOf(address(escrow)), AMOUNT_IN, "escrow should hold funds");
-        assertEq(usdg.balanceOf(sender), 800e18, "sender balance should decrease");
+        assertEq(usdg.balanceOf(sender), 800e6, "sender balance should decrease");
 
         (address s, address r, uint256 inAmt, uint256 outAmt,, uint256 expiresAt, bool settled) = escrow.quotes(id);
         assertEq(s, sender);
@@ -158,7 +149,7 @@ contract RemittanceEscrowTest is Test {
         vm.prank(sender);
         escrow.refund(id);
 
-        assertEq(usdg.balanceOf(sender), 1_000e18, "sender made whole");
+        assertEq(usdg.balanceOf(sender), 1_000e6, "sender made whole");
         assertEq(usdg.balanceOf(address(escrow)), 0);
     }
 
