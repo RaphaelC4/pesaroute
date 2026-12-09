@@ -26,7 +26,7 @@ contract RemittanceEscrow is ReentrancyGuard, Pausable, Ownable {
     /// @notice A locked rate quote for one transfer.
     /// @param sender       The payer.
     /// @param recipient    Final beneficiary (M-PESA wallet identity, hashed off-chain).
-    /// @param amountIn     USDG amount escrowed (18 decimals).
+    /// @param amountIn     USDG amount escrowed (raw units — USDG has 6 decimals).
     /// @param amountOut    Destination amount in KES minor units (2 decimals).
     /// @param routeId      Identifier of the chosen route from the routing engine.
     /// @param expiresAt    Unix timestamp after which the quote is refundable.
@@ -105,13 +105,12 @@ contract RemittanceEscrow is ReentrancyGuard, Pausable, Ownable {
     /// @param routeId    Route chosen by the routing engine.
     /// @param ttl        Seconds the quote stays valid (clamped to [60, 1 hour]).
     /// @return quoteId   Unique id of the created quote.
-    function createQuote(
-        address recipient,
-        uint256 amountIn,
-        uint256 amountOut,
-        bytes32 routeId,
-        uint256 ttl
-    ) external nonReentrant whenNotPaused returns (bytes32 quoteId) {
+    function createQuote(address recipient, uint256 amountIn, uint256 amountOut, bytes32 routeId, uint256 ttl)
+        external
+        nonReentrant
+        whenNotPaused
+        returns (bytes32 quoteId)
+    {
         require(recipient != address(0), "RemittanceEscrow: zero recipient");
         require(amountIn > 0, "RemittanceEscrow: zero amount");
         require(amountOut > 0, "RemittanceEscrow: zero payout");

@@ -87,7 +87,7 @@ const server = createServer(async (req, res) => {
               network: "arbitrum-sepolia",
               asset: "USDG",
               payTo: PAY_TO,
-              maxAmountRequired: String(API_PRICE_USDG * 1e18),
+              maxAmountRequired: String(Math.round(API_PRICE_USDG * 1e6)), // USDG = 6 decimals
               resource: "/v1/transfers",
               description: "PesaRoute transfer creation",
               maxTimeoutSeconds: 60,
