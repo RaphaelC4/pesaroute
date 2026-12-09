@@ -13,7 +13,7 @@
  */
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { getQuotes } from "../../engine/src/router.ts";
+import { getQuotes, getQuotesAsync } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
 import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
@@ -36,6 +36,12 @@ const RISK_RPC = process.env.RISK_RPC;
 const PAY_RPC = process.env.PAY_RPC;
 /** USDG token contract on the payment chain — restricts which logs count. */
 const USDG_TOKEN = process.env.USDG_TOKEN;
+/**
+ * When set, /v1/quote reads real eth_gasPrice and labels it in the
+ * response evidence. Dead RPC → 503 fail-closed, never a modelled number
+ * dressed up as a chain read.
+ */
+const QUOTE_RPC = process.env.QUOTE_RPC;
 
 /** Single-use payments: a consumed tx hash can never be replayed. */
 const usedPayments = new Set<string>();
@@ -79,6 +85,22 @@ const server = createServer(async (req, res) => {
     const corridor = (url.searchParams.get("corridor") ?? "NGN_KES") as "NGN_KES";
     const amount = Number(url.searchParams.get("amount"));
     try {
+      if (QUOTE_RPC) {
+        // Live gas evidence — a dead RPC must refuse (fail closed), not
+        // silently return numbers that look like chain reads.
+        const guard = await failClosed("quote gas evidence", () =>
+          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC) }),
+        );
+        if (!guard.ok || !guard.value) {
+          return json(res, 503, {
+            error: "quote_unavailable",
+            failClosed: true,
+            reason: guard.reason,
+            message: "Quote refused: gas evidence could not be read from the chain",
+          });
+        }
+        return json(res, 200, guard.value);
+      }
       return json(res, 200, getQuotes(corridor, amount));
     } catch (err) {
       return json(res, 400, { error: (err as Error).message });

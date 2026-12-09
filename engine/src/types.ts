@@ -21,6 +21,8 @@ export interface RouteOption {
   amountOutMinor: number;
   /** All-in cost in USDG: bridge + slippage + gas + fx spread. */
   totalCostUsdg: number;
+  /** On-chain gas component of the cost (0 when offline — see evidence.gas). */
+  gasCostUsdg: number;
   /** Estimated end-to-end time in seconds. */
   etaSeconds: number;
   /** Whether pre-funded liquidity covers the transfer size. */
@@ -29,12 +31,32 @@ export interface RouteOption {
   liquidityUsdg: number;
 }
 
+/** Where a quoted number came from — honesty labels for judges and auditors. */
+export interface SourceTag {
+  /** e.g. "chain:http://rpc…", "reference-rate", "venue-model", "offline". */
+  source: string;
+  /** When the value was read/computed (ms since epoch). */
+  asOf?: number;
+}
+
+/** Provenance for every input that shaped the quote. */
+export interface QuoteEvidence {
+  /** Gas price used for per-route gas cost. gwei = 0 when offline. */
+  gas: SourceTag & { gwei: number };
+  /** USDG→KES conversion rate applied. */
+  fx: SourceTag & { usdgToKes: number };
+  /** Pre-funded venue liquidity numbers. */
+  liquidity: SourceTag;
+}
+
 /** Ranked quote returned to the agent / API client. */
 export interface Quote {
   corridor: Corridor;
   amountInUsdg: number;
   /** Best route first. */
   routes: RouteOption[];
+  /** Provenance: which numbers were read from the chain vs modelled. */
+  evidence: QuoteEvidence;
 }
 
 /** Result of the fraud scorer. */

@@ -177,6 +177,7 @@ describe("api fail-closed (RISK_RPC down)", () => {
         ...process.env,
         PORT: "3124",
         RISK_RPC: "http://127.0.0.1:9", // dead endpoint on purpose
+        QUOTE_RPC: "http://127.0.0.1:9", // dead endpoint on purpose
         PAY_TO_ADDRESS: "0xTestTreasury",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -221,6 +222,14 @@ describe("api fail-closed (RISK_RPC down)", () => {
     assert.equal(r.status, 503);
     const body = await r.json();
     assert.equal(body.failClosed, true);
+  });
+
+  it("GET /v1/quote refuses when gas evidence can't be read (503)", async () => {
+    const r = await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=200`);
+    assert.equal(r.status, 503, "must not serve a quote dressed up as a chain read");
+    const body = await r.json();
+    assert.equal(body.failClosed, true);
+    assert.match(body.reason, /failing closed/);
   });
 });
 
@@ -267,7 +276,7 @@ describe("api x402 on-chain payment verification", () => {
     const { spawn } = await import("node:child_process");
     const { createServer } = await import("node:http");
 
-    // Mock chain: answers eth_getTransactionReceipt per tx hash
+    // Mock chain: answers eth_getTransactionReceipt per tx hash + eth_gasPrice
     mockRpc = createServer((req, res) => {
       let data = "";
       req.on("data", (c) => (data += c));
@@ -275,10 +284,12 @@ describe("api x402 on-chain payment verification", () => {
         try {
           const { id, method, params } = JSON.parse(data);
           const result =
-            method === "eth_getTransactionReceipt" &&
-            String(params?.[0]).toLowerCase() === VALID_TX
-              ? validReceipt
-              : null;
+            method === "eth_gasPrice"
+              ? "0x3b9aca00" // 1 gwei
+              : method === "eth_getTransactionReceipt" &&
+                  String(params?.[0]).toLowerCase() === VALID_TX
+                ? validReceipt
+                : null;
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
         } catch {
@@ -295,6 +306,7 @@ describe("api x402 on-chain payment verification", () => {
         ...process.env,
         PORT: "3129",
         PAY_RPC: "http://127.0.0.1:3128",
+        QUOTE_RPC: "http://127.0.0.1:3128",
         PAY_TO_ADDRESS: PAY_TO,
         USDG_TOKEN: TOKEN,
       },
@@ -363,6 +375,19 @@ describe("api x402 on-chain payment verification", () => {
     const body = await r.json();
     assert.equal(body.x402.accepts[0].payTo, PAY_TO);
     assert.equal(body.x402.accepts[0].maxAmountRequired, "500000"); // 0.5 USDG, 6 decimals
+  });
+
+  it("GET /v1/quote carries real gas evidence from the chain", async () => {
+    const r = await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=200`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.evidence.gas.gwei, 1); // mock chain says 1 gwei
+    assert.match(body.evidence.gas.source, /chain:http:\/\/127\.0\.0\.1:3128/);
+    assert.ok(
+      body.routes.every((x: any) => x.gasCostUsdg > 0),
+      "live gas must fold into every route's cost",
+    );
+    assert.match(body.evidence.fx.source, /modelled/); // FX is honestly labelled
   });
 
   it("payment RPC dead → 503 fail-closed, never a blind accept", async () => {

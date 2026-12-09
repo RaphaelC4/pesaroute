@@ -1,17 +1,32 @@
 /**
  * Routing engine — picks the cheapest safe path for a corridor.
  *
- * MVP note: liquidity and FX come from mock venues so quotes are instant and
- * deterministic on stage. Swap `venues` for live aggregator/oracle calls later
- * without touching the ranking logic.
+ * Every number in a quote carries provenance (see Quote.evidence):
+ *  - gas:  read from the chain via getQuotesAsync({ rpc }) — or explicitly
+ *          labelled "offline" when no RPC is configured (never implied real)
+ *  - fx:   reference rate (modelled for the demo)
+ *  - liquidity: venue model (pre-funded inventory)
+ *
+ * Swap `venues` for live aggregator/oracle calls later without touching
+ * the ranking logic.
  */
-import type { Corridor, Quote, RouteOption } from "./types.ts";
+import type { Corridor, Quote, QuoteEvidence, RouteOption } from "./types.ts";
+import { getGasPriceWei, type RpcClient } from "./chain.ts";
 
 /** Mock reference rates: 1 USDG → KES. */
 const FX: Record<Corridor, number> = {
   NGN_KES: 129.4,
   GHS_KES: 9.8, // placeholder — Ghana ships post-buildathon
 };
+
+/** Gas units assumed per on-chain hop (ERC-20 transfer + bridge call). */
+export const GAS_PER_HOP = 150_000;
+/**
+ * Assumption used to convert native-token gas into USDG:
+ * the native gas token ≈ $1.00. Stated openly in evidence so nobody
+ * mistakes it for a live FX read.
+ */
+export const NATIVE_USD_ASSUMPTION = 1;
 
 interface Venue {
   id: string;
@@ -63,19 +78,41 @@ function feeFor(venue: Venue, amountUsdg: number): number {
   return fixed + amountUsdg * variablePct;
 }
 
-/**
- * Return every viable route for a corridor, ranked cheapest-first.
- * Routes without liquidity for the requested size are excluded.
- */
-export function getQuotes(corridor: Corridor, amountUsdg: number): Quote {
+/** On-chain hops = every path entry except the fiat exit (M-PESA). */
+function onChainHops(path: string[]): number {
+  return path.filter((c) => c !== "mpesa").length;
+}
+
+/** Gas cost of a route in USDG at the given gas price (gwei). */
+export function gasCostUsdg(path: string[], gasGwei: number): number {
+  const wei = onChainHops(path) * GAS_PER_HOP * gasGwei * 1e9;
+  return (wei / 1e18) * NATIVE_USD_ASSUMPTION;
+}
+
+interface GasInput {
+  gwei: number;
+  source: string;
+  asOf: number;
+}
+
+const OFFLINE_GAS: GasInput = {
+  gwei: 0,
+  source: "offline: no chain read (set QUOTE_RPC for live gas)",
+  asOf: Date.now(),
+};
+
+function build(corridor: Corridor, amountUsdg: number, gas: GasInput): Quote {
   if (amountUsdg <= 0) {
     throw new RangeError("amountUsdg must be > 0");
   }
 
   const rate = FX[corridor];
+  const now = Date.now();
 
   const routes: RouteOption[] = VENUES.map((v) => {
-    const totalCostUsdg = feeFor(v, amountUsdg);
+    const venueFee = feeFor(v, amountUsdg);
+    const gasCost = round4(gasCostUsdg(v.path, gas.gwei));
+    const totalCostUsdg = venueFee + gasCost;
     const netUsdg = amountUsdg - totalCostUsdg;
     return {
       id: v.id,
@@ -83,6 +120,7 @@ export function getQuotes(corridor: Corridor, amountUsdg: number): Quote {
       path: v.path,
       amountOutMinor: Math.floor(netUsdg * rate * 100) / 100,
       totalCostUsdg: round4(totalCostUsdg),
+      gasCostUsdg: gasCost,
       etaSeconds: v.etaSeconds,
       liquidityOk: v.liquidityUsdg >= amountUsdg,
       liquidityUsdg: v.liquidityUsdg,
@@ -95,7 +133,44 @@ export function getQuotes(corridor: Corridor, amountUsdg: number): Quote {
     throw new Error(`No route has liquidity for ${amountUsdg} USDG on ${corridor}`);
   }
 
-  return { corridor, amountInUsdg: amountUsdg, routes };
+  const evidence: QuoteEvidence = {
+    gas: { gwei: gas.gwei, source: gas.source, asOf: gas.asOf ?? now },
+    fx: { usdgToKes: rate, source: "reference-rate (modelled for demo)", asOf: now },
+    liquidity: { source: "venue-model (pre-funded inventory, simulated)", asOf: now },
+  };
+
+  return { corridor, amountInUsdg: amountUsdg, routes, evidence };
+}
+
+/**
+ * Offline quote — gas is explicitly labelled offline (gwei = 0), never
+ * presented as a chain read. Use getQuotesAsync for live gas.
+ */
+export function getQuotes(corridor: Corridor, amountUsdg: number): Quote {
+  return build(corridor, amountUsdg, OFFLINE_GAS);
+}
+
+/**
+ * Quote with real gas evidence: reads eth_gasPrice from the chain and
+ * folds it into each route's all-in cost. THROWS if the RPC fails —
+ * callers must wrap with failClosed() so a dead chain refuses instead of
+ * silently falling back to a modelled number.
+ */
+export async function getQuotesAsync(
+  corridor: Corridor,
+  amountUsdg: number,
+  opts: { rpc?: RpcClient } = {},
+): Promise<Quote> {
+  let gas: GasInput = OFFLINE_GAS;
+  if (opts.rpc) {
+    const wei = await getGasPriceWei(opts.rpc); // throws → failClosed refuses
+    gas = {
+      gwei: Number(wei) / 1e9,
+      source: `chain:${opts.rpc.url} (eth_gasPrice)`,
+      asOf: Date.now(),
+    };
+  }
+  return build(corridor, amountUsdg, gas);
 }
 
 /** Cheapest viable route — what the agent picks by default. */
