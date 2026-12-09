@@ -1,0 +1,102 @@
+# Demo film — run of show
+
+Target: **90–120 seconds**, screen recording + voiceover. Every beat is a
+real command — nothing staged. Record top-to-bottom in one pass, then trim.
+
+Prep (before recording):
+
+```bash
+npm test                     # confirm 122 green
+anvil --silent               # terminal 1 — local chain
+npm run dev:api              # terminal 2 — API on :3000
+```
+
+---
+
+## Beat 1 — The problem (10s)
+
+Static: Lagos → Nairobi map, or just you on camera.
+> "Twenty dollars from Lagos to Nairobi: 10% fees, three days. PesaRoute: forty seconds, one signature."
+
+## Beat 2 — The agent decides (20s)
+
+```bash
+cd agent && node src/index.ts
+```
+
+Camera catches the loop:
+
+- `get_quote` → cheapest route picked, recipient gets 25,718 KES
+- `assess_risk` → **real chain evidence** (nonce/balance/code), PASS
+- `execute` → `AWAITING_SIGNATURE`
+
+> "Three tools, real chain reads, and the money only moves when the human signs once. The agent never holds a key."
+
+## Beat 3 — The x402 API (25s)
+
+```bash
+# 1. no payment → 402 with exact terms
+curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
+  -d '{"amountUsdg":200,"recipient":"0x2222222222222222222222222222222222222222"}' | head -20
+
+# 2. pay on-chain (anvil), retry with the tx hash → 202 + receipt
+curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
+  -H "X-Payment-Signature: <tx-hash-from-cast-send>" \
+  -d '{"amountUsdg":200,"recipient":"0x2222222222222222222222222222222222222222","addressAgeDays":800}' | head -30
+```
+
+> "Other apps pay for this API in USDG — x402. The server doesn't trust the
+> header: it reads the transaction receipt, checks the token, the treasury,
+> the amount, and burns the hash so it can't be replayed."
+
+## Beat 4 — Break it (20s)
+
+```bash
+cd api && node --test src/breakit.test.ts
+```
+
+Let the 18 ✔ rows scroll.
+
+> "Forgery, replay, lying about wallet history, tampered receipts, killing the
+> chain mid-flight — eighteen attacks, every one refused. And the server never
+> crashes."
+
+## Beat 5 — Receipts you can prove (15s)
+
+```bash
+curl -s localhost:3000/api/ledger | head -20          # append-only audit trail
+curl -s localhost:3000/api/memo/<transfer-id>          # receipt + SHA-256
+
+# anchor on-chain, then verify from the explorer
+cd contracts && LEDGER_FILE=../api/data/pending-anchors.json \
+  forge script script/AnchorMemos.s.sol --tc AnchorMemos --broadcast \
+  --rpc-url http://127.0.0.1:8545 --private-key <anvil-key>
+cast call <anchor-address> "isAnchored(bytes32)(bool)" <hash> --rpc-url http://127.0.0.1:8545
+# → true
+```
+
+> "Every decision becomes a canonical receipt, hashed and anchored on-chain.
+> Change one byte and verification screams TAMPERED."
+
+## Beat 6 — Close (10s)
+
+Back to camera:
+
+> "Naira in, shilling out, forty seconds, settled in USDG on Robinhood Chain
+> and Arbitrum. Autonomous decisioning, human authorisation. Judges: start at
+> the README."
+
+---
+
+## B-roll (optional, cut in where useful)
+
+- `forge test -vv` — 21 contract tests scrolling
+- `docs/BREAK_IT.md` — the attack table
+- The architecture diagram from the README
+- `cast call` outputs — real chain numbers
+
+## Don'ts
+
+- Don't edit out the 402 — the payment flow *is* the demo
+- Don't claim M-PESA sandbox is live (it isn't yet — say "sandbox next")
+- Don't show real keys, ever

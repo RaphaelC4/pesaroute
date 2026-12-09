@@ -9,6 +9,7 @@
     "api"
   ],
   "scripts": {
+    "test": "node --test \"engine/src/*.test.ts\" \"api/src/*.test.ts\" && forge test --root contracts",
     "dev:api": "npm run dev --workspace api",
     "engine": "npm run start --workspace engine",
     "agent": "npm run start --workspace agent",

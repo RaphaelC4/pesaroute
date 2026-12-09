@@ -8,6 +8,19 @@
 
 ---
 
+## 🏁 Judges start here
+
+| Do this | You'll see | Time |
+|---|---|---|
+| `npm test` | **122 tests green** — routing, fraud scoring, x402 payment verification, receipts, contracts | 1 min |
+| `cd api && node --test src/breakit.test.ts` | **18 attacks, 18 defended** — payment forgery, replay, evidence lying, tampering, chain death | 30 s |
+| `cd agent && node src/index.ts` | agent quotes → risk-checks (real chain reads) → prepares → *"user signs once"* | 10 s |
+| `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.5 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
+| Read [docs/BREAK_IT.md](docs/BREAK_IT.md) | every attack we tried, the defence that stops it, and our honest limitations | 3 min |
+| Read [docs/JUDGING.md](docs/JUDGING.md) | rubric mapping + prize/milestone mechanics | 2 min |
+
+No `npm install` — zero runtime dependencies. Node ≥ 20 (native TS) + Foundry.
+
 ## The problem
 
 Sending $200 from Lagos to Nairobi currently costs ~10% in fees and takes 2–3 days.
@@ -20,7 +33,7 @@ sister receiving shilling for rent.
 |---|---|
 | **Input** | Naira (NGN) |
 | **Output** | Kenyan Shilling (KES) → M-PESA wallet |
-| **Settlement** | USDG stablecoin |
+| **Settlement** | USDG stablecoin (6 decimals) |
 | **Chains** | Robinhood Chain (primary) + Arbitrum (liquidity leg) |
 | **Speed** | ~40s — pre-funded liquidity pools mean no waiting on fiat ramps |
 | **Interface** | Conversational agent + public REST API with **x402** machine-payable payments |
@@ -33,59 +46,94 @@ sister receiving shilling for rent.
               ▼
    ┌─────────────────────┐
    │  Agent (LLM loop)   │  3 tools: get_quote / assess_risk / execute
-   └─────────┬───────────┘
+   └─────────┬───────────┘   level-B autonomy: agent prepares, human signs
              ▼
    ┌─────────────────────┐     ┌──────────────────────┐
    │  Routing engine     │────▶│  Fraud scorer        │
    │  cheapest safe path │     │  PASS / REVIEW/BLOCK │
+   │  real gas evidence  │     │  real chain evidence │
    └─────────┬───────────┘     └──────────────────────┘
              ▼
    ┌─────────────────────┐
    │  RemittanceEscrow   │  USDG settle on Robinhood Chain ↔ Arbitrum
+   │  + MemoAnchor       │  receipt hash anchored on-chain
    └─────────┬───────────┘
              ▼
       M-PESA payout (KES)
 ```
 
-**Other apps plug in too:**
+**Other apps plug in too (x402, machine-payable):**
 
 ```
 POST /v1/transfers
-→ 402 Payment Required { price: "0.50 USDG" }   ← x402
-→ client pays on-chain
-→ 200 { transfer_id, status }
+→ 402 { payTo, asset: "USDG", amount: 500000 }        ← exact x402 terms
+→ client pays on-chain, retries with X-Payment-Signature: <tx hash>
+→ server verifies the receipt on-chain (Transfer log, right token,
+  right treasury, ≥ price, status 0x1, single-use)      ← real verification
+→ 202 { transfer_id, status, receipt: { hash } }
 ```
+
+## What's real vs modelled (nothing implied)
+
+| Piece | Status | Evidence |
+|---|---|---|
+| Escrow + anchor contracts | **Real** — deployed & exercised on anvil, 21 Foundry tests | `forge test` |
+| Chain reads (risk evidence) | **Real** JSON-RPC: nonce, balance, code — overrides client claims | `engine/src/chain.ts` |
+| x402 payment verification | **Real** — tx receipt + Transfer log proof, single-use, fail-closed | `api/src/payments.ts` |
+| Quote gas evidence | **Real** `eth_gasPrice` when `QUOTE_RPC` set — labelled offline otherwise | `Quote.evidence` |
+| Receipt integrity | **Real** — canonical JSON → SHA-256 → anchored on-chain, re-verifiable | `MemoAnchor` |
+| FX rate, venue liquidity | **Modelled** — labelled `reference-rate` / `venue-model` in every quote | honesty by design |
+| M-PESA disbursement | **Sandbox pending** — Daraja access applied for (biggest external dep) | [docs/TESTNET.md](docs/TESTNET.md) |
 
 ## Why this wins
 
 Judging criteria → our answer:
 
-- **Smart contract quality** — small, single-purpose escrow, NatSpec'd, OpenZeppelin guards, full test suite
-- **Product-market fit** — $50B+ African remittance market, 7–10% fee pain, API-first so any app can build on us
-- **Innovation & creativity** — autonomous agent + x402 machine-payable payments + smart route selection
-- **Real problem solving** — a corridor families actually use, priced for real people
-- **USDG integration** ✅ extra consideration
-- **Both reserved slots** ✅ building on Robinhood Chain *and* Arbitrum
+- **Smart contract quality** — `RemittanceEscrow` (quote → settle/refund, OZ guards, NatSpec) + `MemoAnchor` (tamper-evident receipts); 21 tests incl. fuzz
+- **Product-market fit** — $50B+ African remittance market, 7–10% fee pain; API-first so any app can build on us
+- **Innovation & creativity** — autonomous agent + x402 machine-payable API + cheapest-route selection + on-chain decision receipts
+- **Real problem solving** — NG→KE corridor families actually use, priced for real people, fraud-scored before payout
+- **USDG integration** ✅ USDG is the settlement asset *and* the API payment currency (6-decimal correct)
+- **Both reserved slots** ✅ Robinhood Chain (primary settlement) *and* Arbitrum (liquidity leg)
+
+**Autonomy stance:** level-B — *"Autonomous decisioning, human authorisation."* The agent
+decides route and risk; the human signs once; no key ever lives in the agent. Fail-closed:
+if we cannot verify, we do not send.
+
+## Proof
+
+- **122 tests**: 42 engine + 59 API + 21 contracts — `npm test`
+- **Break-it matrix**: 18 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
+- **Anchoring e2e**: API receipt → SHA-256 → `forge script AnchorMemos` → `cast call isAnchored` → `true`
+- **Crash-proof**: hostile input can't kill the server (proven in the suite)
 
 ## Repo layout
 
 ```
 pesaroute/
-├── contracts/     Foundry — RemittanceEscrow (quote → settle)
-├── engine/        Routing engine + fraud scorer (TypeScript)
-├── agent/         LLM agent loop with 3 tools (TypeScript)
-├── api/           REST API + x402 payment gate
-└── docs/          Build plan & judging strategy
+├── contracts/     Foundry — RemittanceEscrow, MemoAnchor, demo + anchor scripts
+├── engine/        Routing (real gas evidence) + fraud scorer + fail-closed guard
+├── agent/         LLM agent loop with 3 tools (real OpenAI when key set)
+├── api/           REST + real x402 verification + receipts + break-it suite
+└── docs/          BUILD_PLAN · JUDGING · TESTNET · BREAK_IT · DEMO
 ```
 
-## Quick start (when built)
+## Quick start
 
 ```bash
-npm install
-cd contracts && forge install && forge test
-npm run dev:api
+npm test                # 122 tests — engine + api + contracts
+cd agent && node src/index.ts        # agent demo (scripted, no key needed)
+npm run dev:api         # API on :3000 → 402 → pay → 202
 ```
+
+Real LLM: set `OPENAI_API_KEY`. Real chain reads: set `RISK_RPC` / `QUOTE_RPC` /
+`PAY_RPC` (see `.env.example`) — with them set, dead RPCs refuse (503 fail-closed)
+instead of guessing.
 
 ## Status
 
-🚧 In build — see [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the week-by-week plan.
+✅ Week 1 complete locally: contracts, engine, agent, API, receipts/anchoring,
+real x402 verification, quote evidence, break-it suite — all green.
+⏭ Next: testnet deploy (Robinhood + Arbitrum Sepolia), M-PESA sandbox,
+demo film ([docs/DEMO.md](docs/DEMO.md)).
+See [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the week-by-week plan.
