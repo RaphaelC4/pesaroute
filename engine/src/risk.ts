@@ -1,0 +1,104 @@
+/**
+ * Fraud / scam scorer — decides PASS, REVIEW or BLOCK before payout.
+ *
+ * Deliberately rule-based: deterministic, explainable on stage, and trivially
+ * auditable by judges. An ML model can rank signals later; the verdict API
+ * stays the same.
+ */
+import type { RiskInput, RiskResult } from "./types.ts";
+
+interface Rule {
+  id: string;
+  description: string;
+  /** Points added to the risk score when triggered. */
+  weight: number;
+  /** If true, trigger → immediate BLOCK regardless of score. */
+  hardBlock?: boolean;
+  /** Extra reason text appended on trigger. */
+  reason: string;
+  test: (i: RiskInput) => boolean;
+}
+
+const RULES: Rule[] = [
+  {
+    id: "known_bad_list",
+    description: "Address appears on a known-bad / sanctioned list",
+    weight: 100,
+    hardBlock: true,
+    reason: "Address is on the known-bad list",
+    test: (i) => i.knownBad === true,
+  },
+  {
+    id: "high_value_new_address",
+    description: "Fresh address receiving a large amount",
+    weight: 45,
+    reason: "New address receiving a high-value transfer",
+    test: (i) => i.addressAgeDays < 7 && i.amountUsdg > 1_000,
+  },
+  {
+    id: "no_history",
+    description: "Address has never been seen before",
+    weight: 20,
+    reason: "No transaction history for this address",
+    test: (i) => i.priorTxCount === 0 && i.addressAgeDays < 30,
+  },
+  {
+    id: "velocity",
+    description: "Too many transfers to this address in 24h",
+    weight: 35,
+    reason: "Unusual velocity: multiple transfers in the last 24h",
+    test: (i) => i.velocity24h >= 5,
+  },
+  {
+    id: "structuring",
+    description: "Amount just under a reporting threshold (classic structuring)",
+    weight: 30,
+    reason: "Amount sits just under the $10k reporting threshold",
+    test: (i) => i.amountUsdg >= 9_000 && i.amountUsdg < 10_000,
+  },
+  {
+    id: "micro_probe",
+    description: "Tiny first transfer to a fresh address (probe pattern)",
+    weight: 15,
+    reason: "Probe-sized transfer to an unproven address",
+    test: (i) => i.amountUsdg < 5 && i.priorTxCount === 0,
+  },
+];
+
+const BLOCK_SCORE = 70;
+const REVIEW_SCORE = 30;
+
+/**
+ * Score a transfer. Verdict:
+ *  - BLOCK   : hard-block rule hit OR score ≥ 70
+ *  - REVIEW  : score 30–69 (human/agent review before payout)
+ *  - PASS    : score < 30
+ */
+export function assessRisk(input: RiskInput): RiskResult {
+  const reasons: string[] = [];
+  let score = 0;
+  let hardBlocked = false;
+
+  for (const rule of RULES) {
+    if (rule.test(input)) {
+      score += rule.weight;
+      reasons.push(rule.reason);
+      if (rule.hardBlock) hardBlocked = true;
+    }
+  }
+
+  score = Math.min(100, score);
+
+  const verdict = hardBlocked || score >= BLOCK_SCORE ? "BLOCK" : score >= REVIEW_SCORE ? "REVIEW" : "PASS";
+
+  if (reasons.length === 0) {
+    reasons.push("No risk signals triggered");
+  }
+
+  return { verdict, riskScore: score, reasons };
+}
+
+/** Rules exposed for the API / docs (helps judges see what's under the hood). */
+export function listRules(): Array<Pick<Rule, "id" | "description" | "weight">> {
+  return RULES.map(({ id, description, weight }) => ({ id, description, weight }));
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@pesaroute/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Routing engine + fraud scorer for PesaRoute",
+  "scripts": {
+    "start": "node src/demo.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  }
+}

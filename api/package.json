@@ -1,0 +1,16 @@
+{
+  "name": "@pesaroute/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "REST API with x402 machine-payable payments",
+  "scripts": {
+    "dev": "node src/server.ts",
+    "start": "node src/server.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pesaroute/engine": "*"
+  }
+}

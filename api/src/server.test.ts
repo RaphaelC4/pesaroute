@@ -1,0 +1,93 @@
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+
+// Boot the server on a test port before importing assertions against it
+process.env.PORT = "3123";
+process.env.PAY_TO_ADDRESS = "0xTestTreasury";
+
+let base = "";
+let serverProc: any;
+
+describe("api", () => {
+  before(async () => {
+    const { spawn } = await import("node:child_process");
+    serverProc = spawn("node", ["src/server.ts"], {
+      cwd: new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+      env: { ...process.env, PORT: "3123" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    base = "http://localhost:3123";
+    // wait for listen
+    for (let i = 0; i < 40; i++) {
+      try {
+        const r = await fetch(`${base}/health`);
+        if (r.ok) return;
+      } catch {
+        /* not up yet */
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("server did not start");
+  });
+
+  after(() => {
+    serverProc?.kill();
+  });
+
+  it("GET /health", async () => {
+    const r = await fetch(`${base}/health`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.x402, true);
+  });
+
+  it("GET /v1/quote returns ranked routes", async () => {
+    const r = await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=200`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.ok(body.routes.length >= 1);
+    assert.ok(body.routes[0].totalCostUsdg <= body.routes[body.routes.length - 1].totalCostUsdg);
+  });
+
+  it("POST /v1/transfers without payment → 402 x402", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amountUsdg: 200, recipient: "0xSister" }),
+    });
+    assert.equal(r.status, 402);
+    const body = await r.json();
+    assert.ok(body.x402.accepts[0].payTo);
+    assert.equal(body.x402.accepts[0].asset, "USDG");
+  });
+
+  it("POST /v1/transfers with payment → 202", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-abc" },
+      body: JSON.stringify({
+        amountUsdg: 200,
+        recipient: "0xSister",
+        addressAgeDays: 800,
+        priorTxCount: 42,
+      }),
+    });
+    assert.equal(r.status, 202);
+    const body = await r.json();
+    assert.ok(body.transfer_id);
+    assert.ok(body.route);
+    assert.equal(body.risk.verdict, "PASS");
+  });
+
+  it("POST /v1/transfers to known-bad recipient → 403", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-bad" },
+      body: JSON.stringify({ amountUsdg: 200, recipient: "0xBad", knownBad: true }),
+    });
+    assert.equal(r.status, 403);
+    const body = await r.json();
+    assert.equal(body.error, "blocked_by_risk_scorer");
+  });
+});

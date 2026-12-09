@@ -1,0 +1,21 @@
+{
+  "name": "pesaroute",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Autonomous cross-border payments for Africa — Naira in, M-PESA out, settled in USDG on Robinhood Chain + Arbitrum.",
+  "workspaces": [
+    "engine",
+    "agent",
+    "api"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace api",
+    "engine": "npm run start --workspace engine",
+    "agent": "npm run start --workspace agent",
+    "test:contracts": "cd contracts && forge test -vv",
+    "build": "npm run build --workspaces"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

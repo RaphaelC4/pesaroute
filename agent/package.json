@@ -1,0 +1,15 @@
+{
+  "name": "@pesaroute/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Autonomous remittance agent — 3 tools: get_quote, assess_risk, execute",
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pesaroute/engine": "*"
+  }
+}

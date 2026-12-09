@@ -1,0 +1,66 @@
+# Build Plan — 3 Weeks (Feb 8 → Feb 28, 2027)
+
+**North star:** one ugly demo that works in week 1, one that looks like a product in week 2,
+one that wins in week 3. *Never cut the demo. Cut features.*
+
+---
+
+## Week 1 — "It works end-to-end, ugly"
+
+**Goal:** `node demo.js` prints a full NG→KE route and settles on testnet.
+
+| Day | Task | Done when |
+|-----|------|-----------|
+| 1 | Faucets (Robinhood Chain, Arbitrum Sepolia), repo scaffold, **Daraja sandbox application submitted**, chain RPCs verified | testnet funds in wallet |
+| 2–3 | Contracts: `quote` + `settle`, 10+ tests, deploy to **both** testnets | `forge test` green, verified on explorer |
+| 4–5 | Routing engine: mock liquidity, ranked quotes, unit tests | router returns ranked routes with reasons |
+| 6–7 | Glue script: quote → settle → event emitted. **Demo v0 passes** | end-to-end script succeeds on testnet |
+
+**⚠️ Day 1 external dependency:** M-PESA Daraja sandbox access — apply immediately.
+If not approved by Day 5 → mock the payout with a clean UI and note "sandbox integration ready."
+
+## Week 2 — "It looks like a product"
+
+**Goal:** say *"send $200 to Nairobi"* → agent quotes → flags risk → settles → receipt.
+
+| Day | Task | Done when |
+|-----|------|-----------|
+| 8–9 | Fraud scorer rules + two demo cases (block / pass) | scorer flags bad address, passes clean one |
+| 10–11 | Agent: 3 tools wired to real engine, conversation loop | natural-language request produces a settlement |
+| 12–13 | UI: one page — chat left, transfer receipt right. Clean, not fancy | demo flows through browser |
+| 14 | x402 endpoint live, test script pays USDG | `POST /v1/transfers` → 402 → pay → 200 |
+
+## Week 3 — "It wins"
+
+**Goal:** polished, rehearsed, submitted **4 days early**.
+
+| Day | Task | Done when |
+|-----|------|-----------|
+| 15–16 | Demo rehearsal — record it, time it, break it, fix it | 60s demo passes 10/10 runs |
+| 17–18 | Contract polish: NatSpec, edge-case tests, ReentrancyGuard, self-audit | judges' "quality" box ticked |
+| 19 | Pitch deck (8 slides) + README architecture diagram | deck rehearsed |
+| 20 | **Submit early.** Keep improving until Feb 28 | submission confirmed |
+
+---
+
+## Risks (ordered)
+
+1. 🔴 **Daraja / M-PESA sandbox access** → apply Day 1
+2. 🟡 **Scope creep in week 2** → cut features, never cut the demo
+3. 🟢 **Robinhood Chain tooling unfamiliarity** → budget half a day for RPC/indexer quirks
+
+## Scope lock — what we are NOT building (for now)
+
+- ❌ Ghana / GHS corridor — *pitch deck only: "corridor #2, architecture is corridor-agnostic"*
+- ❌ Fully autonomous key-holding agent — agent proposes, **human signs**
+- ❌ KYC/compliance product — mention in deck, don't build
+- ❌ Multi-language UI — English is fine
+
+## The 60-second stage demo
+
+1. "Send $200 to my sister in Nairobi" *(type or speak)*
+2. Agent calls `get_quote` → shows 2 ranked routes, picks cheapest
+3. Agent calls `assess_risk` → PASS badge (then show a BLOCK case for drama)
+4. Agent calls `execute` → user signs **once**
+5. Tx settles on Robinhood Chain → M-PESA receipt lands
+6. Punchline: *"and any app can do this with one API call — x402."*
