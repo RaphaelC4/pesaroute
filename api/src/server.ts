@@ -20,12 +20,25 @@ import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
 import type { RiskInput } from "../../engine/src/types.ts";
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt } from "./ledger.ts";
+import { verifyPayment } from "./payments.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PRICE_USDG = 0.5; // price per transfer call, paid in USDG via x402
+const API_PRICE_UNITS = BigInt(Math.round(API_PRICE_USDG * 1e6)); // USDG = 6 decimals
 const PAY_TO = process.env.PAY_TO_ADDRESS ?? "0xYourTreasuryAddress";
 /** When set, risk decisions use real chain reads and fail closed if the RPC dies. */
 const RISK_RPC = process.env.RISK_RPC;
+/**
+ * When set, x402 payments are verified on-chain (tx receipt + Transfer log
+ * to PAY_TO). When unset, demo mode: header presence = paid (local only).
+ * A dead PAY_RPC means 503 fail-closed — never a blind accept.
+ */
+const PAY_RPC = process.env.PAY_RPC;
+/** USDG token contract on the payment chain — restricts which logs count. */
+const USDG_TOKEN = process.env.USDG_TOKEN;
+
+/** Single-use payments: a consumed tx hash can never be replayed. */
+const usedPayments = new Set<string>();
 
 /** In-memory store — swap for a real DB later. */
 const transfers = new Map<
@@ -82,8 +95,6 @@ const server = createServer(async (req, res) => {
     }
 
     // Payment gate: x402 — if no valid payment presented, ask for it.
-    // Demo-grade: presence of the signature header = paid. TODO(week 2):
-    // verify the on-chain USDG payment via an x402 facilitator before accepting.
     const paymentHeader = req.headers["x-payment-signature"];
     if (!paymentHeader) {
       return json(res, 402, {
@@ -91,18 +102,64 @@ const server = createServer(async (req, res) => {
           accepts: [
             {
               scheme: "exact",
-              network: "arbitrum-sepolia",
+              network: PAY_RPC ? "robinhood-testnet" : "arbitrum-sepolia",
               asset: "USDG",
               payTo: PAY_TO,
-              maxAmountRequired: String(Math.round(API_PRICE_USDG * 1e6)), // USDG = 6 decimals
+              maxAmountRequired: String(API_PRICE_UNITS), // USDG = 6 decimals
               resource: "/v1/transfers",
               description: "PesaRoute transfer creation",
               maxTimeoutSeconds: 60,
             },
           ],
-          error: "Payment required: pay 0.50 USDG then retry with X-Payment-Signature header",
+          error: `Payment required: pay ${API_PRICE_USDG} USDG then retry with X-Payment-Signature: <payment tx hash>`,
         },
       });
+    }
+
+    const paymentNonce = String(paymentHeader);
+    let paymentProof: Record<string, unknown>;
+
+    // On-chain verification mode (PAY_RPC set): the header carries the
+    // payment tx hash and must be proven against the chain — fail closed
+    // if the chain is unreachable, reject if the proof is weak.
+    if (PAY_RPC) {
+      const guard = await failClosed("x402 payment verification", () =>
+        verifyPayment(
+          {
+            rpc: createRpc(PAY_RPC),
+            payTo: PAY_TO,
+            ...(USDG_TOKEN ? { token: USDG_TOKEN } : {}),
+            minAmount: API_PRICE_UNITS,
+          },
+          paymentNonce,
+        ),
+      );
+      if (!guard.ok || !guard.value) {
+        return json(res, 503, {
+          error: "payment_verification_unavailable",
+          failClosed: true,
+          reason: guard.reason,
+          message: "Transfer refused: payment could not be verified on-chain",
+        });
+      }
+      const verdict = guard.value;
+      if (!verdict.ok) {
+        return json(res, 402, {
+          x402: { error: `Payment rejected: ${verdict.reason}` },
+          hint: "pay the quoted amount, then send the tx hash in X-Payment-Signature",
+        });
+      }
+      if (usedPayments.has(paymentNonce.toLowerCase())) {
+        return json(res, 402, {
+          x402: { error: "Payment rejected: tx hash already used (replay)" },
+          hint: "each payment tx authorises exactly one request",
+        });
+      }
+      usedPayments.add(paymentNonce.toLowerCase());
+      paymentProof = { ...verdict.details, verified: "on-chain" as const };
+    } else {
+      // Demo mode (local only): header presence = paid. Never for production.
+      paymentProof = { nonce: paymentNonce, verified: "demo" as const };
     }
 
     // Paid — validate & create
@@ -185,7 +242,7 @@ const server = createServer(async (req, res) => {
       risk,
       evidenceSource: receipt.evidenceSource,
       receipt: { hash: `0x${memoHash}`, verify: "POST /api/memo/verify" },
-      payment: { charged: `${API_PRICE_USDG} USDG`, nonce: paymentHeader },
+      payment: { charged: `${API_PRICE_USDG} USDG`, ...paymentProof },
     });
   }
 
