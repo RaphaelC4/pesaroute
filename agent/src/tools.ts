@@ -3,10 +3,16 @@
  *
  * The intelligence lives in the engine (routing + risk); the agent just
  * decides *when* to call what. Keep this list short — it's the demo story.
+ *
+ * Safety: every path into `execute` runs through the fail-closed guard —
+ * if chain evidence cannot be gathered, the transfer is REFUSED, not queued.
+ * The agent prepares; the human signs (level-B autonomy).
  */
-import { getQuotes, bestRoute } from "../../engine/src/router.ts";
+import { getQuotes } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
-import type { Corridor, RiskInput } from "../../engine/src/types.ts";
+import { failClosed, assertProceed } from "../../engine/src/guard.ts";
+import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
+import type { RiskInput, RiskResult } from "../../engine/src/types.ts";
 
 export interface ToolResult {
   tool: string;
@@ -15,7 +21,7 @@ export interface ToolResult {
 }
 
 /** Tool 1 — ranked routes for a corridor. */
-export function getQuote(corridor: Corridor, amountUsdg: number): ToolResult {
+export function getQuote(corridor: "NGN_KES", amountUsdg: number): ToolResult {
   try {
     const quote = getQuotes(corridor, amountUsdg);
     const best = quote.routes[0];
@@ -35,14 +41,42 @@ export function getQuote(corridor: Corridor, amountUsdg: number): ToolResult {
   }
 }
 
+/**
+ * Attach real chain evidence when EVIDENCE_RPC is configured.
+ * Returns null when verification could not complete (caller must fail closed).
+ */
+async function withEvidence(input: RiskInput): Promise<RiskInput | null> {
+  const rpcUrl = process.env.EVIDENCE_RPC;
+  if (!rpcUrl) return input; // no RPC configured — client-supplied signals, flagged below
+
+  const guard = await failClosed("chain evidence", () =>
+    gatherEvidence(createRpc(rpcUrl), input.address),
+  );
+  if (!guard.ok || !guard.value) return null;
+  return { ...input, evidence: guard.value };
+}
+
 /** Tool 2 — fraud/scam verdict before any payout. */
-export function assess(input: RiskInput): ToolResult {
-  const result = assessRisk(input);
+export async function assess(input: RiskInput): Promise<ToolResult> {
+  const withEv = await withEvidence(input);
+  if (withEv === null) {
+    return {
+      tool: "assess_risk",
+      ok: false,
+      data: {
+        failClosed: true,
+        reason: "chain evidence unavailable — refusing to score (fail closed)",
+      },
+    };
+  }
+
+  const result = assessRisk(withEv);
   return {
     tool: "assess_risk",
     ok: true,
     data: {
       ...result,
+      evidenceSource: withEv.evidence ? "chain" : "client-supplied",
       action:
         result.verdict === "BLOCK"
           ? "DO NOT payout — inform the sender"
@@ -54,7 +88,7 @@ export function assess(input: RiskInput): ToolResult {
 }
 
 export interface ExecuteInput {
-  corridor: Corridor;
+  corridor: "NGN_KES";
   amountUsdg: number;
   recipient: string;
   /** Optional override — otherwise cheapest route is used. */
@@ -65,44 +99,60 @@ export interface ExecuteInput {
  * Tool 3 — prepare the transfer for settlement.
  *
  * Level-B autonomy: the agent *prepares* everything, the human signs once.
- * No key ever lives in the agent process.
+ * No key ever lives in the agent process, and the transfer is refused
+ * unless risk verification SUCCEEDED (fail closed).
  */
-export function execute(input: ExecuteInput): ToolResult {
-  const quote = getQuotes(input.corridor, input.amountUsdg);
-  const route = input.routeId
-    ? quote.routes.find((r) => r.id === input.routeId)
-    : quote.routes[0];
+export async function execute(input: ExecuteInput): Promise<ToolResult> {
+  // 1. Risk must be *verified* — a failed check means no transfer
+  const riskRes = await assess({
+    address: input.recipient,
+    amountUsdg: input.amountUsdg,
+  });
+  if (!riskRes.ok) {
+    return {
+      tool: "execute",
+      ok: false,
+      data: {
+        failClosed: true,
+        reason: (riskRes.data as { reason: string }).reason,
+        message: "Refusing to prepare transfer: risk verification did not complete",
+      },
+    };
+  }
 
+  const risk = (riskRes.data as { evidence?: unknown } & RiskResult);
+  const proceed = assertProceed(risk.verdict);
+  if (!proceed.ok) {
+    return {
+      tool: "execute",
+      ok: false,
+      data: {
+        refused: true,
+        risk,
+        message: proceed.reason,
+      },
+    };
+  }
+
+  // 2. Route it
+  const quote = getQuotes(input.corridor, input.amountUsdg);
+  const route = input.routeId ? quote.routes.find((r) => r.id === input.routeId) : quote.routes[0];
   if (!route) {
     return { tool: "execute", ok: false, data: { error: `Route ${input.routeId} not available` } };
   }
 
-  const risk = assessRisk({
-    address: input.recipient,
-    amountUsdg: input.amountUsdg,
-    addressAgeDays: 0, // real values come from the indexer at call time
-    priorTxCount: 0,
-    velocity24h: 0,
-  });
-
-  if (risk.verdict === "BLOCK") {
-    return {
-      tool: "execute",
-      ok: false,
-      data: { blocked: true, risk, message: "Transfer blocked by fraud scorer" },
-    };
-  }
-
+  // 3. Prepare the signable payload — human signs once, agent never holds keys
   return {
     tool: "execute",
     ok: true,
     data: {
-      status: "AWAITING_SIGNATURE", // level-B: human signs once, agent never holds keys
-      route: route,
+      status: "AWAITING_SIGNATURE",
+      route,
       recipient: input.recipient,
       amountInUsdg: input.amountUsdg,
       payoutMinor: route.amountOutMinor,
       chain: "robinhood-testnet",
+      risk: { verdict: risk.verdict, riskScore: risk.riskScore, evidenceSource: risk.evidence ? "chain" : "client-supplied" },
       next: "user signs createQuote() → payout operator settles → M-PESA disbursement",
     },
   };
@@ -140,7 +190,7 @@ export const TOOL_SCHEMAS = [
   },
   {
     name: "execute",
-    description: "Prepare the transfer. Returns a payload for the user to sign once.",
+    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails.",
     parameters: {
       type: "object",
       properties: {

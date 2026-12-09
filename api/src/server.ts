@@ -15,10 +15,15 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { getQuotes } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
+import { failClosed } from "../../engine/src/guard.ts";
+import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
+import type { RiskInput } from "../../engine/src/types.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PRICE_USDG = 0.5; // price per transfer call, paid in USDG via x402
 const PAY_TO = process.env.PAY_TO_ADDRESS ?? "0xYourTreasuryAddress";
+/** When set, risk decisions use real chain reads and fail closed if the RPC dies. */
+const RISK_RPC = process.env.RISK_RPC;
 
 /** In-memory store — swap for a real DB later. */
 const transfers = new Map<
@@ -104,15 +109,34 @@ const server = createServer(async (req, res) => {
       return json(res, 400, { error: "amountUsdg and recipient are required" });
     }
 
-    // Pre-flight risk check (the fraud scorer has veto power)
-    const risk = assessRisk({
+    // Pre-flight risk check — the fraud scorer has veto power.
+    // With RISK_RPC set, evidence comes from real chain reads; if the RPC is
+    // unreachable the transfer is REFUSED (fail closed), never queued blind.
+    const riskInput: RiskInput = {
       address: recipient,
       amountUsdg: Number(amountUsdg),
-      addressAgeDays: body?.addressAgeDays ?? 0,
-      priorTxCount: body?.priorTxCount ?? 0,
       velocity24h: body?.velocity24h ?? 0,
       knownBad: body?.knownBad,
-    });
+      ...(body?.addressAgeDays !== undefined ? { addressAgeDays: Number(body.addressAgeDays) } : {}),
+      ...(body?.priorTxCount !== undefined ? { priorTxCount: Number(body.priorTxCount) } : {}),
+    };
+
+    if (RISK_RPC) {
+      const guard = await failClosed("chain evidence", () =>
+        gatherEvidence(createRpc(RISK_RPC), String(recipient)),
+      );
+      if (!guard.ok || !guard.value) {
+        return json(res, 503, {
+          error: "verification_unavailable",
+          failClosed: true,
+          reason: guard.reason,
+          message: "Transfer refused: risk verification could not complete",
+        });
+      }
+      riskInput.evidence = guard.value;
+    }
+
+    const risk = assessRisk(riskInput);
     if (risk.verdict === "BLOCK") {
       return json(res, 403, { error: "blocked_by_risk_scorer", risk });
     }
@@ -132,6 +156,7 @@ const server = createServer(async (req, res) => {
       status: transfers.get(id)!.status,
       route: best,
       risk,
+      evidenceSource: risk.evidence ? "chain" : "client-supplied",
       payment: { charged: `${API_PRICE_USDG} USDG`, nonce: paymentHeader },
     });
   }

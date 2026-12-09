@@ -67,4 +67,61 @@ describe("risk scorer", () => {
     assert.ok(rules.length >= 5);
     assert.ok(rules.every((r) => r.id && r.description && r.weight > 0));
   });
+
+  // ── Real chain evidence ────────────────────────────────────────
+
+  const evidenceBase = {
+    address: "0xAbC",
+    balanceWei: "1000000000000000000",
+    isContract: false,
+    blockNumber: 123,
+    source: "http://rpc",
+    asOf: 1,
+  };
+
+  it("real nonce overrides a claimed priorTxCount (chain is truth)", () => {
+    // Caller claims 42 txs (which would suppress no_history), chain says nonce 0
+    // on a young address → the rule must fire anyway: chain wins over the claim.
+    const r = assessRisk({
+      ...clean,
+      priorTxCount: 42,
+      addressAgeDays: 10,
+      evidence: { ...evidenceBase, txCount: 0 },
+    });
+    assert.ok(
+      r.reasons.some((x) => x.includes("No transaction history")),
+      "chain-read nonce must override the caller's claim",
+    );
+    assert.equal(r.evidence?.txCount, 0, "evidence must be attached to the verdict");
+  });
+
+  it("empty wallet + high value → REVIEW with both reasons", () => {
+    const r = assessRisk({
+      address: "0xNew",
+      amountUsdg: 500,
+      addressAgeDays: 1,
+      evidence: { ...evidenceBase, txCount: 0, balanceWei: "0" },
+    });
+    // 20 (no history) + 25 (empty wallet) = 45 → REVIEW, held for a human
+    assert.equal(r.verdict, "REVIEW");
+    assert.ok(r.reasons.some((x) => x.includes("Empty wallet")));
+    assert.ok(r.reasons.some((x) => x.includes("No transaction history")));
+  });
+
+  it("contract recipient → flagged", () => {
+    const r = assessRisk({
+      ...clean,
+      evidence: { ...evidenceBase, txCount: 10, isContract: true },
+    });
+    assert.ok(r.reasons.some((x) => x.includes("contract address")));
+    assert.notEqual(r.verdict, "PASS");
+  });
+
+  it("established wallet with funds → stays PASS", () => {
+    const r = assessRisk({
+      ...clean,
+      evidence: { ...evidenceBase, txCount: 42, balanceWei: "5000000000000000000" },
+    });
+    assert.equal(r.verdict, "PASS");
+  });
 });

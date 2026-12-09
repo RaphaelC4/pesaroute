@@ -14,36 +14,39 @@ import { getQuote, assess, execute, TOOL_SCHEMAS } from "./tools.ts";
 // ── Scripted demo (offline) ───────────────────────────────────────
 
 function runDemo() {
-  console.log("\n═══ PesaRoute agent — demo mode (no API key) ═══\n");
-  console.log('💬 User: "Send $200 to my sister in Nairobi"\n');
+  void (async () => {
+    console.log("\n═══ PesaRoute agent — demo mode (no API key) ═══\n");
+    console.log('💬 User: "Send $200 to my sister in Nairobi"\n');
 
-  console.log("🤖 Agent calls get_quote(NGN_KES, 200):");
-  const quote = getQuote("NGN_KES", 200);
-  const rec = (quote.data as any).recommendation;
-  console.log(`   → picks ${rec.routeId}: ${rec.why}`);
-  console.log(`   → recipient gets ${(quote.data as any).routes[0].amountOutMinor} KES\n`);
+    console.log("🤖 Agent calls get_quote(NGN_KES, 200):");
+    const quote = getQuote("NGN_KES", 200);
+    const rec = (quote.data as any).recommendation;
+    console.log(`   → picks ${rec.routeId}: ${rec.why}`);
+    console.log(`   → recipient gets ${(quote.data as any).routes[0].amountOutMinor} KES\n`);
 
-  console.log("🤖 Agent calls assess_risk(recipient):");
-  const risk = assess({
-    address: "0xSister...wallet",
-    amountUsdg: 200,
-    addressAgeDays: 800,
-    priorTxCount: 42,
-    velocity24h: 0,
-  });
-  console.log(`   → ${(risk.data as any).verdict} (${(risk.data as any).riskScore}) — ${(risk.data as any).action}\n`);
+    console.log("🤖 Agent calls assess_risk(recipient):");
+    const risk = await assess({
+      address: "0xSister...wallet",
+      amountUsdg: 200,
+      addressAgeDays: 800,
+      priorTxCount: 42,
+      velocity24h: 0,
+    });
+    console.log(`   → ${(risk.data as any).verdict} (${(risk.data as any).riskScore}) — ${(risk.data as any).action}`);
+    console.log(`   → evidence: ${(risk.data as any).evidenceSource}\n`);
 
-  console.log("🤖 Agent calls execute(...):");
-  const exec = execute({ corridor: "NGN_KES", amountUsdg: 200, recipient: "0xSister...wallet" });
-  console.log(`   → status: ${(exec.data as any).status}`);
-  console.log(`   → ${(exec.data as any).next}\n`);
+    console.log("🤖 Agent calls execute(...):");
+    const exec = await execute({ corridor: "NGN_KES", amountUsdg: 200, recipient: "0xSister...wallet" });
+    console.log(`   → status: ${(exec.data as any).status ?? "REFUSED"}`);
+    console.log(`   → ${(exec.data as any).next ?? (exec.data as any).message}\n`);
 
-  console.log("✍️  User signs once. Demo complete. 🎉\n");
+    console.log("✍️  User signs once. Demo complete. 🎉\n");
+  })();
 }
 
 // ── Real LLM loop (optional) ──────────────────────────────────────
 
-const TOOLS: Record<string, (args: any) => ReturnType<typeof getQuote>> = {
+const TOOLS: Record<string, (args: any) => ReturnType<typeof getQuote> | Promise<ReturnType<typeof getQuote>>> = {
   get_quote: (a) => getQuote(a.corridor, a.amountUsdg),
   assess_risk: (a) => assess(a),
   execute: (a) => execute(a),
@@ -87,7 +90,7 @@ async function runWithLLM(apiKey: string) {
       console.log(`🤖 ${fn}(${JSON.stringify(args)})`);
 
       const handler = TOOLS[fn];
-      const result = handler ? handler(args) : { tool: fn, ok: false, data: "unknown tool" };
+      const result = handler ? await handler(args) : { tool: fn, ok: false, data: "unknown tool" };
 
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
     }

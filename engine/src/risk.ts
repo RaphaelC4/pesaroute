@@ -4,7 +4,12 @@
  * Deliberately rule-based: deterministic, explainable on stage, and trivially
  * auditable by judges. An ML model can rank signals later; the verdict API
  * stays the same.
+ *
+ * Signals can be client-supplied, but when real ChainEvidence is attached
+ * (from engine/src/chain.ts) the on-chain numbers override claimed ones —
+ * read the chain, never trust the caller.
  */
+import type { ChainEvidence } from "./chain.ts";
 import type { RiskInput, RiskResult } from "./types.ts";
 
 interface Rule {
@@ -63,6 +68,24 @@ const RULES: Rule[] = [
     reason: "Probe-sized transfer to an unproven address",
     test: (i) => i.amountUsdg < 5 && i.priorTxCount === 0,
   },
+  {
+    id: "empty_wallet_big_money",
+    description: "Address with zero on-chain history AND zero balance receiving real money",
+    weight: 25,
+    reason: "Empty wallet (nonce 0, zero balance) receiving a high-value transfer",
+    test: (i) =>
+      i.evidence !== undefined &&
+      i.evidence.txCount === 0 &&
+      BigInt(i.evidence.balanceWei) === 0n &&
+      i.amountUsdg >= 100,
+  },
+  {
+    id: "not_an_eoa",
+    description: "Payout target is a contract, not a wallet",
+    weight: 30,
+    reason: "Recipient is a contract address, not an externally-owned wallet",
+    test: (i) => i.evidence?.isContract === true,
+  },
 ];
 
 const BLOCK_SCORE = 70;
@@ -73,14 +96,22 @@ const REVIEW_SCORE = 30;
  *  - BLOCK   : hard-block rule hit OR score ≥ 70
  *  - REVIEW  : score 30–69 (human/agent review before payout)
  *  - PASS    : score < 30
+ *
+ * When `input.evidence` (real chain reads) is present it overrides any
+ * claimed `priorTxCount` — the chain is the source of truth.
  */
 export function assessRisk(input: RiskInput): RiskResult {
+  const ev = input.evidence;
+  const effective: RiskInput = ev
+    ? { ...input, priorTxCount: ev.txCount }
+    : input;
+
   const reasons: string[] = [];
   let score = 0;
   let hardBlocked = false;
 
   for (const rule of RULES) {
-    if (rule.test(input)) {
+    if (rule.test(effective)) {
       score += rule.weight;
       reasons.push(rule.reason);
       if (rule.hardBlock) hardBlocked = true;
@@ -95,7 +126,12 @@ export function assessRisk(input: RiskInput): RiskResult {
     reasons.push("No risk signals triggered");
   }
 
-  return { verdict, riskScore: score, reasons };
+  return {
+    verdict,
+    riskScore: score,
+    reasons,
+    ...(ev ? { evidence: ev } : {}),
+  };
 }
 
 /** Rules exposed for the API / docs (helps judges see what's under the hood). */

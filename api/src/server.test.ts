@@ -91,3 +91,63 @@ describe("api", () => {
     assert.equal(body.error, "blocked_by_risk_scorer");
   });
 });
+
+// ── Fail-closed: RISK_RPC configured but dead → transfer refused ──
+describe("api fail-closed (RISK_RPC down)", () => {
+  let proc: any;
+  const base = "http://localhost:3124";
+
+  before(async () => {
+    const { spawn } = await import("node:child_process");
+    proc = spawn("node", ["src/server.ts"], {
+      cwd: new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+      env: {
+        ...process.env,
+        PORT: "3124",
+        RISK_RPC: "http://127.0.0.1:9", // dead endpoint on purpose
+        PAY_TO_ADDRESS: "0xTestTreasury",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    for (let i = 0; i < 40; i++) {
+      try {
+        const r = await fetch(`${base}/health`);
+        if (r.ok) return;
+      } catch {
+        /* not up yet */
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("fail-closed server did not start");
+  });
+
+  after(() => {
+    proc?.kill();
+  });
+
+  it("refuses a paid transfer when evidence cannot be gathered (503, fail closed)", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-x" },
+      body: JSON.stringify({
+        amountUsdg: 200,
+        recipient: "0x1111111111111111111111111111111111111111",
+      }),
+    });
+    assert.equal(r.status, 503, "must refuse, not queue blind");
+    const body = await r.json();
+    assert.equal(body.failClosed, true);
+    assert.match(body.reason, /failing closed/);
+  });
+
+  it("still refuses malformed recipients (validation before RPC)", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-y" },
+      body: JSON.stringify({ amountUsdg: 200, recipient: "not-an-address" }),
+    });
+    assert.equal(r.status, 503);
+    const body = await r.json();
+    assert.equal(body.failClosed, true);
+  });
+});
