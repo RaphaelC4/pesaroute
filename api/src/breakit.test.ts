@@ -257,11 +257,77 @@ describe("BREAK-IT — attack matrix", () => {
     assert.ok(b.risk.reasons.some((x: string) => x.includes("contract")));
   });
 
-  it("ATTACK: garbage recipient string → 503 fail-closed, never queued", async () => {
+  it("ATTACK: garbage recipient string (SQL-ish) → 400, never queued", async () => {
     const r = await paidPost({ amountUsdg: 200, recipient: "DROP TABLE recipients;" });
-    assert.equal(r.status, 503, "unverifiable recipient must be refused");
+    assert.equal(r.status, 400, "must be rejected at validation, before payment");
     const b = await r.json();
-    assert.equal(b.failClosed, true);
+    assert.equal(b.error, "invalid_recipient");
+    assert.ok(b.hint.includes("0x") && b.hint.includes("+254"), "hint must teach the format");
+  });
+
+  it("ATTACK: wrong-country phone (+234…) on the KE corridor → 400", async () => {
+    const r = await paidPost({ amountUsdg: 200, recipient: "+2348031234567" });
+    assert.equal(r.status, 400, "a Nigerian number cannot receive a KE payout");
+    const b = await r.json();
+    assert.equal(b.error, "invalid_recipient");
+  });
+
+  it("ATTACK: malformed phone number → 400", async () => {
+    const r = await paidPost({ amountUsdg: 200, recipient: "+254123" });
+    assert.equal(r.status, 400);
+  });
+
+  // ── Phone payout attacks (Opay-style recipients) ────────────
+
+  it("ATTACK: chain reads an MSISDN? never — phone reports phone-signals", async () => {
+    // RISK_RPC is UP here; a phone transfer must still skip chain reads
+    // (gatherEvidence would reject the number — we don't even try).
+    const r = await paidPost({
+      amountUsdg: 200,
+      recipient: "+254712345678",
+      phoneAgeDays: 800,
+    });
+    assert.equal(r.status, 202);
+    const b = await r.json();
+    assert.equal(b.recipientType, "phone");
+    assert.equal(b.evidenceSource, "phone-signals", "an MSISDN has no chain — never claim one");
+    assert.ok(b.route.label.includes("M-PESA"), "phone mode exits via M-PESA");
+    assert.equal(b.payout.includes("M-PESA"), true);
+  });
+
+  it("ATTACK: M-PESA blocklisted SIM → 403 hard block", async () => {
+    const r = await paidPost({
+      amountUsdg: 200,
+      recipient: "+254712345679",
+      phoneKnownBad: true,
+    });
+    assert.equal(r.status, 403);
+    const b = await r.json();
+    assert.ok(b.risk.reasons.some((x: string) => x.includes("M-PESA fraud blocklist")));
+  });
+
+  it("ATTACK: brand-new SIM + $2000 + velocity burst → 403", async () => {
+    const r = await paidPost({
+      amountUsdg: 2000,
+      recipient: "+254712345680",
+      phoneAgeDays: 3,
+      velocity24h: 6,
+    });
+    assert.equal(r.status, 403, "new SIM + high value + velocity must stop");
+    const b = await r.json();
+    assert.ok(b.risk.reasons.some((x: string) => x.includes("Brand-new SIM")));
+  });
+
+  it("CONTROL: established phone → 202 queued, M-PESA exit", async () => {
+    const r = await paidPost({
+      amountUsdg: 200,
+      recipient: "0712345679", // local format — normalised to +254…
+      phoneAgeDays: 900,
+    });
+    assert.equal(r.status, 202);
+    const b = await r.json();
+    assert.equal(b.recipientType, "phone");
+    assert.equal(b.status, "QUEUED");
   });
 
   // ── Integrity attacks ──────────────────────────────────────

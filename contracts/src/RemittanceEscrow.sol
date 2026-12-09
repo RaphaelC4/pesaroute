@@ -25,7 +25,8 @@ contract RemittanceEscrow is ReentrancyGuard, Pausable, Ownable {
 
     /// @notice A locked rate quote for one transfer.
     /// @param sender       The payer.
-    /// @param recipient    Final beneficiary (M-PESA wallet identity, hashed off-chain).
+    /// @param recipient    Final beneficiary: an MSISDN (M-PESA payout, hashed
+    ///                     off-chain) or an 0x wallet (on-chain payout).
     /// @param amountIn     USDG amount escrowed (raw units — USDG has 6 decimals).
     /// @param amountOut    Destination amount in KES minor units (2 decimals).
     /// @param routeId      Identifier of the chosen route from the routing engine.

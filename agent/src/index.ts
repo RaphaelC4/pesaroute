@@ -16,29 +16,45 @@ import { getQuote, assess, execute, TOOL_SCHEMAS } from "./tools.ts";
 function runDemo() {
   void (async () => {
     console.log("\n═══ PesaRoute agent — demo mode (no API key) ═══\n");
-    console.log('💬 User: "Send $200 to my sister in Nairobi"\n');
+    console.log('💬 User: "Send $200 to my sister in Nairobi — she\'s on +254712345678"\n');
 
     console.log("🤖 Agent calls get_quote(NGN_KES, 200):");
-    const quote = getQuote("NGN_KES", 200);
+    const quote = getQuote("NGN_KES", 200, "phone");
     const rec = (quote.data as any).recommendation;
     console.log(`   → picks ${rec.routeId}: ${rec.why}`);
     console.log(`   → recipient gets ${(quote.data as any).routes[0].amountOutMinor} KES\n`);
 
-    console.log("🤖 Agent calls assess_risk(recipient):");
+    console.log("🤖 Agent calls assess_risk(+254712345678):");
     const risk = await assess({
-      address: "0xSister...wallet",
+      address: "+254712345678",
       amountUsdg: 200,
-      addressAgeDays: 800,
-      priorTxCount: 42,
+      phoneAgeDays: 800,
       velocity24h: 0,
     });
     console.log(`   → ${(risk.data as any).verdict} (${(risk.data as any).riskScore}) — ${(risk.data as any).action}`);
-    console.log(`   → evidence: ${(risk.data as any).evidenceSource}\n`);
+    console.log(`   → evidence: ${(risk.data as any).evidenceSource} (no chain reads for an MSISDN)\n`);
 
-    console.log("🤖 Agent calls execute(...):");
-    const exec = await execute({ corridor: "NGN_KES", amountUsdg: 200, recipient: "0xSister...wallet" });
-    console.log(`   → status: ${(exec.data as any).status ?? "REFUSED"}`);
-    console.log(`   → ${(exec.data as any).next ?? (exec.data as any).message}\n`);
+    console.log("🤖 Agent calls execute(recipient: phone):");
+    const exec = await execute({
+      corridor: "NGN_KES",
+      amountUsdg: 200,
+      recipient: "+254712345678",
+      phoneAgeDays: 800,
+    });
+    const d = exec.data as any;
+    console.log(`   → status: ${d.status ?? "REFUSED"}`);
+    console.log(`   → recipient: ${d.recipient} (${d.recipientType}) → ${d.payout}`);
+    console.log(`   → ${d.next ?? d.message}\n`);
+
+    console.log("💥 Drama: attacker tries a blocklisted SIM:");
+    const blocked = await execute({
+      corridor: "NGN_KES",
+      amountUsdg: 200,
+      recipient: "+254700000001",
+      phoneKnownBad: true,
+    });
+    const b = blocked.data as any;
+    console.log(`   → REFUSED: ${b.message ?? b.reason}\n`);
 
     console.log("✍️  User signs once. Demo complete. 🎉\n");
   })();
@@ -47,7 +63,7 @@ function runDemo() {
 // ── Real LLM loop (optional) ──────────────────────────────────────
 
 const TOOLS: Record<string, (args: any) => ReturnType<typeof getQuote> | Promise<ReturnType<typeof getQuote>>> = {
-  get_quote: (a) => getQuote(a.corridor, a.amountUsdg),
+  get_quote: (a) => getQuote(a.corridor, a.amountUsdg, a.payout ?? "phone"),
   assess_risk: (a) => assess(a),
   execute: (a) => execute(a),
 };
@@ -58,9 +74,10 @@ async function runWithLLM(apiKey: string) {
       role: "system",
       content:
         "You are the PesaRoute agent. Use tools to quote, risk-assess and prepare a transfer. " +
+        "Recipients are either phone numbers (+254…, M-PESA payout) or wallet addresses (0x…, on-chain payout). " +
         "You never hold keys — always end with AWAITING_SIGNATURE for the user to sign.",
     },
-    { role: "user", content: "Send $200 to my sister in Nairobi" },
+    { role: "user", content: "Send $200 to my sister in Nairobi — she's on +254712345678" },
   ];
 
   for (let turn = 0; turn < 6; turn++) {

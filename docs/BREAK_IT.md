@@ -4,7 +4,7 @@ Every hostile request we could think of, what it tries to do, and the
 defence that stops it. One command runs the whole matrix:
 
 ```bash
-cd api && node --test src/breakit.test.ts   # 18/18 defended
+cd api && node --test src/breakit.test.ts   # 24/24 defended
 ```
 
 The suite boots **one API server wired to one mock chain**
@@ -35,7 +35,7 @@ full picture.
 | 12 | NaN amount (`"give me money"`) | `Number.isFinite` check | `400` |
 | 13 | Amount beyond all venue liquidity | Caught → client error, **not** a crash | `400` |
 | 14 | Probe unknown transfer/memo id | 404, no enumeration leak | `404` |
-| 15 | SQL/NoSQL-style garbage recipient | Address regex in `gatherEvidence` → guard | `503 failClosed` |
+| 15 | SQL/NoSQL-style garbage recipient | `detectRecipient` validation **before** payment | `400 invalid_recipient` |
 | 16 | **Crash the server** with hostile input | Crash-proof handler wrapper — process survives | `health 200` |
 
 ## Fraud / evidence attacks
@@ -63,6 +63,18 @@ full picture.
 | 25 | Kill the quote chain | `failClosed()` on `eth_gasPrice` | `503 failClosed` |
 | 26 | Kill the risk chain | `failClosed()` on evidence reads | `503 failClosed` |
 | 27 | Any unexpected handler throw | Wrapper answers 500, process never dies | `health 200` |
+
+## Phone-recipient attacks (Opay-style payout)
+
+| # | Attack | Defence | Result |
+|---|--------|---------|--------|
+| 28 | Wrong-country phone (`+234…`) on the KE corridor | Corridor dial-code check in `detectRecipient` | `400 invalid_recipient` |
+| 29 | Malformed phone (`+254123`, `+254CALL-NOW`) | E.164 normaliser rejects before payment | `400` |
+| 30 | Claim chain reads for an MSISDN | Phones never touch the chain — `evidenceSource: phone-signals` | `202`, no fake evidence |
+| 31 | M-PESA blocklisted SIM | `phone_known_bad` hard-block rule | `403` |
+| 32 | Brand-new SIM + $2,000 + velocity burst | `high_value_new_phone` + velocity (combined 80) | `403` |
+| 33 | Reuse a wallet payment for a phone transfer | Single-use tx hash holds across recipient types | `402 replay` |
+| 34 | Phone payout while the risk chain is dead | Phone signals need no chain — proceeds on `phone-signals` | `202` (wallet would be `503`) |
 
 ## Known, documented limitations (honesty section)
 

@@ -10,7 +10,7 @@
  * Swap `venues` for live aggregator/oracle calls later without touching
  * the ranking logic.
  */
-import type { Corridor, Quote, QuoteEvidence, RouteOption } from "./types.ts";
+import type { Corridor, PayoutMode, Quote, QuoteEvidence, RouteOption } from "./types.ts";
 import { getGasPriceWei, type RpcClient } from "./chain.ts";
 
 /** Mock reference rates: 1 USDG → KES. */
@@ -18,6 +18,13 @@ const FX: Record<Corridor, number> = {
   NGN_KES: 129.4,
   GHS_KES: 9.8, // placeholder — Ghana ships post-buildathon
 };
+
+/**
+ * M-PESA float cost — pre-funding KES liquidity so payout is instant
+ * costs capital, and the sender pays for it. On-chain payout has no float
+ * (gas is already priced per-route), which is why wallet mode is cheaper.
+ */
+export const MPESA_FLOAT_USDG = 0.05;
 
 /** Gas units assumed per on-chain hop (ERC-20 transfer + bridge call). */
 export const GAS_PER_HOP = 150_000;
@@ -101,23 +108,36 @@ const OFFLINE_GAS: GasInput = {
   asOf: Date.now(),
 };
 
-function build(corridor: Corridor, amountUsdg: number, gas: GasInput): Quote {
+function build(
+  corridor: Corridor,
+  amountUsdg: number,
+  gas: GasInput,
+  payout: PayoutMode,
+): Quote {
   if (amountUsdg <= 0) {
     throw new RangeError("amountUsdg must be > 0");
   }
 
   const rate = FX[corridor];
   const now = Date.now();
+  const exit = payout === "phone" ? "mpesa" : "onchain";
 
   const routes: RouteOption[] = VENUES.map((v) => {
-    const venueFee = feeFor(v, amountUsdg);
-    const gasCost = round4(gasCostUsdg(v.path, gas.gwei));
+    const floatCost = payout === "phone" ? MPESA_FLOAT_USDG : 0;
+    const venueFee = feeFor(v, amountUsdg) + floatCost;
+    const path = [...v.path.slice(0, -1), exit];
+    // gas is priced on the REAL path: the on-chain exit pays gas, the
+    // M-PESA exit doesn't (it's off-chain — paid for via the float fee)
+    const gasCost = round4(gasCostUsdg(path, gas.gwei));
     const totalCostUsdg = venueFee + gasCost;
     const netUsdg = amountUsdg - totalCostUsdg;
     return {
       id: v.id,
-      label: v.label,
-      path: v.path,
+      label:
+        payout === "phone"
+          ? v.label
+          : v.label.replace(/M-PESA/g, "on-chain USDG"),
+      path,
       amountOutMinor: Math.floor(netUsdg * rate * 100) / 100,
       totalCostUsdg: round4(totalCostUsdg),
       gasCostUsdg: gasCost,
@@ -139,15 +159,22 @@ function build(corridor: Corridor, amountUsdg: number, gas: GasInput): Quote {
     liquidity: { source: "venue-model (pre-funded inventory, simulated)", asOf: now },
   };
 
-  return { corridor, amountInUsdg: amountUsdg, routes, evidence };
+  return { corridor, amountInUsdg: amountUsdg, routes, payout, evidence };
 }
 
 /**
  * Offline quote — gas is explicitly labelled offline (gwei = 0), never
  * presented as a chain read. Use getQuotesAsync for live gas.
+ *
+ * @param opts.payout  "phone" (M-PESA exit, default) or "wallet" (on-chain exit).
  */
-export function getQuotes(corridor: Corridor, amountUsdg: number): Quote {
-  return build(corridor, amountUsdg, OFFLINE_GAS);
+export function getQuotes(
+  corridor: Corridor,
+  amountUsdg: number,
+  opts: { payout?: PayoutMode } = {},
+): Quote {
+  const payout: PayoutMode = opts.payout === "wallet" ? "wallet" : "phone";
+  return build(corridor, amountUsdg, OFFLINE_GAS, payout);
 }
 
 /**
@@ -159,7 +186,7 @@ export function getQuotes(corridor: Corridor, amountUsdg: number): Quote {
 export async function getQuotesAsync(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { rpc?: RpcClient } = {},
+  opts: { rpc?: RpcClient; payout?: PayoutMode } = {},
 ): Promise<Quote> {
   let gas: GasInput = OFFLINE_GAS;
   if (opts.rpc) {
@@ -170,12 +197,17 @@ export async function getQuotesAsync(
       asOf: Date.now(),
     };
   }
-  return build(corridor, amountUsdg, gas);
+  const payout: PayoutMode = opts.payout === "wallet" ? "wallet" : "phone";
+  return build(corridor, amountUsdg, gas, payout);
 }
 
 /** Cheapest viable route — what the agent picks by default. */
-export function bestRoute(corridor: Corridor, amountUsdg: number): RouteOption {
-  const quote = getQuotes(corridor, amountUsdg);
+export function bestRoute(
+  corridor: Corridor,
+  amountUsdg: number,
+  opts: { payout?: PayoutMode } = {},
+): RouteOption {
+  const quote = getQuotes(corridor, amountUsdg, opts);
   return quote.routes[0];
 }
 

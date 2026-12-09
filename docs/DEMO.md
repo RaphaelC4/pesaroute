@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 122 green
+npm test                     # confirm 150 green
 anvil --silent               # terminal 1 — local chain
 npm run dev:api              # terminal 2 — API on :3000
 ```
@@ -26,11 +26,13 @@ cd agent && node src/index.ts
 
 Camera catches the loop:
 
-- `get_quote` → cheapest route picked, recipient gets 25,718 KES
-- `assess_risk` → **real chain evidence** (nonce/balance/code), PASS
+- `get_quote` → cheapest route picked, recipient gets 25,711 KES via **M-PESA**
+- `assess_risk(+254712345678)` → **phone signals** (SIM age, velocity, blocklist), PASS — no fake chain reads for an MSISDN
 - `execute` → `AWAITING_SIGNATURE`
+- 💥 drama: a blocklisted SIM comes back → **REFUSED**
 
-> "Three tools, real chain reads, and the money only moves when the human signs once. The agent never holds a key."
+> "Three tools, real evidence — chain reads for wallets, SIM signals for phones —
+> and the money only moves when the human signs once. The agent never holds a key."
 
 ## Beat 3 — The x402 API (25s)
 
@@ -43,6 +45,13 @@ curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
 curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
   -H "X-Payment-Signature: <tx-hash-from-cast-send>" \
   -d '{"amountUsdg":200,"recipient":"0x2222222222222222222222222222222222222222","addressAgeDays":800}' | head -30
+
+# 3. same API, Opay-style: pay to a PHONE number → M-PESA exit
+#    (needs its own payment tx — hashes are single-use)
+curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
+  -H "X-Payment-Signature: <second-tx-hash>" \
+  -d '{"amountUsdg":200,"recipient":"0712345678","phoneAgeDays":800}' | head -30
+# → recipientType: "phone", evidenceSource: "phone-signals", exit: M-PESA
 ```
 
 > "Other apps pay for this API in USDG — x402. The server doesn't trust the
@@ -55,11 +64,11 @@ curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
 cd api && node --test src/breakit.test.ts
 ```
 
-Let the 18 ✔ rows scroll.
+Let the 24 ✔ rows scroll.
 
-> "Forgery, replay, lying about wallet history, tampered receipts, killing the
-> chain mid-flight — eighteen attacks, every one refused. And the server never
-> crashes."
+> "Forgery, replay, lying about wallet history, wrong-country phone numbers,
+> blocklisted SIMs, tampered receipts, killing the chain mid-flight — twenty-four
+> attacks, every one refused. And the server never crashes."
 
 ## Beat 5 — Receipts you can prove (15s)
 

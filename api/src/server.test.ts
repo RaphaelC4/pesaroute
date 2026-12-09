@@ -54,7 +54,7 @@ describe("api", () => {
     const r = await fetch(`${base}/v1/transfers`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amountUsdg: 200, recipient: "0xSister" }),
+      body: JSON.stringify({ amountUsdg: 200, recipient: "0x2222222222222222222222222222222222222222" }),
     });
     assert.equal(r.status, 402);
     const body = await r.json();
@@ -68,7 +68,7 @@ describe("api", () => {
       headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-abc" },
       body: JSON.stringify({
         amountUsdg: 200,
-        recipient: "0xSister",
+        recipient: "0x2222222222222222222222222222222222222222",
         addressAgeDays: 800,
         priorTxCount: 42,
       }),
@@ -84,7 +84,7 @@ describe("api", () => {
     const r = await fetch(`${base}/v1/transfers`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-bad" },
-      body: JSON.stringify({ amountUsdg: 200, recipient: "0xBad", knownBad: true }),
+      body: JSON.stringify({ amountUsdg: 200, recipient: "0x3333333333333333333333333333333333333333", knownBad: true }),
     });
     assert.equal(r.status, 403);
     const body = await r.json();
@@ -213,15 +213,16 @@ describe("api fail-closed (RISK_RPC down)", () => {
     assert.match(body.reason, /failing closed/);
   });
 
-  it("still refuses malformed recipients (validation before RPC)", async () => {
+  it("rejects malformed recipients at validation (400, before payment or RPC)", async () => {
     const r = await fetch(`${base}/v1/transfers`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-y" },
       body: JSON.stringify({ amountUsdg: 200, recipient: "not-an-address" }),
     });
-    assert.equal(r.status, 503);
+    assert.equal(r.status, 400, "must fail validation before touching anything");
     const body = await r.json();
-    assert.equal(body.failClosed, true);
+    assert.equal(body.error, "invalid_recipient");
+    assert.match(body.hint, /\+254/);
   });
 
   it("GET /v1/quote refuses when gas evidence can't be read (503)", async () => {
@@ -230,6 +231,31 @@ describe("api fail-closed (RISK_RPC down)", () => {
     const body = await r.json();
     assert.equal(body.failClosed, true);
     assert.match(body.reason, /failing closed/);
+  });
+
+  it("phone transfers are unaffected by a dead risk chain (no chain read needed)", async () => {
+    // RISK_RPC is dead in this suite — a wallet would be refused, but a
+    // phone recipient never touches the chain: phone signals instead.
+    const wallet = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-w" },
+      body: JSON.stringify({
+        amountUsdg: 200,
+        recipient: "0x1111111111111111111111111111111111111111",
+        addressAgeDays: 800,
+      }),
+    });
+    assert.equal(wallet.status, 503, "wallet with dead chain must fail closed");
+
+    const phone = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-p" },
+      body: JSON.stringify({ amountUsdg: 200, recipient: "+254712345678", phoneAgeDays: 800 }),
+    });
+    assert.equal(phone.status, 202, "phone payout must proceed on phone signals");
+    const body = await phone.json();
+    assert.equal(body.evidenceSource, "phone-signals");
+    assert.equal(body.recipientType, "phone");
   });
 });
 
@@ -266,7 +292,7 @@ describe("api x402 on-chain payment verification", () => {
       headers: { "Content-Type": "application/json", "X-Payment-Signature": txHash },
       body: JSON.stringify({
         amountUsdg: 200,
-        recipient: "0xSister",
+        recipient: "0x2222222222222222222222222222222222222222",
         addressAgeDays: 800,
         priorTxCount: 42,
       }),
@@ -369,7 +395,7 @@ describe("api x402 on-chain payment verification", () => {
     const r = await fetch(`${base}/v1/transfers`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amountUsdg: 200, recipient: "0xSister" }),
+      body: JSON.stringify({ amountUsdg: 200, recipient: "0x2222222222222222222222222222222222222222" }),
     });
     assert.equal(r.status, 402);
     const body = await r.json();

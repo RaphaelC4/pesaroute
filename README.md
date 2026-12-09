@@ -12,9 +12,9 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **122 tests green** — routing, fraud scoring, x402 payment verification, receipts, contracts | 1 min |
-| `cd api && node --test src/breakit.test.ts` | **18 attacks, 18 defended** — payment forgery, replay, evidence lying, tampering, chain death | 30 s |
-| `cd agent && node src/index.ts` | agent quotes → risk-checks (real chain reads) → prepares → *"user signs once"* | 10 s |
+| `npm test` | **150 tests green** — routing, fraud scoring, recipients, x402 payment verification, receipts, contracts | 1 min |
+| `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
+| `cd agent && node src/index.ts` | agent quotes → risk-checks (chain reads for wallets, SIM signals for phones) → prepares → *"user signs once"* | 10 s |
 | `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.5 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
 | Read [docs/BREAK_IT.md](docs/BREAK_IT.md) | every attack we tried, the defence that stops it, and our honest limitations | 3 min |
 | Read [docs/JUDGING.md](docs/JUDGING.md) | rubric mapping + prize/milestone mechanics | 2 min |
@@ -32,7 +32,8 @@ sister receiving shilling for rent.
 | | |
 |---|---|
 | **Input** | Naira (NGN) |
-| **Output** | Kenyan Shilling (KES) → M-PESA wallet |
+| **Recipient** | **Phone number** (M-PESA) *or* **wallet address** (on-chain) — Opay-style |
+| **Output** | Kenyan Shilling (KES) → M-PESA, or USDG to a 0x wallet |
 | **Settlement** | USDG stablecoin (6 decimals) |
 | **Chains** | Robinhood Chain (primary) + Arbitrum (liquidity leg) |
 | **Speed** | ~40s — pre-funded liquidity pools mean no waiting on fiat ramps |
@@ -41,36 +42,36 @@ sister receiving shilling for rent.
 ## How it works
 
 ```
-  "Send $200 to my sister in Nairobi"
+  "Send $200 to my sister in Nairobi — she's on +254712345678"
               │
               ▼
    ┌─────────────────────┐
    │  Agent (LLM loop)   │  3 tools: get_quote / assess_risk / execute
    └─────────┬───────────┘   level-B autonomy: agent prepares, human signs
              ▼
-   ┌─────────────────────┐     ┌──────────────────────┐
-   │  Routing engine     │────▶│  Fraud scorer        │
-   │  cheapest safe path │     │  PASS / REVIEW/BLOCK │
-   │  real gas evidence  │     │  real chain evidence │
-   └─────────┬───────────┘     └──────────────────────┘
-             ▼
+   ┌─────────────────────┐     ┌──────────────────────────────┐
+   │  Routing engine     │────▶│  Fraud scorer                │
+   │  cheapest safe path │     │  PASS / REVIEW / BLOCK       │
+   │  real gas evidence  │     │  wallet → real chain reads   │
+   └─────────┬───────────┘     │  phone  → SIM/velocity signals│
+             ▼                 └──────────────────────────────┘
    ┌─────────────────────┐
    │  RemittanceEscrow   │  USDG settle on Robinhood Chain ↔ Arbitrum
    │  + MemoAnchor       │  receipt hash anchored on-chain
    └─────────┬───────────┘
              ▼
-      M-PESA payout (KES)
+   phone: M-PESA payout (KES)      wallet: on-chain USDG
 ```
 
 **Other apps plug in too (x402, machine-payable):**
 
 ```
-POST /v1/transfers
+POST /v1/transfers   recipient = "+2547…" (M-PESA) or "0x…" (wallet)
 → 402 { payTo, asset: "USDG", amount: 500000 }        ← exact x402 terms
 → client pays on-chain, retries with X-Payment-Signature: <tx hash>
 → server verifies the receipt on-chain (Transfer log, right token,
   right treasury, ≥ price, status 0x1, single-use)      ← real verification
-→ 202 { transfer_id, status, receipt: { hash } }
+→ 202 { transfer_id, status, recipientType, receipt: { hash } }
 ```
 
 ## What's real vs modelled (nothing implied)
@@ -79,6 +80,7 @@ POST /v1/transfers
 |---|---|---|
 | Escrow + anchor contracts | **Real** — deployed & exercised on anvil, 21 Foundry tests | `forge test` |
 | Chain reads (risk evidence) | **Real** JSON-RPC: nonce, balance, code — overrides client claims | `engine/src/chain.ts` |
+| Phone recipients (Opay-style) | **Real** validation — E.164 normalisation, corridor dial-code check; SIM age/velocity/blocklist signals, never fake chain reads | `engine/src/recipients.ts` |
 | x402 payment verification | **Real** — tx receipt + Transfer log proof, single-use, fail-closed | `api/src/payments.ts` |
 | Quote gas evidence | **Real** `eth_gasPrice` when `QUOTE_RPC` set — labelled offline otherwise | `Quote.evidence` |
 | Receipt integrity | **Real** — canonical JSON → SHA-256 → anchored on-chain, re-verifiable | `MemoAnchor` |
@@ -90,7 +92,7 @@ POST /v1/transfers
 Judging criteria → our answer:
 
 - **Smart contract quality** — `RemittanceEscrow` (quote → settle/refund, OZ guards, NatSpec) + `MemoAnchor` (tamper-evident receipts); 21 tests incl. fuzz
-- **Product-market fit** — $50B+ African remittance market, 7–10% fee pain; API-first so any app can build on us
+- **Product-market fit** — $50B+ African remittance market, 7–10% fee pain; send to a **phone number or wallet** (how people actually receive money); API-first so any app can build on us
 - **Innovation & creativity** — autonomous agent + x402 machine-payable API + cheapest-route selection + on-chain decision receipts
 - **Real problem solving** — NG→KE corridor families actually use, priced for real people, fraud-scored before payout
 - **USDG integration** ✅ USDG is the settlement asset *and* the API payment currency (6-decimal correct)
@@ -102,8 +104,8 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **122 tests**: 42 engine + 59 API + 21 contracts — `npm test`
-- **Break-it matrix**: 18 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
+- **150 tests**: 63 engine + 66 API + 21 contracts — `npm test`
+- **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
 - **Anchoring e2e**: API receipt → SHA-256 → `forge script AnchorMemos` → `cast call isAnchored` → `true`
 - **Crash-proof**: hostile input can't kill the server (proven in the suite)
 
@@ -121,7 +123,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 122 tests — engine + api + contracts
+npm test                # 150 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:api         # API on :3000 → 402 → pay → 202
 ```

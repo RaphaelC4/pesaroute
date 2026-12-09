@@ -15,6 +15,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { getQuotes, getQuotesAsync } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
+import { detectRecipient, RECIPIENT_HINT } from "../../engine/src/recipients.ts";
 import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
 import type { RiskInput } from "../../engine/src/types.ts";
@@ -49,7 +50,15 @@ const usedPayments = new Set<string>();
 /** In-memory store — swap for a real DB later. */
 const transfers = new Map<
   string,
-  { id: string; status: string; corridor: string; amountUsdg: number; createdAt: number }
+  {
+    id: string;
+    status: string;
+    corridor: string;
+    recipient: string;
+    recipientType: "phone" | "wallet";
+    amountUsdg: number;
+    createdAt: number;
+  }
 >();
 
 function json(res: import("node:http").ServerResponse, status: number, body: unknown) {
@@ -87,12 +96,17 @@ async function handle(
   if (req.method === "GET" && url.pathname === "/v1/quote") {
     const corridor = (url.searchParams.get("corridor") ?? "NGN_KES") as "NGN_KES";
     const amount = Number(url.searchParams.get("amount"));
+    const payoutRaw = url.searchParams.get("payout");
+    if (payoutRaw && payoutRaw !== "phone" && payoutRaw !== "wallet") {
+      return json(res, 400, { error: "payout must be 'phone' (M-PESA) or 'wallet' (on-chain)" });
+    }
+    const payout = payoutRaw === "wallet" ? ("wallet" as const) : ("phone" as const);
     try {
       if (QUOTE_RPC) {
         // Live gas evidence — a dead RPC must refuse (fail closed), not
         // silently return numbers that look like chain reads.
         const guard = await failClosed("quote gas evidence", () =>
-          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC) }),
+          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC), payout }),
         );
         if (!guard.ok || !guard.value) {
           return json(res, 503, {
@@ -104,7 +118,7 @@ async function handle(
         }
         return json(res, 200, guard.value);
       }
-      return json(res, 200, getQuotes(corridor, amount));
+      return json(res, 200, getQuotes(corridor, amount, { payout }));
     } catch (err) {
       return json(res, 400, { error: (err as Error).message });
     }
@@ -129,9 +143,17 @@ async function handle(
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
       return json(res, 400, { error: "amountUsdg must be a positive number" });
     }
+
+    // Opay-style: recipient is either a phone number (M-PESA) or a wallet.
+    // Detected and validated BEFORE any payment is taken.
+    const rec = detectRecipient(String(recipient), corridor);
+    if (!rec) {
+      return json(res, 400, { error: "invalid_recipient", hint: RECIPIENT_HINT });
+    }
+
     let best;
     try {
-      best = getQuotes(corridor, amountNum).routes[0];
+      best = getQuotes(corridor, amountNum, { payout: rec.type }).routes[0];
     } catch (err) {
       // e.g. "No route has liquidity for X" — a client error, not a crash
       return json(res, 400, { error: (err as Error).message });
@@ -206,20 +228,38 @@ async function handle(
     }
 
     // Pre-flight risk check — the fraud scorer has veto power.
-    // With RISK_RPC set, evidence comes from real chain reads; if the RPC is
-    // unreachable the transfer is REFUSED (fail closed), never queued blind.
+    // Wallets: with RISK_RPC set, evidence comes from real chain reads; if
+    // the RPC is unreachable the transfer is REFUSED (fail closed), never
+    // queued blind. Phones: there is no chain for an MSISDN — phone signals
+    // (SIM age, velocity, blocklist) apply instead, no fake chain reads.
     const riskInput: RiskInput = {
-      address: recipient,
+      address: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipientType: rec.type,
       amountUsdg: amountNum,
       velocity24h: body?.velocity24h ?? 0,
       knownBad: body?.knownBad,
-      ...(body?.addressAgeDays !== undefined ? { addressAgeDays: Number(body.addressAgeDays) } : {}),
-      ...(body?.priorTxCount !== undefined ? { priorTxCount: Number(body.priorTxCount) } : {}),
+      ...(rec.type === "phone"
+        ? {
+            ...(body?.phoneAgeDays !== undefined
+              ? { phoneAgeDays: Number(body.phoneAgeDays) }
+              : {}),
+            ...(body?.phoneKnownBad !== undefined
+              ? { phoneKnownBad: Boolean(body.phoneKnownBad) }
+              : {}),
+          }
+        : {
+            ...(body?.addressAgeDays !== undefined
+              ? { addressAgeDays: Number(body.addressAgeDays) }
+              : {}),
+            ...(body?.priorTxCount !== undefined
+              ? { priorTxCount: Number(body.priorTxCount) }
+              : {}),
+          }),
     };
 
-    if (RISK_RPC) {
+    if (RISK_RPC && rec.type === "wallet") {
       const guard = await failClosed("chain evidence", () =>
-        gatherEvidence(createRpc(RISK_RPC), String(recipient)),
+        gatherEvidence(createRpc(RISK_RPC), rec.type === "wallet" ? rec.address : ""),
       );
       if (!guard.ok || !guard.value) {
         return json(res, 503, {
@@ -242,6 +282,8 @@ async function handle(
       id,
       status: risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED",
       corridor,
+      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipientType: rec.type,
       amountUsdg: amountNum,
       createdAt: Date.now(),
     });
@@ -254,7 +296,8 @@ async function handle(
       id,
       corridor,
       amountUsdg: amountNum,
-      recipient: String(recipient),
+      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipientType: rec.type,
       route: {
         id: best.id,
         label: best.label,
@@ -262,7 +305,7 @@ async function handle(
         etaSeconds: best.etaSeconds,
       },
       risk: { verdict: risk.verdict, riskScore: risk.riskScore, reasons: risk.reasons },
-      evidenceSource: risk.evidence ? "chain" : "client-supplied",
+      evidenceSource: risk.evidenceSource ?? "client-supplied",
       status,
       createdAt: Date.now(),
     };
@@ -274,6 +317,8 @@ async function handle(
     return json(res, 202, {
       transfer_id: id,
       status,
+      recipientType: rec.type,
+      payout: rec.type === "phone" ? "M-PESA (operator disburses to MSISDN)" : "on-chain USDG",
       route: best,
       risk,
       evidenceSource: receipt.evidenceSource,

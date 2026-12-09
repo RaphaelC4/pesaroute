@@ -49,12 +49,17 @@ export interface QuoteEvidence {
   liquidity: SourceTag;
 }
 
+/** Where the money lands: M-PESA (phone) or an on-chain wallet. */
+export type PayoutMode = "phone" | "wallet";
+
 /** Ranked quote returned to the agent / API client. */
 export interface Quote {
   corridor: Corridor;
   amountInUsdg: number;
   /** Best route first. */
   routes: RouteOption[];
+  /** Which exit leg the routes are priced for. */
+  payout: PayoutMode;
   /** Provenance: which numbers were read from the chain vs modelled. */
   evidence: QuoteEvidence;
 }
@@ -68,13 +73,26 @@ export interface RiskResult {
   reasons: string[];
   /** Present when the decision used real chain reads — the audit trail. */
   evidence?: ChainEvidence;
+  /**
+   * Where the verdict's signals came from:
+   *  - "chain"          real JSON-RPC reads (wallet recipients)
+   *  - "phone-signals"  SIM age / velocity / blocklist (phone recipients —
+   *                    there is no chain for an MSISDN, and we never fake one)
+   *  - "client-supplied" caller claims, unverified (no RPC configured)
+   */
+  evidenceSource?: "chain" | "phone-signals" | "client-supplied";
 }
+
+/** Who gets the money — an MSISDN (M-PESA) or an 0x wallet (on-chain). */
+export type RecipientKind = "phone" | "wallet";
 
 /** Inputs to the fraud scorer. */
 export interface RiskInput {
   /** Recipient / payout address (or hashed M-PESA identity). */
   address: string;
   amountUsdg: number;
+  /** phone = M-PESA payout path, wallet = on-chain (drives which rules apply). */
+  recipientType?: RecipientKind;
   /** Age of the address in days (from an indexer when available). */
   addressAgeDays?: number;
   /** Prior transactions seen from this address (overridden by evidence). */
@@ -83,6 +101,10 @@ export interface RiskInput {
   velocity24h?: number;
   /** Whether the address appears on a known-bad list. */
   knownBad?: boolean;
+  /** Phone recipients: days the SIM/MSISDN has existed (telecom KYC data). */
+  phoneAgeDays?: number;
+  /** Phone recipients: M-PESA fraud / stolen-SIM blocklist hit. */
+  phoneKnownBad?: boolean;
   /** Real chain reads — when present, overrides claimed signals. */
   evidence?: ChainEvidence;
 }

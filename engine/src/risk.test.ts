@@ -125,3 +125,102 @@ describe("risk scorer", () => {
     assert.equal(r.verdict, "PASS");
   });
 });
+
+// ── Phone recipients (M-PESA payout path) ─────────────────────
+describe("risk — phone recipients", () => {
+  const phone = {
+    address: "+254712345678",
+    recipientType: "phone" as const,
+    amountUsdg: 200,
+    velocity24h: 0,
+    phoneAgeDays: 800,
+  };
+
+  it("M-PESA blocklist hit → BLOCK (hard)", () => {
+    const r = assessRisk({ ...phone, phoneKnownBad: true });
+    assert.equal(r.verdict, "BLOCK");
+    assert.ok(r.reasons.some((x) => x.includes("M-PESA fraud blocklist")));
+  });
+
+  it("brand-new SIM + high value → REVIEW with the SIM-age reason", () => {
+    const r = assessRisk({ ...phone, phoneAgeDays: 3, amountUsdg: 2000 });
+    assert.equal(r.verdict, "REVIEW");
+    assert.ok(r.reasons.some((x) => x.includes("Brand-new SIM")));
+  });
+
+  it("new SIM + high value + velocity → BLOCK on combined score", () => {
+    const r = assessRisk({ ...phone, phoneAgeDays: 3, amountUsdg: 2000, velocity24h: 6 });
+    assert.equal(r.verdict, "BLOCK"); // 45 + 35 = 80
+  });
+
+  it("wallet-only rules NEVER fire for phones", () => {
+    // priorTxCount 0 + young address would fire no_history for a wallet
+    const r = assessRisk({ ...phone, addressAgeDays: 5, priorTxCount: 0, phoneAgeDays: 800 });
+    assert.equal(r.verdict, "PASS");
+    assert.ok(
+      !r.reasons.some((x) => x.includes("No transaction history")),
+      "chain-history rules must not pretend to know a phone",
+    );
+  });
+
+  it("phones report evidenceSource = phone-signals (never chain)", () => {
+    const r = assessRisk(phone);
+    assert.equal(r.evidenceSource, "phone-signals");
+    assert.equal(r.evidence, undefined);
+  });
+
+  it("even a smuggled-in chain evidence object is stripped for phones", () => {
+    const r = assessRisk({
+      ...phone,
+      evidence: {
+        address: "+254712345678",
+        txCount: 42,
+        balanceWei: "1000000000000000000",
+        isContract: false,
+        blockNumber: 1,
+        source: "http://fake",
+        asOf: 1,
+      },
+    });
+    assert.equal(r.evidence, undefined, "an MSISDN must never carry chain reads");
+    assert.equal(r.evidenceSource, "phone-signals");
+  });
+
+  it("established phone stays PASS", () => {
+    const r = assessRisk(phone);
+    assert.equal(r.verdict, "PASS");
+    assert.equal(r.riskScore, 0);
+  });
+});
+
+// ── evidenceSource honesty ────────────────────────────────────
+describe("risk — evidence source labelling", () => {
+  it("wallet with chain reads → chain", () => {
+    const r = assessRisk({
+      address: "0x1111111111111111111111111111111111111111",
+      amountUsdg: 200,
+      addressAgeDays: 800,
+      priorTxCount: 42,
+      evidence: {
+        address: "0x1111111111111111111111111111111111111111",
+        txCount: 42,
+        balanceWei: "1000000000000000000",
+        isContract: false,
+        blockNumber: 1,
+        source: "http://rpc",
+        asOf: 1,
+      },
+    });
+    assert.equal(r.evidenceSource, "chain");
+  });
+
+  it("wallet without RPC → client-supplied", () => {
+    const r = assessRisk({
+      address: "0x1111111111111111111111111111111111111111",
+      amountUsdg: 200,
+      addressAgeDays: 800,
+      priorTxCount: 42,
+    });
+    assert.equal(r.evidenceSource, "client-supplied");
+  });
+});

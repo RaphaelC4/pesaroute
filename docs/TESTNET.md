@@ -21,6 +21,10 @@ Verified live: **Dec 9, 2026** — both RPCs responded with the chain IDs below.
 
 Source: https://docs.paxos.com/guides/stablecoin/usdg/testnet
 
+Verified on-chain **Dec 9, 2026**: both tUSDG addresses returned non-empty
+bytecode on their respective testnets (`eth_getCode`), and both RPCs reported
+the chain IDs above.
+
 > ⚠️ **USDG has 6 decimals, not 18.** The escrow contract moves raw units so it's
 > decimals-agnostic — but any off-chain math (API pricing, UI display) must use `1e6`.
 

@@ -5,13 +5,16 @@
  * decides *when* to call what. Keep this list short — it's the demo story.
  *
  * Safety: every path into `execute` runs through the fail-closed guard —
- * if chain evidence cannot be gathered, the transfer is REFUSED, not queued.
+ * if chain evidence cannot be gathered for a WALLET recipient, the transfer
+ * is REFUSED, not queued. Phone recipients never touch the chain (an MSISDN
+ * has no chain — phone signals apply instead, and we never fake a read).
  * The agent prepares; the human signs (level-B autonomy).
  */
 import { getQuotes } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
 import { failClosed, assertProceed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
+import { detectRecipient, RECIPIENT_HINT } from "../../engine/src/recipients.ts";
 import type { RiskInput, RiskResult } from "../../engine/src/types.ts";
 
 export interface ToolResult {
@@ -21,9 +24,9 @@ export interface ToolResult {
 }
 
 /** Tool 1 — ranked routes for a corridor. */
-export function getQuote(corridor: "NGN_KES", amountUsdg: number): ToolResult {
+export function getQuote(corridor: "NGN_KES", amountUsdg: number, payout: "phone" | "wallet" = "phone"): ToolResult {
   try {
-    const quote = getQuotes(corridor, amountUsdg);
+    const quote = getQuotes(corridor, amountUsdg, { payout });
     const best = quote.routes[0];
     return {
       tool: "get_quote",
@@ -32,7 +35,7 @@ export function getQuote(corridor: "NGN_KES", amountUsdg: number): ToolResult {
         ...quote,
         recommendation: {
           routeId: best.id,
-          why: `Cheapest viable route: ${best.totalCostUsdg} USDG fee, ~${best.etaSeconds}s`,
+          why: `Cheapest viable route: ${best.totalCostUsdg} USDG fee, ~${best.etaSeconds}s, exits via ${payout === "phone" ? "M-PESA" : "on-chain USDG"}`,
         },
       },
     };
@@ -42,22 +45,38 @@ export function getQuote(corridor: "NGN_KES", amountUsdg: number): ToolResult {
 }
 
 /**
- * Attach real chain evidence when EVIDENCE_RPC is configured.
- * Returns null when verification could not complete (caller must fail closed).
+ * Resolve the recipient and attach real chain evidence for WALLETS when
+ * EVIDENCE_RPC is configured. Phones skip the chain entirely (phone
+ * rules apply). Returns null when wallet verification could not complete
+ * (caller must fail closed).
  */
 async function withEvidence(input: RiskInput): Promise<RiskInput | null> {
+  const rec = detectRecipient(input.address);
+  if (!rec) {
+    return null; // neither wallet nor phone → refuse (fail closed)
+  }
+  const base: RiskInput = { ...input, address: rec.type === "phone" ? rec.msisdn : rec.address, recipientType: rec.type };
+
   const rpcUrl = process.env.EVIDENCE_RPC;
-  if (!rpcUrl) return input; // no RPC configured — client-supplied signals, flagged below
+  if (!rpcUrl || rec.type === "phone") return base; // no chain reads for MSISDNs
 
   const guard = await failClosed("chain evidence", () =>
-    gatherEvidence(createRpc(rpcUrl), input.address),
+    gatherEvidence(createRpc(rpcUrl), rec.address),
   );
   if (!guard.ok || !guard.value) return null;
-  return { ...input, evidence: guard.value };
+  return { ...base, evidence: guard.value };
 }
 
 /** Tool 2 — fraud/scam verdict before any payout. */
 export async function assess(input: RiskInput): Promise<ToolResult> {
+  if (!detectRecipient(input.address)) {
+    return {
+      tool: "assess_risk",
+      ok: false,
+      data: { invalidRecipient: true, hint: RECIPIENT_HINT },
+    };
+  }
+
   const withEv = await withEvidence(input);
   if (withEv === null) {
     return {
@@ -76,7 +95,6 @@ export async function assess(input: RiskInput): Promise<ToolResult> {
     ok: true,
     data: {
       ...result,
-      evidenceSource: withEv.evidence ? "chain" : "client-supplied",
       action:
         result.verdict === "BLOCK"
           ? "DO NOT payout — inform the sender"
@@ -90,9 +108,17 @@ export async function assess(input: RiskInput): Promise<ToolResult> {
 export interface ExecuteInput {
   corridor: "NGN_KES";
   amountUsdg: number;
+  /** Wallet (0x…) or phone (+254… / 07…) — Opay-style. */
   recipient: string;
   /** Optional override — otherwise cheapest route is used. */
   routeId?: string;
+  /** Risk signals forwarded to the scorer (SIM age, velocity, blocklists…). */
+  addressAgeDays?: number;
+  priorTxCount?: number;
+  velocity24h?: number;
+  knownBad?: boolean;
+  phoneAgeDays?: number;
+  phoneKnownBad?: boolean;
 }
 
 /**
@@ -103,39 +129,46 @@ export interface ExecuteInput {
  * unless risk verification SUCCEEDED (fail closed).
  */
 export async function execute(input: ExecuteInput): Promise<ToolResult> {
+  const rec = detectRecipient(input.recipient, input.corridor);
+  if (!rec) {
+    return { tool: "execute", ok: false, data: { invalidRecipient: true, hint: RECIPIENT_HINT } };
+  }
+
   // 1. Risk must be *verified* — a failed check means no transfer
   const riskRes = await assess({
-    address: input.recipient,
+    address: rec.type === "phone" ? rec.msisdn : rec.address,
     amountUsdg: input.amountUsdg,
+    ...(input.addressAgeDays !== undefined ? { addressAgeDays: input.addressAgeDays } : {}),
+    ...(input.priorTxCount !== undefined ? { priorTxCount: input.priorTxCount } : {}),
+    ...(input.velocity24h !== undefined ? { velocity24h: input.velocity24h } : {}),
+    ...(input.knownBad !== undefined ? { knownBad: input.knownBad } : {}),
+    ...(input.phoneAgeDays !== undefined ? { phoneAgeDays: input.phoneAgeDays } : {}),
+    ...(input.phoneKnownBad !== undefined ? { phoneKnownBad: input.phoneKnownBad } : {}),
   });
   if (!riskRes.ok) {
+    const d = riskRes.data as { reason?: string; hint?: string };
     return {
       tool: "execute",
       ok: false,
       data: {
-        failClosed: true,
-        reason: (riskRes.data as { reason: string }).reason,
+        ...(d.hint ? { invalidRecipient: true, hint: d.hint } : { failClosed: true, reason: d.reason }),
         message: "Refusing to prepare transfer: risk verification did not complete",
       },
     };
   }
 
-  const risk = (riskRes.data as { evidence?: unknown } & RiskResult);
+  const risk = riskRes.data as RiskResult;
   const proceed = assertProceed(risk.verdict);
   if (!proceed.ok) {
     return {
       tool: "execute",
       ok: false,
-      data: {
-        refused: true,
-        risk,
-        message: proceed.reason,
-      },
+      data: { refused: true, risk, message: proceed.reason },
     };
   }
 
-  // 2. Route it
-  const quote = getQuotes(input.corridor, input.amountUsdg);
+  // 2. Route it — exit leg matches the recipient type
+  const quote = getQuotes(input.corridor, input.amountUsdg, { payout: rec.type });
   const route = input.routeId ? quote.routes.find((r) => r.id === input.routeId) : quote.routes[0];
   if (!route) {
     return { tool: "execute", ok: false, data: { error: `Route ${input.routeId} not available` } };
@@ -148,12 +181,15 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
     data: {
       status: "AWAITING_SIGNATURE",
       route,
-      recipient: input.recipient,
+      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipientType: rec.type,
+      payout: rec.type === "phone" ? "M-PESA (operator disburses to MSISDN)" : "on-chain USDG",
       amountInUsdg: input.amountUsdg,
       payoutMinor: route.amountOutMinor,
       chain: "robinhood-testnet",
-      risk: { verdict: risk.verdict, riskScore: risk.riskScore, evidenceSource: risk.evidence ? "chain" : "client-supplied" },
-      next: "user signs createQuote() → payout operator settles → M-PESA disbursement",
+      risk: { verdict: risk.verdict, riskScore: risk.riskScore, evidenceSource: risk.evidenceSource },
+      next: "user signs createQuote() → payout operator settles → " +
+        (rec.type === "phone" ? "M-PESA disbursement" : "on-chain transfer"),
     },
   };
 }
@@ -168,36 +204,45 @@ export const TOOL_SCHEMAS = [
       properties: {
         corridor: { type: "string", enum: ["NGN_KES"] },
         amountUsdg: { type: "number", exclusiveMinimum: 0 },
+        payout: { type: "string", enum: ["phone", "wallet"], description: "phone = M-PESA exit (default), wallet = on-chain exit" },
       },
       required: ["corridor", "amountUsdg"],
     },
   },
   {
     name: "assess_risk",
-    description: "Score a payout address for fraud before transferring.",
+    description: "Score a recipient for fraud before transferring. Accepts a wallet (0x…) or phone (+254…). Phones use SIM/velocity signals, wallets use real chain reads.",
     parameters: {
       type: "object",
       properties: {
-        address: { type: "string" },
+        address: { type: "string", description: "wallet 0x… or phone +254…/07…" },
         amountUsdg: { type: "number" },
-        addressAgeDays: { type: "number" },
+        addressAgeDays: { type: "number", description: "wallet: days since first seen" },
         priorTxCount: { type: "number" },
         velocity24h: { type: "number" },
         knownBad: { type: "boolean" },
+        phoneAgeDays: { type: "number", description: "phone: SIM age in days" },
+        phoneKnownBad: { type: "boolean", description: "phone: M-PESA fraud blocklist hit" },
       },
       required: ["address", "amountUsdg"],
     },
   },
   {
     name: "execute",
-    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails.",
+    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails. Recipient can be a phone number or wallet address.",
     parameters: {
       type: "object",
       properties: {
         corridor: { type: "string", enum: ["NGN_KES"] },
         amountUsdg: { type: "number" },
-        recipient: { type: "string" },
+        recipient: { type: "string", description: "phone (+2547… / 07…) or wallet (0x…)" },
         routeId: { type: "string" },
+        phoneAgeDays: { type: "number" },
+        phoneKnownBad: { type: "boolean" },
+        addressAgeDays: { type: "number" },
+        priorTxCount: { type: "number" },
+        velocity24h: { type: "number" },
+        knownBad: { type: "boolean" },
       },
       required: ["corridor", "amountUsdg", "recipient"],
     },

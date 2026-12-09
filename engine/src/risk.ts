@@ -34,18 +34,45 @@ const RULES: Rule[] = [
     test: (i) => i.knownBad === true,
   },
   {
+    id: "phone_known_bad",
+    description: "Phone number appears on the M-PESA fraud / stolen-SIM list",
+    weight: 100,
+    hardBlock: true,
+    reason: "Phone number is on the M-PESA fraud blocklist",
+    test: (i) => i.recipientType === "phone" && i.phoneKnownBad === true,
+  },
+  {
     id: "high_value_new_address",
     description: "Fresh address receiving a large amount",
     weight: 45,
     reason: "New address receiving a high-value transfer",
-    test: (i) => i.addressAgeDays < 7 && i.amountUsdg > 1_000,
+    test: (i) =>
+      i.recipientType !== "phone" &&
+      i.addressAgeDays !== undefined &&
+      i.addressAgeDays < 7 &&
+      i.amountUsdg > 1_000,
+  },
+  {
+    id: "high_value_new_phone",
+    description: "Brand-new SIM receiving a large amount",
+    weight: 45,
+    reason: "Brand-new SIM receiving a high-value transfer",
+    test: (i) =>
+      i.recipientType === "phone" &&
+      i.phoneAgeDays !== undefined &&
+      i.phoneAgeDays < 7 &&
+      i.amountUsdg > 1_000,
   },
   {
     id: "no_history",
     description: "Address has never been seen before",
     weight: 20,
     reason: "No transaction history for this address",
-    test: (i) => i.priorTxCount === 0 && i.addressAgeDays < 30,
+    test: (i) =>
+      i.recipientType !== "phone" &&
+      i.priorTxCount === 0 &&
+      i.addressAgeDays !== undefined &&
+      i.addressAgeDays < 30,
   },
   {
     id: "velocity",
@@ -63,9 +90,9 @@ const RULES: Rule[] = [
   },
   {
     id: "micro_probe",
-    description: "Tiny first transfer to a fresh address (probe pattern)",
+    description: "Tiny first transfer to a fresh recipient (probe pattern)",
     weight: 15,
-    reason: "Probe-sized transfer to an unproven address",
+    reason: "Probe-sized transfer to an unproven recipient",
     test: (i) => i.amountUsdg < 5 && i.priorTxCount === 0,
   },
   {
@@ -101,7 +128,9 @@ const REVIEW_SCORE = 30;
  * claimed `priorTxCount` — the chain is the source of truth.
  */
 export function assessRisk(input: RiskInput): RiskResult {
-  const ev = input.evidence;
+  // Phones never carry chain evidence — an MSISDN has no chain, and we
+  // never dress up client claims as reads. Phone rules apply instead.
+  const ev = input.recipientType === "phone" ? undefined : input.evidence;
   const effective: RiskInput = ev
     ? { ...input, priorTxCount: ev.txCount }
     : input;
@@ -130,6 +159,11 @@ export function assessRisk(input: RiskInput): RiskResult {
     verdict,
     riskScore: score,
     reasons,
+    evidenceSource: ev
+      ? "chain"
+      : input.recipientType === "phone"
+        ? "phone-signals"
+        : "client-supplied",
     ...(ev ? { evidence: ev } : {}),
   };
 }

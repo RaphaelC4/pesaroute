@@ -8,6 +8,7 @@ const baseReceipt: TransferReceipt = {
   corridor: "NGN_KES",
   amountUsdg: 200,
   recipient: "0x1111111111111111111111111111111111111111",
+  recipientType: "wallet",
   route: { id: "arb_curve", label: "Robinhood → Arbitrum → M-PESA", totalCostUsdg: 1.25, etaSeconds: 44 },
   risk: { verdict: "PASS", riskScore: 0, reasons: ["No risk signals triggered"] },
   evidenceSource: "chain",

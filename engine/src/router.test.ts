@@ -99,4 +99,46 @@ describe("router", () => {
     assert.equal(oneHop * 2, twoHop); // linear in hops
     assert.equal(gasCostUsdg(["robinhood", "mpesa"], 0), 0); // fiat exit pays no gas
   });
+
+  // ── Payout modes: phone (M-PESA) vs wallet (on-chain) ──────
+
+  it("defaults to the M-PESA (phone) exit — the product story", () => {
+    const q = getQuotes("NGN_KES", 200);
+    assert.equal(q.payout, "phone");
+    assert.ok(q.routes.every((r) => r.path.includes("mpesa")));
+    assert.ok(q.routes.every((r) => r.label.includes("M-PESA")));
+  });
+
+  it("wallet mode exits on-chain: label + path swapped, no M-PESA", () => {
+    const q = getQuotes("NGN_KES", 200, { payout: "wallet" });
+    assert.equal(q.payout, "wallet");
+    for (const r of q.routes) {
+      assert.ok(r.path.includes("onchain"), `${r.id} must exit on-chain`);
+      assert.ok(!r.path.includes("mpesa"));
+      assert.ok(!r.label.includes("M-PESA"), "wallet routes must not advertise M-PESA");
+      assert.ok(r.label.includes("on-chain USDG"));
+    }
+  });
+
+  it("wallet mode is cheaper: no M-PESA float fee", () => {
+    const phone = getQuotes("NGN_KES", 200, { payout: "phone" });
+    const wallet = getQuotes("NGN_KES", 200, { payout: "wallet" });
+    for (let i = 0; i < phone.routes.length; i++) {
+      const p = phone.routes.find((r) => r.id === phone.routes[i].id)!;
+      const w = wallet.routes.find((r) => r.id === phone.routes[i].id)!;
+      // phone pays exactly the float more (gas for the on-chain exit is tiny)
+      assert.ok(p.totalCostUsdg > w.totalCostUsdg, `${p.id}: phone must cost more than wallet`);
+      assert.ok(p.totalCostUsdg - w.totalCostUsdg >= 0.04, "≈ 0.05 float");
+    }
+  });
+
+  it("both modes rank cheapest-first and keep the ~40s story", () => {
+    for (const payout of ["phone", "wallet"] as const) {
+      const { routes } = getQuotes("NGN_KES", 200, { payout });
+      for (let i = 1; i < routes.length; i++) {
+        assert.ok(routes[i - 1].totalCostUsdg <= routes[i].totalCostUsdg, `${payout} ranking`);
+      }
+      assert.ok(routes[0].etaSeconds <= 60, `${payout} eta`);
+    }
+  });
 });
