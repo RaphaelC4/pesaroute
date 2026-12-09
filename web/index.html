@@ -1,0 +1,964 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PesaRoute — NG→KE autonomous remittance</title>
+<style>
+  :root{
+    --bg:#0a0b0f;
+    --panel:#101319;
+    --panel2:#0d1015;
+    --line:#1e232d;
+    --line2:#2a3140;
+    --ink:#e9e6df;
+    --muted:#8b93a3;
+    --dim:#5b6373;
+    --amber:#f0b429;
+    --amber-dim:rgba(240,180,41,.14);
+    --green:#3ddc97;
+    --green-dim:rgba(61,220,151,.12);
+    --red:#ff6154;
+    --red-dim:rgba(255,97,84,.12);
+    --blue:#6aa8ff;
+    --blue-dim:rgba(106,168,255,.12);
+    --mono:"Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(1100px 520px at 14% -12%, rgba(240,180,41,.09), transparent 62%),
+      radial-gradient(900px 460px at 92% 112%, rgba(61,220,151,.05), transparent 60%),
+      repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
+      repeating-linear-gradient(90deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
+      var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:15px;
+    line-height:1.5;
+    overflow:hidden;
+  }
+  body::after{ /* film grain */
+    content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;z-index:9;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E");
+  }
+  ::selection{background:var(--amber);color:#0a0b0f}
+
+  /* ── top bar ─────────────────────────────────────────── */
+  .topbar{
+    height:56px;display:flex;align-items:center;gap:14px;padding:0 20px;
+    border-bottom:1px solid var(--line);
+    background:rgba(10,11,15,.82);backdrop-filter:blur(6px);
+    position:relative;z-index:5;
+  }
+  .mark{display:flex;align-items:center;gap:10px}
+  .mark svg{display:block}
+  .wordmark{
+    font-family:var(--mono);font-size:15px;font-weight:700;
+    letter-spacing:.22em;color:var(--ink);
+  }
+  .wordmark b{color:var(--amber);font-weight:700}
+  .tagline{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;
+    color:var(--dim);text-transform:uppercase;border-left:1px solid var(--line);
+    padding-left:14px;margin-left:2px;
+  }
+  .grow{flex:1}
+  .chip{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+    border:1px solid var(--line2);color:var(--muted);padding:5px 10px;border-radius:3px;
+    white-space:nowrap;
+  }
+  .chip.usdg{color:var(--amber);border-color:rgba(240,180,41,.35);background:var(--amber-dim)}
+  .health{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;
+    letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block}
+  .dot.ok{background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.7)}
+  .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(255,97,84,.7)}
+
+  /* ── layout ──────────────────────────────────────────── */
+  .layout{
+    display:grid;grid-template-columns:minmax(0,1.25fr) minmax(340px,.9fr);
+    height:calc(100vh - 56px);
+  }
+  @media (max-width:980px){
+    body{overflow:auto}
+    .layout{grid-template-columns:1fr;height:auto}
+    .receipt{border-left:none!important;border-top:1px solid var(--line)}
+    .tagline{display:none}
+  }
+
+  /* ── chat pane ───────────────────────────────────────── */
+  .chat{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+  .stream{
+    flex:1;overflow-y:auto;padding:26px 26px 12px;
+    display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth;
+  }
+  .stream::-webkit-scrollbar{width:10px}
+  .stream::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
+  .stream::-webkit-scrollbar-track{background:transparent}
+
+  .msg{max-width:78%;animation:rise .28s cubic-bezier(.2,.7,.3,1) both}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .msg .who{
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--dim);margin-bottom:5px;
+  }
+  .msg .body{
+    padding:11px 14px;border:1px solid var(--line);border-radius:4px;
+    background:var(--panel);font-size:14.5px;color:#d7d4cd;
+  }
+  .msg .body b{color:var(--ink)}
+  .msg .body code{font-family:var(--mono);font-size:12.5px;background:var(--panel2);
+    border:1px solid var(--line);padding:1px 5px;border-radius:3px;color:var(--amber)}
+  .msg.bot .body{border-left:2px solid var(--amber)}
+  .msg.me{align-self:flex-end}
+  .msg.me .who{text-align:right}
+  .msg.me .body{background:#141821;border-color:var(--line2);text-align:left}
+  .msg.err .body{border-color:rgba(255,97,84,.4);background:var(--red-dim)}
+  .msg.err .who{color:var(--red)}
+
+  /* tool-call card */
+  .tool{
+    align-self:stretch;max-width:100%;font-family:var(--mono);
+    border:1px solid var(--line);border-radius:4px;background:var(--panel2);
+    animation:rise .24s cubic-bezier(.2,.7,.3,1) both;
+  }
+  .tool .row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12px}
+  .tool .row+.row{border-top:1px dashed var(--line)}
+  .tool .m{color:var(--blue);font-weight:700;width:44px;flex:none}
+  .tool .m.POST{color:var(--amber)}
+  .tool .p{color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tool .s{font-weight:700;padding:1px 7px;border-radius:3px;font-size:11px}
+  .s.ok{color:var(--green);background:var(--green-dim)}
+  .s.warn{color:var(--amber);background:var(--amber-dim)}
+  .s.bad{color:var(--red);background:var(--red-dim)}
+  .s.info{color:var(--blue);background:var(--blue-dim)}
+  .tool .ms{color:var(--dim);width:56px;text-align:right;flex:none;font-size:11px}
+  .tool .detail{color:var(--muted);font-size:11.5px;padding:0 12px 9px;word-break:break-word}
+
+  /* action cards (x402, payout…) */
+  .card{
+    align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:4px;
+    background:linear-gradient(180deg,#12161e,#0e1117);padding:14px 16px;
+    animation:rise .26s cubic-bezier(.2,.7,.3,1) both;
+  }
+  .card h4{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--amber);margin-bottom:9px;display:flex;align-items:center;gap:8px;
+  }
+  .card .kv{
+    display:grid;grid-template-columns:110px 1fr;gap:3px 12px;
+    font-family:var(--mono);font-size:12px;margin-bottom:11px;
+  }
+  .card .kv dt{color:var(--dim);text-transform:uppercase;letter-spacing:.08em;font-size:10px;padding-top:2px}
+  .card .kv dd{color:#cfd3db;word-break:break-all}
+  .card .kv dd.amber{color:var(--amber)}
+  .btnrow{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+
+  button{
+    font-family:var(--mono);font-size:12px;letter-spacing:.06em;cursor:pointer;
+    border:1px solid var(--line2);background:transparent;color:var(--ink);
+    padding:8px 14px;border-radius:3px;transition:.15s;
+  }
+  button:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
+  button:active:not(:disabled){transform:none}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--amber);border-color:var(--amber);color:#0a0b0f;font-weight:700}
+  button.primary:hover:not(:disabled){background:#ffc84a;color:#0a0b0f}
+  button.green{background:var(--green-dim);border-color:rgba(61,220,151,.45);color:var(--green)}
+  button.green:hover:not(:disabled){border-color:var(--green);color:var(--green);background:rgba(61,220,151,.2)}
+  .hashform{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .hashform input{
+    flex:1;min-width:220px;font-family:var(--mono);font-size:12px;
+    background:var(--panel2);border:1px solid var(--line2);color:var(--ink);
+    padding:8px 10px;border-radius:3px;outline:none;
+  }
+  .hashform input:focus{border-color:var(--amber)}
+  .hint{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin-top:8px;line-height:1.6}
+
+  /* composer */
+  .composer{border-top:1px solid var(--line);background:rgba(13,16,21,.7);padding:12px 18px 16px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:11px}
+  .chips button{
+    font-size:11px;padding:6px 11px;border-radius:14px;border-color:var(--line);
+    color:var(--muted);background:var(--panel);
+  }
+  .chips button:hover{color:var(--amber);border-color:rgba(240,180,41,.5);transform:none}
+  .inputs{display:flex;gap:9px}
+  .inputs input{
+    font-family:var(--mono);font-size:13px;background:var(--panel2);
+    border:1px solid var(--line2);color:var(--ink);padding:10px 12px;
+    border-radius:3px;outline:none;transition:.15s;
+  }
+  .inputs input:focus{border-color:var(--amber);box-shadow:0 0 0 3px rgba(240,180,41,.12)}
+  #amount{width:96px;flex:none}
+  #recipient{flex:1;min-width:0}
+  .inputs button{padding:10px 18px}
+
+  /* ── receipt pane ────────────────────────────────────── */
+  .receipt{
+    min-height:0;overflow-y:auto;padding:26px 24px 30px;
+    background:linear-gradient(180deg,rgba(16,19,25,.4),rgba(10,11,15,.2));
+  }
+  .receipt::-webkit-scrollbar{width:10px}
+  .receipt::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
+  .pane-label{
+    font-family:var(--mono);font-size:10px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--dim);margin-bottom:14px;display:flex;justify-content:space-between;
+  }
+  .tape{
+    position:relative;background:#f4f1ea;color:#1a1c22;border-radius:2px;
+    padding:22px 20px 26px;font-family:var(--mono);
+    box-shadow:0 24px 60px rgba(0,0,0,.55), 0 2px 0 rgba(255,255,255,.06);
+    animation:tapereveal .4s cubic-bezier(.2,.7,.3,1) both;
+  }
+  @keyframes tapereveal{from{opacity:0;transform:translateY(-14px) rotate(-.4deg)}to{opacity:1;transform:none}}
+  /* perforated edges */
+  .tape::before,.tape::after{
+    content:"";position:absolute;left:0;right:0;height:10px;
+    background:radial-gradient(circle at 7px 0, transparent 0 5px, #f4f1ea 5.5px);
+    background-size:14px 10px;
+  }
+  .tape::before{top:-5px;transform:rotate(180deg)}
+  .tape::after{bottom:-5px}
+  .tape .t-head{display:flex;justify-content:space-between;align-items:baseline;
+    border-bottom:1.5px dashed #b9b3a5;padding-bottom:10px;margin-bottom:12px}
+  .tape .t-title{font-size:11px;letter-spacing:.2em;font-weight:700}
+  .tape .t-id{font-size:10px;color:#6d6a61;word-break:break-all}
+  .tape .t-sec{margin:13px 0}
+  .tape .t-lab{font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#8d887b;margin-bottom:6px}
+  .tape .t-grid{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12px}
+  .tape .t-grid .k{color:#55524a}
+  .tape .t-grid .v{text-align:right;font-weight:600;word-break:break-all}
+  .tape .t-rule{border-top:1.5px dashed #b9b3a5;margin:14px 0 4px}
+  .tape .t-foot{font-size:9px;color:#8d887b;letter-spacing:.1em;text-align:center;margin-top:16px;
+    text-transform:uppercase}
+
+  .pill{display:inline-block;font-size:9.5px;font-weight:700;letter-spacing:.12em;
+    padding:3px 8px;border-radius:2px;text-transform:uppercase}
+  .pill.PASS,.pill.QUEUED,.pill.PAID{background:#d9f4e7;color:#0b7a4f}
+  .pill.REVIEW,.pill.PAYOUT_SUBMITTED{background:#fdf0d0;color:#96700c}
+  .pill.BLOCK,.pill.PAYOUT_FAILED{background:#fde0dd;color:#b3271c}
+  .pill.grey{background:#e6e2d8;color:#6d6a61}
+
+  /* timeline inside tape */
+  .tl{list-style:none;font-size:11.5px}
+  .tl li{display:flex;gap:9px;align-items:flex-start;padding:4px 0;position:relative}
+  .tl li .tdot{width:9px;height:9px;border-radius:50%;background:#cfc9bb;flex:none;margin-top:4px;position:relative;z-index:1}
+  .tl li::before{content:"";position:absolute;left:4px;top:12px;bottom:-6px;width:1.5px;background:#ddd7c9}
+  .tl li:last-child::before{display:none}
+  .tl li.done .tdot{background:#0b7a4f}
+  .tl li.done{color:#33302a}
+  .tl li.now .tdot{background:#c98a00;animation:pulse 1.1s ease-in-out infinite}
+  .tl li.now{color:#7a5a08;font-weight:700}
+  .tl li.fail .tdot{background:#b3271c}
+  .tl li.fail{color:#b3271c;font-weight:700}
+  .tl li.pending{color:#9b968a}
+  .tl li .tnote{display:block;font-size:9.5px;color:#8d887b;font-weight:400;word-break:break-all}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(201,138,0,.5)}50%{box-shadow:0 0 0 5px rgba(201,138,0,0)}}
+
+  /* receipt action buttons live on the dark pane, below the tape */
+  .tape-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+  .tape-actions button{background:var(--panel);font-size:11.5px;padding:8px 12px}
+  .verify-out{
+    font-family:var(--mono);font-size:11px;margin-top:10px;padding:9px 11px;
+    border:1px dashed var(--line2);border-radius:3px;color:var(--muted);
+    background:var(--panel2);word-break:break-all;
+  }
+  .verify-out b{color:var(--green)}
+  .verify-out b.bad{color:var(--red)}
+
+  .empty-tape{
+    border:1px dashed var(--line2);border-radius:3px;padding:44px 20px;text-align:center;
+    font-family:var(--mono);font-size:11px;letter-spacing:.18em;color:var(--dim);
+    text-transform:uppercase;background:rgba(16,19,25,.35);
+    animation:rise .3s both;
+  }
+  .empty-tape span{display:block;margin-top:8px;font-size:10px;color:#3f4654;letter-spacing:.1em}
+
+  .kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line2);
+    border-bottom-width:2px;border-radius:3px;padding:1px 5px;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="mark">
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+      <circle cx="5" cy="20" r="3.2" stroke="#f0b429" stroke-width="1.8"/>
+      <circle cx="21" cy="6" r="3.2" stroke="#3ddc97" stroke-width="1.8"/>
+      <path d="M7.6 17.8 C 12 14, 14 12, 18.4 8.2" stroke="#e9e6df" stroke-width="1.6" stroke-dasharray="3 2.6"/>
+      <path d="M14.5 6.5 h6 v6" stroke="#f0b429" stroke-width="1.4" opacity=".55"/>
+    </svg>
+    <span class="wordmark">PESA<b>ROUTE</b></span>
+  </div>
+  <span class="tagline">autonomous remittance &middot; naira &rarr; shilling</span>
+  <div class="grow"></div>
+  <span class="chip usdg">x402 &middot; 0.5 USDG / call</span>
+  <span class="chip">NG &rarr; KE only</span>
+  <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
+</header>
+
+<main class="layout">
+  <!-- ══ chat ══ -->
+  <section class="chat">
+    <div class="stream" id="stream"></div>
+    <div class="composer">
+      <div class="chips" id="chips"></div>
+      <form class="inputs" id="composer" autocomplete="off">
+        <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
+        <input id="recipient" type="text" placeholder="recipient: phone +2547… or wallet 0x…" aria-label="Recipient">
+        <button type="submit" id="sendBtn">SEND &rarr;</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ══ receipt ══ -->
+  <aside class="receipt" id="receiptPane">
+    <div class="pane-label"><span>receipt / decision tape</span><span id="tapeStamp"></span></div>
+    <div id="tapeHost">
+      <div class="empty-tape">no transfer yet<span>run a flow from the chat &mdash; the tape prints here</span></div>
+    </div>
+    <div class="tape-actions" id="tapeActions" hidden></div>
+    <div id="verifyOut"></div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+/* ═══════════════════════════════════════════════════════════════
+   PesaRoute console — drives the REAL API (no mocks in this file).
+   Pipeline: GET /v1/quote → POST /v1/assess → POST /v1/transfers
+   (402 → pay → retry) → payout/callback/approve/verify.
+   ═══════════════════════════════════════════════════════════════ */
+
+const $ = (id) => document.getElementById(id);
+const stream = $("stream");
+const tapeHost = $("tapeHost");
+const tapeActions = $("tapeActions");
+const verifyOut = $("verifyOut");
+
+let busy = false;
+/** Current transfer — drives the receipt tape + actions. */
+let current = null;
+
+/* ── helpers ──────────────────────────────────────────────── */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+/** Minimal **bold** + `code` rendering on already-escaped text. */
+function rich(s) {
+  return esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+function scrollDown() { stream.scrollTop = stream.scrollHeight; }
+
+function say(role, text) {
+  const el = document.createElement("div");
+  el.className = "msg " + (role === "me" ? "me" : "bot") + (role === "err" ? " err" : "");
+  const who = role === "me" ? "sender" : role === "err" ? "refused" : "pesaroute agent";
+  if (role === "err") el.classList.add("err");
+  el.innerHTML = `<div class="who">${who}</div><div class="body">${rich(text)}</div>`;
+  stream.appendChild(el);
+  scrollDown();
+  return el;
+}
+
+function tool(method, path, status, ms, detail) {
+  const cls = status >= 500 ? "bad" : status >= 400 ? (status === 402 ? "warn" : "bad") : "ok";
+  const el = document.createElement("div");
+  el.className = "tool";
+  el.innerHTML =
+    `<div class="row"><span class="m ${method}">${method}</span>` +
+    `<span class="p">${esc(path)}</span>` +
+    `<span class="s ${cls}">${status}</span>` +
+    `<span class="ms">${Math.round(ms)}ms</span></div>` +
+    (detail ? `<div class="detail">${esc(detail)}</div>` : "");
+  stream.appendChild(el);
+  scrollDown();
+  return el;
+}
+
+function card(html) {
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML = html;
+  stream.appendChild(el);
+  scrollDown();
+  return el;
+}
+
+/** Disable every action card so stale pay buttons can't fire old specs. */
+function goStale() {
+  document.querySelectorAll(".card").forEach((c) => {
+    c.querySelectorAll("button, input").forEach((b) => { b.disabled = true; });
+    c.style.opacity = ".4";
+    c.style.pointerEvents = "none";
+  });
+}
+
+async function api(path, opts) {
+  const t0 = performance.now();
+  try {
+    const res = await fetch(path, opts);
+    let body = null;
+    try { body = await res.json(); } catch { /* non-JSON */ }
+    return { status: res.status, body, ms: performance.now() - t0 };
+  } catch (err) {
+    return { status: 0, body: { error: String(err.message || err) }, ms: performance.now() - t0, net: true };
+  }
+}
+function post(path, payload, headers) {
+  return api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(headers || {}) },
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+/* ── flow specs (chips) ───────────────────────────────────── */
+const CHIPS = [
+  {
+    label: "$200 · phone → M-PESA",
+    spec: { amountUsdg: 200, recipient: "+254712345678", phoneAgeDays: 800 },
+  },
+  {
+    label: "$200 · wallet → on-chain",
+    spec: { amountUsdg: 200, recipient: "0x2222222222222222222222222222222222222222", addressAgeDays: 800, priorTxCount: 42 },
+  },
+  {
+    label: "⚑ blocklisted SIM",
+    spec: { amountUsdg: 200, recipient: "0712345678", phoneAgeDays: 800, phoneKnownBad: true },
+  },
+  {
+    label: "garbage recipient",
+    spec: { amountUsdg: 200, recipient: "DROP TABLE recipients;" },
+  },
+  {
+    label: "new SIM · $2000 · review",
+    spec: { amountUsdg: 2000, recipient: "+254700011122", phoneAgeDays: 2 },
+  },
+];
+
+function recipientTypeOf(r) {
+  return /^0x[0-9a-fA-F]{40}$/.test(String(r).trim()) ? "wallet" : "phone";
+}
+function specFromInputs() {
+  const amountUsdg = Number($("amount").value);
+  const recipient = $("recipient").value.trim();
+  if (!Number.isFinite(amountUsdg) || amountUsdg <= 0) return null;
+  if (!recipient) return null;
+  return { amountUsdg, recipient };
+}
+function fillInputs(spec) {
+  $("amount").value = spec.amountUsdg;
+  $("recipient").value = spec.recipient;
+}
+function setBusy(b) {
+  busy = b;
+  $("sendBtn").disabled = b;
+  document.querySelectorAll(".chips button").forEach((x) => (x.disabled = b));
+}
+
+/* ── pipeline ─────────────────────────────────────────────── */
+async function runFlow(spec) {
+  if (busy) return;
+  setBusy(true);
+  // fresh tape for a fresh flow — the old transfer's tape must not
+  // hybridise with this run's quote/assess
+  current = null;
+  lastReceiptHash = null;
+  tapeActions.hidden = true;
+  tapeActions.innerHTML = "";
+  verifyOut.innerHTML = "";
+  // stale action cards from previous flows must not stay clickable —
+  // a leftover "pay" button would re-execute the OLD spec (found by
+  // browser test: clicking an old 402 card paid for the wrong transfer)
+  goStale();
+  try {
+    const payout = recipientTypeOf(spec.recipient);
+
+    // 1 ── quote: cheapest route, with gas evidence
+    const qp = `/v1/quote?corridor=NGN_KES&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}`;
+    const q = await api(qp);
+    if (q.net) { tool("GET", qp, 0, q.ms, "network unreachable"); say("err", "API unreachable — is `npm run dev:api` running on :3000?"); return; }
+    if (q.status !== 200) {
+      tool("GET", qp, q.status, q.ms, q.body && q.body.error);
+      say("err", q.status === 400
+        ? `No route can cover this: \`${q.body.error}\``
+        : `Quote refused (${q.status})${q.body && q.body.failClosed ? " — fail-closed, chain evidence unreadable" : ""}.`);
+      return;
+    }
+    const route = (q.body.routes || [])[0];
+    tool("GET", qp, 200, q.ms, `cheapest of ${q.body.routes.length} route(s) · gas evidence: ${q.body.evidenceSource || "static"}`);
+    if (!route) { say("err", "Router returned no routes."); return; }
+    renderRoute(route);
+    say("bot",
+      `Route locked: **${route.label}** — ${route.totalCostUsdg} USDG all-in, ` +
+      `~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} KES**.`);
+
+    // 2 ── free risk pre-check (know before you pay)
+    const ap = "/v1/assess";
+    const a = await post(ap, spec);
+    if (a.status !== 200) {
+      tool("POST", ap, a.status, a.ms, a.body && (a.body.error || a.body.reason));
+      if (a.status === 400 && a.body.error === "invalid_recipient") {
+        say("bot",
+          "Recipient rejected **before any payment** — `400 invalid_recipient`. " +
+          "A malformed recipient can never burn a tx hash. Hint: " + (a.body.hint || ""));
+      } else if (a.status === 503) {
+        say("err", `Assessment refused, fail-closed: **${a.body.reason}** — the scorer never guesses.`);
+      } else {
+        say("err", `Assessment failed (${a.status}).`);
+      }
+      return;
+    }
+    const verdict = a.body.verdict;
+    tool("POST", ap, 200, a.ms, `${verdict} · score ${a.body.riskScore} · evidence: ${a.body.evidenceSource}`);
+    renderRisk(a.body);
+
+    if (verdict === "BLOCK") {
+      say("bot",
+        `**Scorer veto: ${verdict}.** ${a.body.reasons.join("; ")}. ` +
+        "The server would answer `403 blocked_by_risk_scorer` — we don't burn a payment on a doomed transfer.");
+      return;
+    }
+    if (verdict === "REVIEW") {
+      say("bot",
+        `**Verdict: REVIEW** (${a.body.reasons.join("; ")}). Level-B autonomy: ` +
+        "the agent proceeds to the payment gate, but payout stays locked until a human signs once.");
+    } else {
+      say("bot", `**Verdict: ${verdict}** — ${a.body.action}. Evidence: \`${a.body.evidenceSource}\`.`);
+    }
+
+    // 3 ── execute: x402 gate (402 → pay → retry)
+    await execute(spec, null, route);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function execute(spec, paymentHeader, route) {
+  const pp = "/v1/transfers";
+  const r = await post(pp, spec, paymentHeader ? { "X-Payment-Signature": paymentHeader } : undefined);
+
+  if (r.net) { tool("POST", pp, 0, r.ms, "network unreachable"); say("err", "API unreachable."); return; }
+
+  if (r.status === 202) {
+    goStale(); // paid — this card's job is done
+    tool("POST", pp, 202, r.ms, `transfer ${r.body.transfer_id.slice(0, 8)}… · payment ${r.body.payment.verified} · ${r.body.payment.charged}`);
+    current = { ...r.body, route: r.body.route || route, approvedBy: null, mpesa: null, status: r.body.status, receiptHash: r.body.receipt.hash };
+    lastReceiptHash = r.body.receipt.hash;
+    renderTape();
+    say("bot",
+      `Transfer **created** (\`${current.status}\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` ` +
+      "— anchored to the ledger, verifiable on the tape. " +
+      (r.body.recipientType === "phone"
+        ? "Next: the M-PESA payout is one click away."
+        : "Next: this exit settles **on-chain USDG** through the escrow."));
+    return;
+  }
+
+  if (r.status === 402) {
+    const x = (r.body && r.body.x402) || {};
+    const acc = (x.accepts && x.accepts[0]) || {};
+    tool("POST", pp, 402, r.ms, x.error || "payment required");
+    if (paymentHeader) {
+      // retry was rejected — show why, offer a fresh path
+      say("err", `Payment rejected: **${(x.error || "").replace(/^Payment rejected: /, "")}**`);
+    }
+    render402(spec, acc, x, route);
+    return;
+  }
+
+  if (r.status === 400) {
+    tool("POST", pp, 400, r.ms, r.body && r.body.error);
+    say("err", `Refused before payment: **${r.body.error}**${r.body.hint ? " — " + r.body.hint : ""}`);
+    return;
+  }
+  if (r.status === 403) {
+    tool("POST", pp, 403, r.ms, "blocked_by_risk_scorer");
+    say("err", "Server-side scorer veto: `403 blocked_by_risk_scorer` — double-check after the free pre-assess.");
+    return;
+  }
+  if (r.status === 503) {
+    tool("POST", pp, 503, r.ms, r.body && r.body.reason);
+    say("err", `Transfer refused, fail-closed: **${r.body.reason}**`);
+    return;
+  }
+  tool("POST", pp, r.status, r.ms, r.body && r.body.error);
+  say("err", `Unexpected ${r.status}.`);
+}
+
+/* ── x402 payment card ────────────────────────────────────── */
+function render402(spec, acc, x, route) {
+  goStale(); // only the newest payment card may be acted on
+  const el = card(`
+    <h4><span class="dot" style="background:var(--amber)"></span>x402 payment required</h4>
+    <dl class="kv">
+      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.5 USDG"} (exact)</dd>
+      <dt>asset</dt><dd>${esc(acc.asset || "USDG")} · 6 decimals</dd>
+      <dt>pay to</dt><dd>${esc(acc.payTo || "—")}</dd>
+      <dt>network</dt><dd>${esc(acc.network || "—")}</dd>
+      <dt>resource</dt><dd>${esc(acc.resource || "/v1/transfers")}</dd>
+    </dl>
+    <div class="btnrow">
+      <button class="primary" id="payDemo">pay 0.5 USDG · demo nonce</button>
+      <span class="hint" style="margin:0">or paste a real payment tx hash &rarr;</span>
+    </div>
+    <div class="hashform">
+      <input id="payHash" placeholder="0x…64-hex — USDG transfer to the treasury" spellcheck="false">
+      <button id="payHashBtn">pay &amp; retry</button>
+    </div>
+    <div class="hint">the server does not trust the header — with <b>PAY_RPC</b> set it re-reads the
+    tx receipt on-chain (token, treasury, amount, single-use). Demo nonce works in local mode only.</div>
+  `);
+  el.querySelector("#payDemo").onclick = () => {
+    const nonce = "demo-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+    say("me", "pay 0.5 USDG (demo nonce)");
+    execute(spec, nonce, route);
+  };
+  el.querySelector("#payHashBtn").onclick = () => {
+    const h = el.querySelector("#payHash").value.trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(h)) {
+      say("err", "Malformed payment tx hash — expected `0x` + 64 hex chars. The server would 402 this too.");
+      return;
+    }
+    say("me", `pay 0.5 USDG · tx ${h.slice(0, 12)}…`);
+    execute(spec, h, route);
+  };
+  scrollDown();
+}
+
+/* ── receipt tape ─────────────────────────────────────────── */
+function renderRoute(route) {
+  // route preview shows up on the tape as soon as it's known
+  if (!current) {
+    tapeHost.innerHTML = tapeSkeleton();
+    $("tapeStamp").textContent = "quoted";
+  }
+  fillTapeSections({ route, risk: current && current.risk, preview: true });
+}
+
+function renderRisk(risk) {
+  if (!current) {
+    if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
+    $("tapeStamp").textContent = "assessed";
+  }
+  fillTapeSections({ route: current && current.route, risk, preview: !current });
+}
+
+function tapeSkeleton() {
+  return `<div class="tape" id="tape">
+    <div class="t-head"><span class="t-title">PESAROUTE · DECISION TAPE</span><span class="t-id">pre-transfer</span></div>
+    <div id="tapeBody"></div>
+    <div class="t-foot">ng &rarr; ke &middot; corridor locked &middot; pesaroute</div>
+  </div>`;
+}
+
+function fillTapeSections({ route, risk, preview }) {
+  let body = document.getElementById("tapeBody");
+  if (!body) { tapeHost.innerHTML = tapeSkeleton(); body = document.getElementById("tapeBody"); }
+
+  const parts = [];
+
+  if (risk) {
+    parts.push(`<div class="t-sec"><div class="t-lab">risk verdict</div>
+      <div class="t-grid">
+        <span class="k">verdict</span><span class="v"><span class="pill ${esc(risk.verdict)}">${esc(risk.verdict)}</span></span>
+        <span class="k">score</span><span class="v">${esc(risk.riskScore)} / 100</span>
+        <span class="k">evidence</span><span class="v">${esc(risk.evidenceSource)}</span>
+        ${(risk.reasons || []).map((r) => `<span class="k">why</span><span class="v" style="font-weight:400">${esc(r)}</span>`).join("")}
+      </div></div>`);
+  }
+
+  if (route) {
+    parts.push(`<div class="t-sec"><div class="t-lab">route · cheapest selected</div>
+      <div class="t-grid">
+        <span class="k">provider</span><span class="v">${esc(route.label)}</span>
+        <span class="k">all-in cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
+        <span class="k">recipient gets</span><span class="v">${esc(route.amountOutMinor)} KES</span>
+        <span class="k">eta</span><span class="v">~${esc(route.etaSeconds)}s</span>
+      </div></div>`);
+  }
+
+  if (current) {
+    const t = current;
+    parts.push(`<div class="t-rule"></div>`);
+    parts.push(`<div class="t-sec"><div class="t-lab">transfer</div>
+      <div class="t-grid">
+        <span class="k">id</span><span class="v">${esc(t.transfer_id)}</span>
+        <span class="k">amount</span><span class="v">${esc(t.amountUsdg)} USDG</span>
+        <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
+        <span class="k">rail</span><span class="v">${t.recipientType === "phone" ? "M-PESA · MSISDN" : "on-chain USDG"}</span>
+        <span class="k">status</span><span class="v"><span class="pill ${esc(t.status)}">${esc(t.status)}</span></span>
+        ${t.approvedBy ? `<span class="k">approved by</span><span class="v">${esc(t.approvedBy)}</span>` : ""}
+      </div></div>`);
+
+    parts.push(`<div class="t-sec"><div class="t-lab">payout timeline</div><ul class="tl">${timeline(t)}</ul></div>`);
+
+    if (t.receiptHash) {
+      parts.push(`<div class="t-rule"></div>
+        <div class="t-sec"><div class="t-lab">receipt · sha-256</div>
+        <div style="font-size:10.5px;word-break:break-all;color:#33302a">${esc(t.receiptHash)}</div></div>`);
+    }
+  }
+
+  body.innerHTML = parts.join("") ||
+    `<div class="t-sec" style="color:#8d887b;font-size:11px">awaiting quote…</div>`;
+}
+
+function timeline(t) {
+  const steps = [];
+  steps.push({ label: "transfer created", state: "done", note: `status ${t.status} · risk ${t.risk ? t.risk.verdict : "—"}` });
+
+  if (t.recipientType === "phone") {
+    if (t.status === "REVIEW") {
+      steps.push({ label: "human approval (level-B)", state: "now", note: "payout locked until a human signs once" });
+    } else if (t.approvedBy) {
+      steps.push({ label: "human approval (level-B)", state: "done", note: `signed by ${t.approvedBy}` });
+    }
+    if (t.mpesa) {
+      steps.push({ label: "M-PESA B2C submitted", state: "done", note: `conversation ${t.mpesa.conversationId} · accepted ≠ paid` });
+      if (t.status === "PAID") {
+        steps.push({ label: "funds delivered", state: "done", note: t.mpesa.transactionId ? `M-PESA tx ${t.mpesa.transactionId}` : "ResultCode 0" });
+      } else if (t.status === "PAYOUT_FAILED") {
+        steps.push({ label: "funds delivered", state: "fail", note: t.mpesa.resultDesc || "payout failed" });
+      } else {
+        steps.push({ label: "awaiting ResultURL callback", state: "now", note: "no callback → never marked PAID" });
+      }
+    } else if (t.status === "QUEUED") {
+      steps.push({ label: "M-PESA payout", state: t.approvedBy || !t.risk || t.risk.verdict !== "REVIEW" ? "now" : "pending", note: "operator action · Daraja B2C" });
+      steps.push({ label: "funds delivered", state: "pending", note: "ResultURL callback" });
+    }
+  } else {
+    steps.push({ label: "escrow settlement (on-chain USDG)", state: t.status === "PAID" ? "done" : "now", note: "RemittanceEscrow · settle() by payout operator" });
+    steps.push({ label: "receipt anchored (MemoAnchor)", state: "pending", note: "anchor() posts the SHA-256 memo hash" });
+  }
+  return steps.map((s) =>
+    `<li class="${s.state}"><span class="tdot"></span><span>${esc(s.label)}<span class="tnote">${esc(s.note)}</span></span></li>`
+  ).join("");
+}
+
+/* ── receipt actions ──────────────────────────────────────── */
+function renderActions() {
+  if (!current) { tapeActions.hidden = true; tapeActions.innerHTML = ""; return; }
+  const t = current;
+  const btns = [];
+
+  if (t.recipientType === "phone") {
+    if (t.status === "REVIEW") {
+      btns.push(`<button class="green" id="actApprove">✓ human approve (level-B)</button>`);
+    }
+    if (t.status === "QUEUED") {
+      btns.push(`<button class="primary" id="actPayout">submit M-PESA payout</button>`);
+    }
+    if (t.status === "PAYOUT_SUBMITTED") {
+      btns.push(`<button class="green" id="actCallback">simulate ResultURL callback → PAID</button>`);
+    }
+    if (t.status === "PAYOUT_FAILED") {
+      btns.push(`<button class="primary" id="actPayout">retry payout</button>`);
+    }
+  } else if (t.status === "QUEUED") {
+    btns.push(`<button id="actOnchain">settlement is on-chain →</button>`);
+  }
+  btns.push(`<button id="actRefresh">refresh status</button>`);
+  if (t.receiptHash) btns.push(`<button id="actVerify">verify receipt integrity</button>`);
+
+  tapeActions.hidden = false;
+  tapeActions.innerHTML = btns.join("");
+  scrollDown();
+
+  const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = fn; };
+  on("actApprove", doApprove);
+  on("actPayout", doPayout);
+  on("actCallback", doCallback);
+  on("actRefresh", doRefresh);
+  on("actVerify", doVerify);
+  on("actOnchain", () => say("bot",
+    "Wallet exits settle through **RemittanceEscrow** (`0x924bF9b5292DaA5DD415119cF909a40aEB8B812C`, both testnets): " +
+    "operator calls `settle()` after the payout leg, and the decision memo hash goes to **MemoAnchor**. " +
+    "The tape's receipt hash is the same bytes the chain anchors."));
+}
+
+async function refreshTape() {
+  if (!current) return;
+  const r = await api(`/v1/transfers/${current.transfer_id}`);
+  if (r.status === 200) {
+    current = { ...current, ...r.body };
+    renderTape();
+  } else if (r.status === 404) {
+    say("err", "Transfer vanished from the store (in-memory ledger — restarting the API clears it).");
+  }
+}
+
+function renderTape() {
+  if (!current) return;
+  if (!current.receiptHash && lastReceiptHash) current.receiptHash = lastReceiptHash;
+  if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
+  const tid = tapeHost.querySelector(".t-id");
+  if (tid) tid.textContent = current.transfer_id.slice(0, 8) + "…";
+  $("tapeStamp").textContent = new Date().toLocaleTimeString();
+  fillTapeSections({ route: current.route, risk: current.risk, preview: false });
+  renderActions();
+}
+
+let lastReceiptHash = null;
+
+async function doApprove() {
+  setBusy(true);
+  try {
+    const r = await post(`/v1/transfers/${current.transfer_id}/approve`, {}, { "X-Approver": "human@pesaroute" });
+    tool("POST", `/v1/transfers/${current.transfer_id.slice(0, 8)}…/approve`, r.status, r.ms, r.body && (r.body.note || r.body.error));
+    if (r.status === 200) {
+      say("bot", `**Human signed once** (level-B) — approved by \`${r.body.approvedBy}\`, payout leg unblocked.`);
+      await refreshTape();
+    } else {
+      say("err", `Approval refused (${r.status}): ${r.body && r.body.message}`);
+    }
+  } finally { setBusy(false); }
+}
+
+async function doPayout() {
+  setBusy(true);
+  try {
+    const id = current.transfer_id;
+    const r = await post(`/v1/transfers/${id}/payout`);
+    tool("POST", `/v1/transfers/${id.slice(0, 8)}…/payout`, r.status, r.ms,
+      r.status === 200 ? `conversation ${r.body.mpesa.conversationId}` : r.body && (r.body.reason || r.body.error));
+    if (r.status === 200) {
+      current.status = r.body.status;
+      current.mpesa = r.body.mpesa;
+      renderTape();
+      say("bot",
+        `Daraja **accepted** — \`PAYOUT_SUBMITTED\`, conversation \`${r.body.mpesa.conversationId}\`. ` +
+        "**Accepted ≠ paid**: the real outcome arrives via the ResultURL callback. " +
+        (r.body.note || ""));
+    } else if (r.status === 503) {
+      say("err",
+        `Payout refused, fail-closed: **${r.body.reason}** — transfer stays \`QUEUED\`, nothing marked paid. ` +
+        (String(r.body.reason).includes("DARAJA")
+          ? "Live payout needs `DARAJA_*` in `.env` (see docs/TESTNET.md) — the suite runs against a local Daraja sandbox instead."
+          : ""));
+      await refreshTape();
+    } else if (r.status === 409) {
+      say("err", `Payout blocked: **${r.body.message}**`);
+      await refreshTape();
+    } else {
+      say("err", `Payout failed (${r.status}): ${r.body && r.body.error}`);
+    }
+  } finally { setBusy(false); }
+}
+
+async function doCallback() {
+  setBusy(true);
+  try {
+    const cid = current.mpesa && current.mpesa.conversationId;
+    if (!cid) { say("err", "No conversation to confirm."); return; }
+    const payload = {
+      Result: {
+        ResultType: 0,
+        ResultCode: 0,
+        ResultDesc: "The service request is processed successfully.",
+        ConversationID: cid,
+        TransactionID: "LK" + Math.floor(1000000 + Math.random() * 8999999),
+      },
+    };
+    const r = await post("/api/daraja/callback", payload);
+    tool("POST", "/api/daraja/callback", r.status, r.ms, `ResultCode 0 → ${r.body && r.body.status}`);
+    if (r.status === 200 && r.body.status === "PAID") {
+      await refreshTape();
+      say("bot", `**PAID** — ResultURL callback confirmed delivery. This is the only path to \`PAID\`: no callback, no PAID.`);
+    } else {
+      say("err", `Callback rejected (${r.status}): ${r.body && r.body.error}`);
+    }
+  } finally { setBusy(false); }
+}
+
+async function doRefresh() {
+  setBusy(true);
+  try { await refreshTape(); tool("GET", `/v1/transfers/${(current.transfer_id || "").slice(0, 8)}…`, 200, 8, `status ${current.status}`); }
+  finally { setBusy(false); }
+}
+
+/* ── receipt verify (integrity) ───────────────────────────── */
+async function doVerify() {
+  if (!current) return;
+  setBusy(true);
+  try {
+    const id = current.transfer_id;
+    const g = await api(`/api/memo/${id}`);
+    if (g.status !== 200) {
+      tool("GET", `/api/memo/${id.slice(0, 8)}…`, g.status, g.ms, "memo not found");
+      verifyOut.innerHTML = `<div class="verify-out">memo not found (${g.status}) — ledger is in-memory; restarting the API clears it.</div>`;
+      return;
+    }
+    const v = await post("/api/memo/verify", { receipt: g.body.receipt, hash: g.body.hash });
+    tool("POST", "/api/memo/verify", v.status, v.ms, v.body && v.body.verdict);
+    const ok = v.body && v.body.matches;
+    verifyOut.innerHTML = `<div class="verify-out">verify ${esc(id.slice(0, 8))}… → ${ok
+      ? `<b>INTEGRITY OK</b> — digest matches, receipt unchanged`
+      : `<b class="bad">TAMPERED</b> — digest mismatch`}<br>hash ${esc(g.body.hash)}</div>`;
+    say("bot", ok
+      ? "Receipt re-hashed server-side: **integrity OK** — the bytes on this tape are exactly what was signed."
+      : "**TAMPERED** — the receipt no longer matches its hash.");
+    scrollDown();
+  } finally { setBusy(false); }
+}
+
+/* ── boot ─────────────────────────────────────────────────── */
+function boot() {
+  // chips
+  const chipsHost = $("chips");
+  CHIPS.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = c.label;
+    b.onclick = () => {
+      if (busy) return;
+      fillInputs(c.spec);
+      say("me", `send ${c.spec.amountUsdg} USDG → ${c.spec.recipient}`);
+      runFlow({ ...c.spec });
+    };
+    chipsHost.appendChild(b);
+  });
+
+  // composer
+  $("composer").onsubmit = (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const spec = specFromInputs();
+    if (!spec) { say("err", "Need a positive amount and a recipient."); return; }
+    say("me", `send ${spec.amountUsdg} USDG → ${spec.recipient}`);
+    runFlow(spec);
+  };
+
+  // health poll
+  const dot = $("healthDot"), htext = $("healthText");
+  async function ping() {
+    const r = await api("/health");
+    const ok = r.status === 200;
+    dot.className = "dot " + (ok ? "ok" : "bad");
+    htext.textContent = ok ? "api live" : "api down";
+  }
+  ping();
+  setInterval(ping, 15000);
+
+  // greeting
+  say("bot",
+    "**PesaRoute** — an autonomous agent that moves naira to shillings in ~40 seconds. " +
+    "It picks the cheapest route, scores the recipient for fraud, and only then asks for its 0.5 USDG (x402). " +
+    "The right-hand tape prints every decision as a receipt.");
+  say("bot",
+    "Try a scenario below — or type your own: amount + recipient (phone or wallet). " +
+    "Watch the three tool calls: `quote` → `assess` → `execute`.");
+}
+boot();
+</script>
+</body>
+</html>

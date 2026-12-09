@@ -13,6 +13,7 @@
  */
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { getQuotes, getQuotesAsync } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
 import { detectRecipient, RECIPIENT_HINT } from "../../engine/src/recipients.ts";
@@ -48,6 +49,9 @@ const QUOTE_RPC = process.env.QUOTE_RPC;
 /** Single-use payments: a consumed tx hash can never be replayed. */
 const usedPayments = new Set<string>();
 
+/** The one-page product UI — served at GET /. */
+const UI_PATH = new URL("../../web/index.html", import.meta.url);
+
 /** In-memory store — swap for a real DB later. */
 const transfers = new Map<
   string,
@@ -61,6 +65,9 @@ const transfers = new Map<
     /** KES the recipient gets (from the locked route) — what Daraja pays out. */
     amountOutKes?: number;
     createdAt: number;
+    /** Level-B human approval (present only when a REVIEW was approved). */
+    approvedBy?: string;
+    approvedAt?: number;
     /** M-PESA payout trail (phone exit only). */
     mpesa?: {
       conversationId: string;
@@ -103,6 +110,22 @@ async function handle(
     return json(res, 200, { ok: true, service: "pesaroute-api", x402: true });
   }
 
+  // ── Product UI (one page: chat left, receipt right) ───────
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+    try {
+      const html = await readFile(UI_PATH, "utf8");
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": Buffer.byteLength(html),
+        "Cache-Control": "no-cache",
+      });
+      res.end(html);
+    } catch {
+      return json(res, 404, { error: "UI not found (web/index.html missing)" });
+    }
+    return;
+  }
+
   // ── Quote (free, no payment needed) ───────────────────────
   if (req.method === "GET" && url.pathname === "/v1/quote") {
     const corridor = (url.searchParams.get("corridor") ?? "NGN_KES") as "NGN_KES";
@@ -133,6 +156,89 @@ async function handle(
     } catch (err) {
       return json(res, 400, { error: (err as Error).message });
     }
+  }
+
+  // ── Risk assessment (free — know before you pay) ──────────
+  // Same scorer the transfer path runs, exposed so any client (and the
+  // UI's assess_risk step) can pre-check a recipient without burning a
+  // payment. Fail-closed identical to /v1/transfers: wallet evidence
+  // must be readable when RISK_RPC is set, phones never touch the chain.
+  if (req.method === "POST" && url.pathname === "/v1/assess") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    const { recipient, amountUsdg } = body ?? {};
+    if (!recipient || amountUsdg === undefined) {
+      return json(res, 400, { error: "recipient and amountUsdg are required" });
+    }
+    const amountNum = Number(amountUsdg);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      return json(res, 400, { error: "amountUsdg must be a positive number" });
+    }
+    const rec = detectRecipient(String(recipient));
+    if (!rec) {
+      return json(res, 400, { error: "invalid_recipient", hint: RECIPIENT_HINT });
+    }
+
+    const riskInput: RiskInput = {
+      address: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipientType: rec.type,
+      amountUsdg: amountNum,
+      velocity24h: body?.velocity24h ?? 0,
+      knownBad: body?.knownBad,
+      ...(rec.type === "phone"
+        ? {
+            ...(body?.phoneAgeDays !== undefined
+              ? { phoneAgeDays: Number(body.phoneAgeDays) }
+              : {}),
+            ...(body?.phoneKnownBad !== undefined
+              ? { phoneKnownBad: Boolean(body.phoneKnownBad) }
+              : {}),
+          }
+        : {
+            ...(body?.addressAgeDays !== undefined
+              ? { addressAgeDays: Number(body.addressAgeDays) }
+              : {}),
+            ...(body?.priorTxCount !== undefined
+              ? { priorTxCount: Number(body.priorTxCount) }
+              : {}),
+          }),
+    };
+
+    if (RISK_RPC && rec.type === "wallet") {
+      const guard = await failClosed("chain evidence", () =>
+        gatherEvidence(createRpc(RISK_RPC), rec.address),
+      );
+      if (!guard.ok || !guard.value) {
+        return json(res, 503, {
+          error: "verification_unavailable",
+          failClosed: true,
+          reason: guard.reason,
+          message: "Assessment refused: risk verification could not complete",
+        });
+      }
+      riskInput.evidence = guard.value;
+    }
+
+    const risk = assessRisk(riskInput);
+    return json(res, 200, {
+      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipientType: rec.type,
+      verdict: risk.verdict,
+      riskScore: risk.riskScore,
+      reasons: risk.reasons,
+      evidenceSource: risk.evidenceSource,
+      ...(risk.evidence ? { evidence: risk.evidence } : {}),
+      action:
+        risk.verdict === "BLOCK"
+          ? "DO NOT payout — inform the sender"
+          : risk.verdict === "REVIEW"
+            ? "Hold for manual review"
+            : "Proceed to execute",
+    });
   }
 
   // ── Create transfer (x402 gated) ──────────────────────────
@@ -329,6 +435,9 @@ async function handle(
     return json(res, 202, {
       transfer_id: id,
       status,
+      corridor,
+      amountUsdg: amountNum,
+      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
       recipientType: rec.type,
       payout: rec.type === "phone" ? "M-PESA (operator disburses to MSISDN)" : "on-chain USDG",
       route: best,
@@ -376,6 +485,37 @@ async function handle(
     const t = transfers.get(statusMatch[1]);
     if (!t) return json(res, 404, { error: "transfer not found" });
     return json(res, 200, t);
+  }
+
+  // ── Human approval (level-B autonomy gate) ────────────────
+  // The agent decides everything up to REVIEW; here a human signs once.
+  // Only REVIEW transfers can be approved, only once, and the approver is
+  // recorded on the transfer for the audit trail. After this the payout
+  // leg is unblocked — agent never holds keys, human never keys details.
+  const approveMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/approve$/);
+  if (req.method === "POST" && approveMatch) {
+    const id = approveMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (t.status !== "REVIEW") {
+      return json(res, 409, {
+        error: "not_in_review",
+        message: `Only REVIEW transfers need approval (this one is ${t.status})`,
+      });
+    }
+    const approvedBy = String(req.headers["x-approver"] ?? "human-operator");
+    transfers.set(id, {
+      ...t,
+      status: "QUEUED",
+      approvedBy,
+      approvedAt: Date.now(),
+    });
+    return json(res, 200, {
+      transfer_id: id,
+      status: "QUEUED",
+      approvedBy,
+      note: "level-B approval recorded — payout leg unblocked",
+    });
   }
 
   // ── M-PESA payout (phone exit) ────────────────────────────
@@ -533,10 +673,13 @@ function readBody(req: import("node:http").IncomingMessage): Promise<string> {
 
 server.listen(PORT, () => {
   console.log(`\nPesaRoute API → http://localhost:${PORT}`);
+  console.log(`  GET  /                    (product UI)`);
   console.log(`  GET  /health`);
   console.log(`  GET  /v1/quote?corridor=NGN_KES&amount=200`);
+  console.log(`  POST /v1/assess           (risk pre-check, free)`);
   console.log(`  POST /v1/transfers          (402 → pay → retry)`);
   console.log(`  GET  /v1/transfers/:id`);
   console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C, phone exits)`);
+  console.log(`  POST /v1/transfers/:id/approve  (level-B human gate)`);
   console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)\n`);
 });

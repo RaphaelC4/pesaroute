@@ -162,6 +162,65 @@ describe("api", () => {
     const r = await fetch(`${base}/api/memo/nope-123`);
     assert.equal(r.status, 404);
   });
+
+  it("GET / serves the product UI (one page: chat + receipt)", async () => {
+    const r = await fetch(`${base}/`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("content-type") ?? "", /text\/html/);
+    const html = await r.text();
+    assert.match(html, /PesaRoute/);
+    assert.match(html, /chat/i, "UI must have the chat pane");
+  });
+
+  // ── POST /v1/assess (risk pre-check, free) ────────────────
+  it("POST /v1/assess phone → PASS with phone-signals evidence", async () => {
+    const r = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "+254712345678", amountUsdg: 200, phoneAgeDays: 800 }),
+    });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.verdict, "PASS");
+    assert.equal(b.recipientType, "phone");
+    assert.equal(b.evidenceSource, "phone-signals");
+    assert.equal(b.recipient, "+254712345678", "normalised E.164 comes back");
+    assert.match(b.action, /Proceed/);
+  });
+
+  it("POST /v1/assess blocklisted SIM → BLOCK with the payout veto", async () => {
+    const r = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "0712345678", amountUsdg: 200, phoneKnownBad: true }),
+    });
+    assert.equal(r.status, 200, "assessment itself succeeds — the verdict is the answer");
+    const b = await r.json();
+    assert.equal(b.verdict, "BLOCK");
+    assert.equal(b.recipient, "+254712345678", "local format normalised");
+    assert.match(b.action, /DO NOT payout/);
+  });
+
+  it("POST /v1/assess invalid recipient → 400 with hint", async () => {
+    const r = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "DROP TABLE", amountUsdg: 200 }),
+    });
+    assert.equal(r.status, 400);
+    const b = await r.json();
+    assert.equal(b.error, "invalid_recipient");
+    assert.match(b.hint, /\+254/);
+  });
+
+  it("POST /v1/assess missing fields → 400", async () => {
+    const r = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "+254712345678" }),
+    });
+    assert.equal(r.status, 400);
+  });
 });
 
 // ── Fail-closed: RISK_RPC configured but dead → transfer refused ──
@@ -276,6 +335,29 @@ describe("api fail-closed (RISK_RPC down)", () => {
 
     const status = await (await fetch(`${base}/v1/transfers/${id}`)).json();
     assert.equal(status.status, "QUEUED", "nothing may be marked paid without creds");
+  });
+
+  it("POST /v1/assess with a wallet + dead chain → 503 fail-closed", async () => {
+    const r = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipient: "0x1111111111111111111111111111111111111111",
+        amountUsdg: 200,
+      }),
+    });
+    assert.equal(r.status, 503, "must refuse, never score blind");
+    const body = await r.json();
+    assert.equal(body.failClosed, true);
+
+    // phones are unaffected — no chain needed
+    const phone = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "+254712345678", amountUsdg: 200, phoneAgeDays: 800 }),
+    });
+    assert.equal(phone.status, 200);
+    assert.equal((await phone.json()).evidenceSource, "phone-signals");
   });
 });
 
@@ -668,6 +750,40 @@ describe("api M-PESA payout (Daraja mock)", () => {
     const body = await r.json();
     assert.equal(body.error, "manual_review_required");
     assert.match(body.message, /human must approve/);
+
+    // level-B: the human signs ONCE, then the payout leg opens
+    const approve = await fetch(`${apiBase}/v1/transfers/${id}/approve`, {
+      method: "POST",
+      headers: { "X-Approver": "ada@pesaroute" },
+    });
+    assert.equal(approve.status, 200);
+    const ab = await approve.json();
+    assert.equal(ab.status, "QUEUED");
+    assert.equal(ab.approvedBy, "ada@pesaroute", "approver must be recorded");
+
+    const after = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(after.status, "QUEUED");
+    assert.equal(after.approvedBy, "ada@pesaroute");
+
+    // now the payout goes through — the gate unblocked it
+    const payout = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(payout.status, 200);
+    assert.equal((await payout.json()).status, "PAYOUT_SUBMITTED");
+  });
+
+  it("approve a non-REVIEW transfer → 409, state untouched", async () => {
+    const id = await createPhone("+254712300011"); // PASS → QUEUED
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/approve`, { method: "POST" });
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error, "not_in_review");
+    const status = await (await fetch(`${apiBase}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "QUEUED");
+    assert.equal(status.approvedBy, undefined, "approval must not appear on non-REVIEW transfers");
+  });
+
+  it("approve unknown transfer → 404", async () => {
+    const r = await fetch(`${apiBase}/v1/transfers/no-such-id/approve`, { method: "POST" });
+    assert.equal(r.status, 404);
   });
 
   it("payout of unknown transfer → 404", async () => {

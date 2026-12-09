@@ -12,7 +12,8 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **182 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA payout, receipts, contracts | 1 min |
+| `npm test` | **190 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA payout, receipts, contracts | 1 min |
+| `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + receipt tape with payout timeline | — |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
 | `cd agent && node src/index.ts` | agent quotes → risk-checks (chain reads for wallets, SIM signals for phones) → prepares → *"user signs once"* | 10 s |
 | `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.5 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
@@ -104,7 +105,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **182 tests**: 63 engine + 98 API + 21 contracts — `npm test`
+- **190 tests**: 63 engine + 106 API + 21 contracts — `npm test`
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
 - **Anchoring e2e**: API receipt → SHA-256 → `forge script AnchorMemos` → `cast call isAnchored` → `true`
 - **Crash-proof**: hostile input can't kill the server (proven in the suite)
@@ -117,15 +118,16 @@ pesaroute/
 ├── engine/        Routing (real gas evidence) + fraud scorer + fail-closed guard
 ├── agent/         LLM agent loop with 3 tools (real OpenAI when key set)
 ├── api/           REST + real x402 verification + receipts + break-it suite
+├── web/           Product UI — one file, zero deps (chat + receipt tape)
 └── docs/          BUILD_PLAN · JUDGING · TESTNET · BREAK_IT · DEMO
 ```
 
 ## Quick start
 
 ```bash
-npm test                # 182 tests — engine + api + contracts
+npm test                # 190 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
-npm run dev:api         # API on :3000 → 402 → pay → 202
+npm run dev:api         # API on :3000 → open http://localhost:3000 (the UI)
 ```
 
 Real LLM: set `OPENAI_API_KEY`. Real chain reads: set `RISK_RPC` / `QUOTE_RPC` /
@@ -138,8 +140,8 @@ instead of guessing.
 (46630) *and* Arbitrum Sepolia (421614), constructor state read back —
 [docs/TESTNET.md](docs/TESTNET.md) for the deploy record.
 ✅ Contracts, engine, agent, API, phone-or-wallet recipients, x402 verification,
-M-PESA Daraja payout leg (mock-tested), receipts/anchoring, break-it suite —
-**182 tests green**.
+M-PESA Daraja payout leg (mock-tested), receipts/anchoring, break-it suite,
+**product UI** (chat console + receipt tape at `GET /`) — **190 tests green**.
 ⏭ Next: tUSDG round-trip on testnet, Daraja sandbox creds → live payout,
-product UI, demo film ([docs/DEMO.md](docs/DEMO.md)).
+demo film ([docs/DEMO.md](docs/DEMO.md)).
 See [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the week-by-week plan.

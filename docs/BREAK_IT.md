@@ -5,7 +5,7 @@ defence that stops it. One command runs the whole matrix:
 
 ```bash
 cd api && node --test src/breakit.test.ts   # 24/24 defended
-cd api && node --test                       # 98 — full API matrix incl. payout legs
+cd api && node --test                       # 106 — full API matrix incl. payout + approve legs
 ```
 
 The suite boots **one API server wired to one mock chain**
@@ -87,6 +87,8 @@ full picture.
 | 38 | Payout a wallet transfer (no M-PESA leg exists) | `recipientType !== "phone"` guard | `409 settles_on_chain` |
 | 39 | Daraja refuses (e.g. 1032 recipient not found) | Fail-closed — never mark paid on a refusal | `503`, transfer stays QUEUED |
 | 40 | Replay an already-processed callback | Idempotent: PAID stays PAID, no state churn | `200 already processed` |
+| 41 | Approve a transfer that isn't in REVIEW (skip/double the gate) | `status !== "REVIEW"` guard — approval only ever flips REVIEW | `409 not_in_review` |
+| 42 | Approve a nonexistent transfer | unknown id refused before any state change | `404` |
 
 ## Known, documented limitations (honesty section)
 
