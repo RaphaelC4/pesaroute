@@ -62,7 +62,10 @@ function json(res: import("node:http").ServerResponse, status: number, body: unk
   res.end(payload);
 }
 
-const server = createServer(async (req, res) => {
+async function handle(
+  req: import("node:http").IncomingMessage,
+  res: import("node:http").ServerResponse,
+) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
   if (req.method === "OPTIONS") {
@@ -114,6 +117,24 @@ const server = createServer(async (req, res) => {
       body = JSON.parse((await readBody(req)) || "{}");
     } catch {
       return json(res, 400, { error: "invalid JSON" });
+    }
+
+    // Validate BEFORE charging — a malformed or unroutable request must
+    // never burn a payment (and must never throw: the handler is crash-proof).
+    const { corridor = "NGN_KES", amountUsdg, recipient } = body ?? {};
+    if (!amountUsdg || !recipient) {
+      return json(res, 400, { error: "amountUsdg and recipient are required" });
+    }
+    const amountNum = Number(amountUsdg);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      return json(res, 400, { error: "amountUsdg must be a positive number" });
+    }
+    let best;
+    try {
+      best = getQuotes(corridor, amountNum).routes[0];
+    } catch (err) {
+      // e.g. "No route has liquidity for X" — a client error, not a crash
+      return json(res, 400, { error: (err as Error).message });
     }
 
     // Payment gate: x402 — if no valid payment presented, ask for it.
@@ -184,18 +205,12 @@ const server = createServer(async (req, res) => {
       paymentProof = { nonce: paymentNonce, verified: "demo" as const };
     }
 
-    // Paid — validate & create
-    const { corridor = "NGN_KES", amountUsdg, recipient } = body ?? {};
-    if (!amountUsdg || !recipient) {
-      return json(res, 400, { error: "amountUsdg and recipient are required" });
-    }
-
     // Pre-flight risk check — the fraud scorer has veto power.
     // With RISK_RPC set, evidence comes from real chain reads; if the RPC is
     // unreachable the transfer is REFUSED (fail closed), never queued blind.
     const riskInput: RiskInput = {
       address: recipient,
-      amountUsdg: Number(amountUsdg),
+      amountUsdg: amountNum,
       velocity24h: body?.velocity24h ?? 0,
       knownBad: body?.knownBad,
       ...(body?.addressAgeDays !== undefined ? { addressAgeDays: Number(body.addressAgeDays) } : {}),
@@ -227,11 +242,10 @@ const server = createServer(async (req, res) => {
       id,
       status: risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED",
       corridor,
-      amountUsdg: Number(amountUsdg),
+      amountUsdg: amountNum,
       createdAt: Date.now(),
     });
 
-    const best = getQuotes(corridor, Number(amountUsdg)).routes[0];
     const status = risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED";
 
     // Signed-decision memo: canonical receipt + SHA-256, anchored on-chain later
@@ -239,7 +253,7 @@ const server = createServer(async (req, res) => {
       version: 1,
       id,
       corridor,
-      amountUsdg: Number(amountUsdg),
+      amountUsdg: amountNum,
       recipient: String(recipient),
       route: {
         id: best.id,
@@ -308,6 +322,22 @@ const server = createServer(async (req, res) => {
   }
 
   return json(res, 404, { error: "not found" });
+}
+
+/**
+ * Crash-proof wrapper: any unexpected throw inside a request handler must
+ * answer 500, never take the process down. The break-it suite proves a
+ * hostile request cannot kill the server.
+ */
+const server = createServer((req, res) => {
+  handle(req, res).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!res.headersSent) {
+      json(res, 500, { error: "internal_error", message });
+    } else {
+      res.end();
+    }
+  });
 });
 
 function readBody(req: import("node:http").IncomingMessage): Promise<string> {
