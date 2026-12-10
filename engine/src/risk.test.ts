@@ -193,6 +193,62 @@ describe("risk — phone recipients", () => {
   });
 });
 
+// ── Airtime recipients (prepaid top-up path — USDG-hub spoke #2) ──
+describe("risk — airtime recipients", () => {
+  const air = {
+    address: "air:+254712345678",
+    recipientType: "airtime" as const,
+    amountUsdg: 200,
+    velocity24h: 0,
+    phoneAgeDays: 800,
+  };
+
+  it("blocklisted SIM → BLOCK (hard) — same rules as the cash exit", () => {
+    const r = assessRisk({ ...air, phoneKnownBad: true });
+    assert.equal(r.verdict, "BLOCK");
+    assert.ok(r.reasons.some((x) => x.includes("M-PESA fraud blocklist")));
+  });
+
+  it("brand-new SIM + high value → REVIEW with the SIM-age reason", () => {
+    const r = assessRisk({ ...air, phoneAgeDays: 3, amountUsdg: 2000 });
+    assert.equal(r.verdict, "REVIEW");
+    assert.ok(r.reasons.some((x) => x.includes("Brand-new SIM")));
+  });
+
+  it("airtime reports phone-signals, never chain", () => {
+    const r = assessRisk(air);
+    assert.equal(r.evidenceSource, "phone-signals");
+    assert.equal(r.evidence, undefined);
+  });
+
+  it("even a smuggled-in chain evidence object is stripped for airtime", () => {
+    const r = assessRisk({
+      ...air,
+      evidence: {
+        address: "air:+254712345678",
+        txCount: 42,
+        balanceWei: "1000000000000000000",
+        isContract: false,
+        blockNumber: 1,
+        source: "http://fake",
+        asOf: 1,
+      },
+    });
+    assert.equal(r.evidence, undefined, "an airtime target must never carry chain reads");
+    assert.equal(r.evidenceSource, "phone-signals");
+  });
+
+  it("wallet-only rules never fire for airtime", () => {
+    // priorTxCount 0 + young address would fire no_history for a wallet
+    const r = assessRisk({ ...air, addressAgeDays: 5, priorTxCount: 0 });
+    assert.equal(r.verdict, "PASS");
+    assert.ok(
+      !r.reasons.some((x) => x.includes("No transaction history")),
+      "chain-history rules must not pretend to know a SIM",
+    );
+  });
+});
+
 // ── evidenceSource honesty ────────────────────────────────────
 describe("risk — evidence source labelling", () => {
   it("wallet with chain reads → chain", () => {

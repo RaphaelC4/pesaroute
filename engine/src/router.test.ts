@@ -189,3 +189,44 @@ describe("router", () => {
     );
   });
 });
+
+// ── Airtime exit (USDG-hub spoke #2) ────────────────────────────
+describe("router — airtime top-up exit", () => {
+  it("airtime mode prices the leg in KES with an Airtime label", () => {
+    const q = getQuotes("NGN_KES", 200, { payout: "airtime" });
+    assert.equal(q.payout, "airtime");
+    for (const r of q.routes) {
+      assert.ok(r.path.includes("airtime"), `${r.id} must exit via airtime`);
+      assert.ok(!r.path.includes("mpesa") && !r.path.includes("ngn"));
+      assert.ok(r.label.includes("Airtime top-up"), `${r.id} label`);
+      // KES prepaid credit at the corridor rate: (200 − cost) × ~163 ≈ 32k —
+      // NGN would be ≈ 327k, so the band proves the KES rate was used
+      assert.ok(r.amountOutMinor > 10_000 && r.amountOutMinor < 100_000, `${r.id} must use the KES rate`);
+    }
+  });
+
+  it("airtime float is cheaper than M-PESA cash (the recipient keeps more)", () => {
+    const wallet = getQuotes("NGN_KES", 200, { payout: "wallet" });
+    const phone = getQuotes("NGN_KES", 200, { payout: "phone" });
+    const airtime = getQuotes("NGN_KES", 200, { payout: "airtime" });
+    for (const r of airtime.routes) {
+      const w = wallet.routes.find((x) => x.id === r.id)!;
+      const p = phone.routes.find((x) => x.id === r.id)!;
+      assert.ok(r.totalCostUsdg > w.totalCostUsdg, `${r.id}: airtime float > 0`);
+      assert.ok(r.totalCostUsdg - w.totalCostUsdg >= 0.02, "≈ 0.03 float");
+      assert.ok(p.totalCostUsdg > r.totalCostUsdg, `${r.id}: airtime cheaper than M-PESA cash`);
+    }
+  });
+
+  it("airtime is a product exit — never priced as an on-chain hop", () => {
+    // offline airtime quote: zero gas everywhere (gwei = 0)
+    const q = getQuotes("NGN_KES", 200, { payout: "airtime" });
+    assert.ok(q.routes.every((r) => r.gasCostUsdg === 0));
+    // at a real gas price, adding airtime must not add a hop (same as mpesa)
+    assert.equal(
+      gasCostUsdg(["robinhood", "airtime"], 1),
+      gasCostUsdg(["robinhood", "mpesa"], 1),
+      "airtime exits cost no gas",
+    );
+  });
+});

@@ -1,23 +1,25 @@
 /**
  * Recipient resolution — Opay-style: send to a **phone number** or a
- * **wallet address**, same product, same flow. The USDG-hub adds a third
- * exit: a **Naira bank account** (phase-2 spoke, mock-backed rail).
+ * **wallet address**, same product, same flow. The USDG-hub adds exits:
+ * a **Naira bank account** and **prepaid airtime** (phase-2 spokes,
+ * mock-backed rails).
  *
  *   "+254712345678" | "0712345678"  →  phone (M-PESA payout via operator)
  *   "0x90F79bf6…"                    →  wallet (on-chain payout)
  *   "ng:0123456789:033"              →  naira (NGN bank payout: NUBAN:bankcode)
+ *   "air:+254712345678"              →  airtime (prepaid top-up for the SIM)
  *
  * Phone numbers are normalised to E.164 and checked against the corridor's
  * destination country — a NG→KE transfer to a +234 number is a product
  * error, caught before any payment is taken.
  *
- * Phones never get chain evidence (there is no chain for an MSISDN —
- * see risk.ts phone rules); wallets keep the real chain-read path;
+ * Phones and airtime never get chain evidence (there is no chain for an
+ * MSISDN — see risk.ts phone rules); wallets keep the real chain-read path;
  * naira accounts have no chain either (bank rails, account-format checks only).
  */
 import type { Corridor } from "./types.ts";
 
-export type RecipientType = "phone" | "wallet" | "naira";
+export type RecipientType = "phone" | "wallet" | "naira" | "airtime";
 
 export interface PhoneRecipient {
   type: "phone";
@@ -41,7 +43,14 @@ export interface NairaRecipient {
   raw: string;
 }
 
-export type Recipient = PhoneRecipient | WalletRecipient | NairaRecipient;
+export interface AirtimeRecipient {
+  type: "airtime";
+  /** Normalised E.164 — the SIM that receives the prepaid credit. */
+  msisdn: string;
+  raw: string;
+}
+
+export type Recipient = PhoneRecipient | WalletRecipient | NairaRecipient | AirtimeRecipient;
 
 /** Destination country dial code per corridor (recipient side). NG/GH are source. */
 const DEST_DIAL: Record<Corridor, string> = {
@@ -52,6 +61,8 @@ const DEST_DIAL: Record<Corridor, string> = {
 const WALLET_RE = /^0x[0-9a-fA-F]{40}$/;
 /** Naira exit: `ng:<10-digit NUBAN>:<3-digit bank code>` — strict, fail closed. */
 const NAIRA_RE = /^ng:(\d{10}):(\d{3})$/;
+/** Airtime exit: `air:<phone>` — prefix keeps the exit unambiguous (a bare phone is M-PESA cash). */
+const AIRTIME_RE = /^air:(.+)$/;
 
 /**
  * Normalise a Kenyan phone number to E.164.
@@ -75,8 +86,9 @@ export function normalizeKePhone(raw: string): string | null {
 
 /**
  * Detect what the recipient is. Returns null when it's neither a valid
- * wallet, a valid naira account, nor a valid destination-country phone
- * number — callers must reject with a 400 before charging anything.
+ * wallet, a valid naira account, a valid airtime target, nor a valid
+ * destination-country phone number — callers must reject with a 400 before
+ * charging anything.
  */
 export function detectRecipient(raw: string, corridor: Corridor = "NGN_KES"): Recipient | null {
   const s = String(raw ?? "").trim();
@@ -84,6 +96,17 @@ export function detectRecipient(raw: string, corridor: Corridor = "NGN_KES"): Re
 
   const naira = s.match(NAIRA_RE);
   if (naira) return { type: "naira", account: naira[1], bankCode: naira[2], raw: s };
+
+  const airtime = s.match(AIRTIME_RE);
+  if (airtime) {
+    // the inner number must still be a valid destination-country SIM —
+    // "air:" is a prefix, never a bypass for corridor validation
+    const msisdn = normalizeKePhone(airtime[1]);
+    if (msisdn && msisdn.startsWith(DEST_DIAL[corridor])) {
+      return { type: "airtime", msisdn, raw: s };
+    }
+    return null;
+  }
 
   const msisdn = normalizeKePhone(s);
   if (msisdn && msisdn.startsWith(DEST_DIAL[corridor])) {
@@ -95,4 +118,4 @@ export function detectRecipient(raw: string, corridor: Corridor = "NGN_KES"): Re
 /** Human-readable hint used in 400 responses. */
 export const RECIPIENT_HINT =
   "recipient must be a wallet (0x…), a Kenyan phone number (+2547… / 07…), " +
-  "or a naira account (ng:0123456789:033)";
+  "a naira account (ng:0123456789:033), or an airtime top-up (air:+254712345678)";

@@ -41,6 +41,13 @@ export const MPESA_FLOAT_USDG = 0.05;
  */
 export const NGN_FLOAT_USDG = 0.1;
 
+/**
+ * Airtime float cost — pre-funded airtime inventory with the aggregator.
+ * Cheaper than the M-PESA cash float (0.05): a top-up has no cash-out
+ * leg, which is exactly the PMF story — the recipient keeps more.
+ */
+export const AIRTIME_FLOAT_USDG = 0.03;
+
 /** Gas units assumed per on-chain hop (ERC-20 transfer + bridge call). */
 export const GAS_PER_HOP = 150_000;
 /**
@@ -100,9 +107,9 @@ function feeFor(venue: Venue, amountUsdg: number): number {
   return fixed + amountUsdg * variablePct;
 }
 
-/** On-chain hops = every path entry except the fiat exits (M-PESA / Naira). */
+/** On-chain hops = every path entry except the fiat/product exits (M-PESA / Naira / airtime). */
 function onChainHops(path: string[]): number {
-  return path.filter((c) => c !== "mpesa" && c !== "ngn").length;
+  return path.filter((c) => c !== "mpesa" && c !== "ngn" && c !== "airtime").length;
 }
 
 /** Gas cost of a route in USDG at the given gas price (gwei). */
@@ -135,19 +142,34 @@ function build(
 
   const rate = FX[corridor];
   const now = Date.now();
-  // Fiat exit leg: M-PESA (phone), Naira bank (naira), or on-chain USDG.
-  const exit = payout === "phone" ? "mpesa" : payout === "naira" ? "ngn" : "onchain";
+  // Exit leg: M-PESA (phone), Naira bank (naira), prepaid airtime (airtime),
+  // or on-chain USDG (wallet).
+  const exit =
+    payout === "phone"
+      ? "mpesa"
+      : payout === "naira"
+        ? "ngn"
+        : payout === "airtime"
+          ? "airtime"
+          : "onchain";
   // Recipient-currency rate: the naira exit pays out NGN, not KES — the
   // corridor field stays NGN_KES (demo corridor) but the exit leg is USDG→NGN.
+  // Airtime is KES-denominated prepaid credit (same rate as the cash exit).
   const outRate = payout === "naira" ? USDG_TO_NGN : rate;
 
   const routes: RouteOption[] = VENUES.map((v) => {
     const floatCost =
-      payout === "phone" ? MPESA_FLOAT_USDG : payout === "naira" ? NGN_FLOAT_USDG : 0;
+      payout === "phone"
+        ? MPESA_FLOAT_USDG
+        : payout === "naira"
+          ? NGN_FLOAT_USDG
+          : payout === "airtime"
+            ? AIRTIME_FLOAT_USDG
+            : 0;
     const venueFee = feeFor(v, amountUsdg) + floatCost;
     const path = [...v.path.slice(0, -1), exit];
     // gas is priced on the REAL path: the on-chain exit pays gas, the
-    // M-PESA / Naira exits don't (they're off-chain — paid for via float fees)
+    // M-PESA / Naira / airtime exits don't (off-chain — paid for via float fees)
     const gasCost = round4(gasCostUsdg(path, gas.gwei));
     const totalCostUsdg = venueFee + gasCost;
     const netUsdg = amountUsdg - totalCostUsdg;
@@ -158,7 +180,11 @@ function build(
           ? v.label
           : v.label.replace(
               /M-PESA/g,
-              payout === "naira" ? "Naira bank payout" : "on-chain USDG",
+              payout === "naira"
+                ? "Naira bank payout"
+                : payout === "airtime"
+                  ? "Airtime top-up"
+                  : "on-chain USDG",
             ),
       path,
       amountOutMinor: Math.floor(netUsdg * outRate * 100) / 100,
@@ -195,7 +221,8 @@ function build(
  * presented as a chain read. Use getQuotesAsync for live gas.
  *
  * @param opts.payout  "phone" (M-PESA exit, default), "wallet" (on-chain
- *                     exit) or "naira" (USDG→NGN off-ramp, modelled rate).
+ *                     exit), "naira" (USDG→NGN off-ramp, modelled rate) or
+ *                     "airtime" (prepaid top-up, KES credit).
  */
 export function getQuotes(
   corridor: Corridor,
@@ -242,7 +269,11 @@ export function bestRoute(
 
 /** Unknown payout modes fall back to the M-PESA exit (default), never to a guess. */
 function normalizePayout(payout: PayoutMode | undefined): PayoutMode {
-  return payout === "wallet" ? "wallet" : payout === "naira" ? "naira" : "phone";
+  return payout === "wallet" ||
+    payout === "naira" ||
+    payout === "airtime"
+    ? payout
+    : "phone";
 }
 
 function round4(n: number): number {

@@ -19,7 +19,8 @@ export interface RouteOption {
   path: string[];
   /**
    * What the recipient gets, in recipient-currency minor units (2 decimals):
-   * KES for phone/wallet exits, NGN for the naira exit (USDG-hub spoke).
+   * KES for phone/wallet exits, KES prepaid credit for the airtime exit,
+   * NGN for the naira exit (USDG-hub spokes).
    */
   amountOutMinor: number;
   /** All-in cost in USDG: bridge + slippage + gas + fx spread. */
@@ -57,10 +58,11 @@ export interface QuoteEvidence {
 }
 
 /**
- * Where the money lands: M-PESA (phone), an on-chain wallet, or a Naira
- * bank account (the USDG-hub off-ramp spoke — additive, mock-backed rail).
+ * Where the money lands: M-PESA (phone), an on-chain wallet, a Naira bank
+ * account, or prepaid airtime credit (USDG-hub spokes — additive, mock-backed
+ * rails).
  */
-export type PayoutMode = "phone" | "wallet" | "naira";
+export type PayoutMode = "phone" | "wallet" | "naira" | "airtime";
 
 /** Ranked quote returned to the agent / API client. */
 export interface Quote {
@@ -94,7 +96,7 @@ export interface RiskResult {
 }
 
 /** Who gets the money — an MSISDN (M-PESA), an 0x wallet (on-chain), or a Naira NUBAN. */
-export type RecipientKind = "phone" | "wallet" | "naira";
+export type RecipientKind = "phone" | "wallet" | "naira" | "airtime";
 
 /** Inputs to the fraud scorer. */
 export interface RiskInput {

@@ -27,7 +27,7 @@ export interface ToolResult {
 export function getQuote(
   corridor: "NGN_KES",
   amountUsdg: number,
-  payout: "phone" | "wallet" | "naira" = "phone",
+  payout: "phone" | "wallet" | "naira" | "airtime" = "phone",
 ): ToolResult {
   try {
     const quote = getQuotes(corridor, amountUsdg, { payout });
@@ -40,7 +40,13 @@ export function getQuote(
         recommendation: {
           routeId: best.id,
           why: `Cheapest viable route: ${best.totalCostUsdg} USDG fee, ~${best.etaSeconds}s, exits via ${
-            payout === "phone" ? "M-PESA" : payout === "naira" ? "Naira bank payout" : "on-chain USDG"
+            payout === "phone"
+              ? "M-PESA"
+              : payout === "naira"
+                ? "Naira bank payout"
+                : payout === "airtime"
+                  ? "Airtime top-up"
+                  : "on-chain USDG"
           }`,
         },
       },
@@ -52,19 +58,19 @@ export function getQuote(
 
 /**
  * Resolve the recipient and attach real chain evidence for WALLETS when
- * EVIDENCE_RPC is configured. Phones and naira accounts skip the chain
- * entirely (no chain exists for an MSISDN or a NUBAN — rules apply).
- * Returns null when wallet verification could not complete
+ * EVIDENCE_RPC is configured. Phones, airtime targets and naira accounts
+ * skip the chain entirely (no chain exists for an MSISDN or a NUBAN —
+ * rules apply). Returns null when wallet verification could not complete
  * (caller must fail closed).
  */
 async function withEvidence(input: RiskInput): Promise<RiskInput | null> {
   const rec = detectRecipient(input.address);
   if (!rec) {
-    return null; // neither wallet, phone, nor naira → refuse (fail closed)
+    return null; // neither wallet, phone, naira, nor airtime → refuse (fail closed)
   }
   const base: RiskInput = {
     ...input,
-    address: rec.type === "phone" ? rec.msisdn : rec.type === "naira" ? rec.raw : rec.address,
+    address: rec.type === "phone" ? rec.msisdn : rec.type === "wallet" ? rec.address : rec.raw,
     recipientType: rec.type,
   };
 
@@ -119,7 +125,7 @@ export async function assess(input: RiskInput): Promise<ToolResult> {
 export interface ExecuteInput {
   corridor: "NGN_KES";
   amountUsdg: number;
-  /** Wallet (0x…), phone (+254… / 07…) or naira (ng:NUBAN:bankcode) — Opay-style. */
+  /** Wallet (0x…), phone (+254… / 07…), naira (ng:NUBAN:bankcode) or airtime (air:+254…) — Opay-style. */
   recipient: string;
   /** Optional override — otherwise cheapest route is used. */
   routeId?: string;
@@ -147,7 +153,7 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
 
   // 1. Risk must be *verified* — a failed check means no transfer
   const riskRes = await assess({
-    address: rec.type === "phone" ? rec.msisdn : rec.type === "naira" ? rec.raw : rec.address,
+    address: rec.type === "phone" ? rec.msisdn : rec.type === "wallet" ? rec.address : rec.raw,
     amountUsdg: input.amountUsdg,
     ...(input.addressAgeDays !== undefined ? { addressAgeDays: input.addressAgeDays } : {}),
     ...(input.priorTxCount !== undefined ? { priorTxCount: input.priorTxCount } : {}),
@@ -192,14 +198,16 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
     data: {
       status: "AWAITING_SIGNATURE",
       route,
-      recipient: rec.type === "phone" ? rec.msisdn : rec.type === "naira" ? rec.raw : rec.address,
+      recipient: rec.type === "phone" ? rec.msisdn : rec.type === "wallet" ? rec.address : rec.raw,
       recipientType: rec.type,
       payout:
         rec.type === "phone"
           ? "M-PESA (operator disburses to MSISDN)"
           : rec.type === "naira"
             ? "NGN bank payout (USDG-hub off-ramp)"
-            : "on-chain USDG",
+            : rec.type === "airtime"
+              ? "Airtime top-up (USDG-hub spoke)"
+              : "on-chain USDG",
       amountInUsdg: input.amountUsdg,
       payoutMinor: route.amountOutMinor,
       chain: "robinhood-testnet",
@@ -210,7 +218,9 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
           ? "M-PESA disbursement"
           : rec.type === "naira"
             ? "NairaLine disbursement"
-            : "on-chain transfer"),
+            : rec.type === "airtime"
+              ? "AirtimeLine top-up"
+              : "on-chain transfer"),
     },
   };
 }
@@ -225,14 +235,14 @@ export const TOOL_SCHEMAS = [
       properties: {
         corridor: { type: "string", enum: ["NGN_KES"] },
         amountUsdg: { type: "number", exclusiveMinimum: 0 },
-        payout: { type: "string", enum: ["phone", "wallet", "naira"], description: "phone = M-PESA exit (default), wallet = on-chain exit, naira = USDG→NGN off-ramp" },
+        payout: { type: "string", enum: ["phone", "wallet", "naira", "airtime"], description: "phone = M-PESA exit (default), wallet = on-chain exit, naira = USDG→NGN off-ramp, airtime = USDG→prepaid top-up" },
       },
       required: ["corridor", "amountUsdg"],
     },
   },
   {
     name: "assess_risk",
-    description: "Score a recipient for fraud before transferring. Accepts a wallet (0x…), phone (+254…) or naira account (ng:NUBAN:bankcode). Phones use SIM/velocity signals, wallets use real chain reads, naira accounts use amount/velocity signals only (bank rails have no chain).",
+    description: "Score a recipient for fraud before transferring. Accepts a wallet (0x…), phone (+254…), naira account (ng:NUBAN:bankcode) or airtime target (air:+254…). Phones and airtime use SIM/velocity signals, wallets use real chain reads, naira accounts use amount/velocity signals only (bank rails have no chain).",
     parameters: {
       type: "object",
       properties: {
@@ -250,13 +260,13 @@ export const TOOL_SCHEMAS = [
   },
   {
     name: "execute",
-    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails. Recipient can be a phone number, wallet address, or naira account (ng:NUBAN:bankcode).",
+    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails. Recipient can be a phone number, wallet address, naira account (ng:NUBAN:bankcode), or airtime top-up (air:+254…).",
     parameters: {
       type: "object",
       properties: {
         corridor: { type: "string", enum: ["NGN_KES"] },
         amountUsdg: { type: "number" },
-        recipient: { type: "string", description: "phone (+2547… / 07…), wallet (0x…), or naira account (ng:0123456789:033)" },
+        recipient: { type: "string", description: "phone (+2547… / 07…), wallet (0x…), naira account (ng:0123456789:033), or airtime top-up (air:+254712345678)" },
         routeId: { type: "string" },
         phoneAgeDays: { type: "number" },
         phoneKnownBad: { type: "boolean" },

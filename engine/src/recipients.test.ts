@@ -83,3 +83,38 @@ describe("detectRecipient — Opay-style: phone OR wallet", () => {
     assert.equal(detectRecipient("ng:0123456789:033")?.type, "naira");
   });
 });
+
+// ── Airtime exit (USDG-hub spoke #2) ────────────────────────────
+describe("detectRecipient — airtime top-up exit", () => {
+  it("detects air:+2547… as an airtime target with the inner SIM normalised", () => {
+    const r = detectRecipient("air:+254712345678");
+    assert.equal(r?.type, "airtime");
+    if (r?.type === "airtime") {
+      assert.equal(r.msisdn, "+254712345678");
+      assert.equal(r.raw, "air:+254712345678"); // stored raw — exit re-detection depends on it
+    }
+  });
+
+  it("normalises local formats behind the prefix too", () => {
+    const r = detectRecipient("air:0712345678");
+    assert.equal(r?.type, "airtime");
+    if (r?.type === "airtime") assert.equal(r.msisdn, "+254712345678");
+  });
+
+  it("air: is a prefix, never a bypass — inner number must pass corridor validation", () => {
+    assert.equal(detectRecipient("air:+2348031234567"), null); // Nigerian SIM
+    assert.equal(detectRecipient("air:+233241234567"), null); // Ghanaian SIM
+    assert.equal(detectRecipient("air:garbage"), null);
+    assert.equal(detectRecipient("air:12345"), null);
+    assert.equal(detectRecipient("air:"), null);
+  });
+
+  it("a bare phone stays a phone — airtime only via the prefix", () => {
+    assert.equal(detectRecipient("+254712345678")?.type, "phone");
+    assert.equal(detectRecipient("0712345678")?.type, "phone");
+  });
+
+  it("hint advertises the airtime format", () => {
+    assert.match(RECIPIENT_HINT, /air:/);
+  });
+});

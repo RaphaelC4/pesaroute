@@ -17,8 +17,8 @@ export interface TransferReceipt {
   amountUsdg: number;
   recipient: string;
   route: { id: string; label: string; totalCostUsdg: number; etaSeconds: number };
-  /** Who gets the money: MSISDN (M-PESA), 0x wallet (on-chain) or NUBAN (NGN). */
-  recipientType: "phone" | "wallet" | "naira";
+  /** Who gets the money: MSISDN (M-PESA), 0x wallet (on-chain), NUBAN (NGN) or SIM (airtime). */
+  recipientType: "phone" | "wallet" | "naira" | "airtime";
   risk: { verdict: string; riskScore: number; reasons: string[] };
   evidenceSource: "chain" | "client-supplied";
   status: string;

@@ -58,20 +58,19 @@ is spokes.
 |---|---|
 | USDG in (x402) → Shilling out (M-PESA) | ✅ built (phase 1) |
 | USDG in (x402) → USDG wallet out (on-chain) | ✅ built (phase 1) |
-| USDG in → **Naira** out (NGN off-ramp) | 🔜 phase 2 — new spoke |
-| USDG in → **airtime top-up** out | 🔜 phase 2 — new spoke |
-| **Shilling in → Naira out** (reverse corridor) | 🔜 phase 2 |
+| USDG in → **Naira** out (NGN off-ramp) | ✅ built (spoke #1 — mock rail, `ng:` recipient) |
+| USDG in → **airtime top-up** out | ✅ built (spoke #2 — mock rail, `air:` recipient) |
+| **Shilling in → Naira out** (reverse corridor) | 🔜 next — inbound KES rail (STK C2B) |
 
-## Phase 2 — after submit: the new spokes
+## Phase 2 — the new spokes (spokes #1 and #2 done)
 
-1. **Naira off-ramp (USDG → NGN).** The missing spoke: a USDG holder on
-   Arbitrum/Robinhood Chain sends, recipient gets Naira to bank/wallet. The
-   engine, risk scorer and escrow are untouched — it is a payout adapter behind
-   the same `POST /v1/transfers/:id/payout`, same lifecycle. Demoable with an
-   adapter even before a live NGN partner.
-2. **Airtime top-up exit.** Third exit type: prepaid airtime credit instead of
-   cash — same endpoint, `exit=airtime`. Strong PMF story for the unbanked
-   recipient; sandbox-verifiable through Daraja once the credential unlocks.
+1. **Naira off-ramp (USDG → NGN).** ✅ shipped: engine exit, NairaLine
+   adapter + mock rail, `ng:` recipient, quote leg, exit badge, callback →
+   PAID. Behind the same `POST /v1/transfers/:id/payout`, same lifecycle.
+2. **Airtime top-up exit.** ✅ shipped: `air:` recipient (prefix, inner SIM
+   must pass corridor validation), AirtimeLine adapter + mock rail, KES-
+   denominated quote leg, SIM risk rules, callback → PAID. PMF story: the
+   recipient keeps more (float 0.03 vs 0.05).
 3. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
    recipient gets Naira. This is what makes the deck's "corridor #2,
    architecture is corridor-agnostic" line *true* instead of a claim.

@@ -25,6 +25,7 @@ import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledge
 import { verifyPayment } from "./payments.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback } from "./mpesa.ts";
 import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
+import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
 import { getStateStore, type Transfer } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -50,10 +51,11 @@ const QUOTE_RPC = process.env.QUOTE_RPC;
 
 /**
  * Recipient as stored on the transfer: an MSISDN for phones, a 0x address
- * for wallets, the raw `ng:NUBAN:bankcode` string for the naira exit.
+ * for wallets, the raw `ng:NUBAN:bankcode` / `air:msisdn` strings for the
+ * hub exits (the raw prefix IS the exit selector — keep it verbatim).
  */
 function recValue(r: Recipient): string {
-  return r.type === "phone" ? r.msisdn : r.type === "naira" ? r.raw : r.address;
+  return r.type === "phone" ? r.msisdn : r.type === "wallet" ? r.address : r.raw;
 }
 
 /**
@@ -132,9 +134,16 @@ async function handle(
     const corridor = (url.searchParams.get("corridor") ?? "NGN_KES") as "NGN_KES";
     const amount = Number(url.searchParams.get("amount"));
     const payoutRaw = url.searchParams.get("payout");
-    if (payoutRaw && payoutRaw !== "phone" && payoutRaw !== "wallet" && payoutRaw !== "naira") {
+    if (
+      payoutRaw &&
+      payoutRaw !== "phone" &&
+      payoutRaw !== "wallet" &&
+      payoutRaw !== "naira" &&
+      payoutRaw !== "airtime"
+    ) {
       return json(res, 400, {
-        error: "payout must be 'phone' (M-PESA), 'wallet' (on-chain) or 'naira' (NGN bank)",
+        error:
+          "payout must be 'phone' (M-PESA), 'wallet' (on-chain), 'naira' (NGN bank) or 'airtime' (top-up)",
       });
     }
     const payout =
@@ -142,7 +151,9 @@ async function handle(
         ? ("wallet" as const)
         : payoutRaw === "naira"
           ? ("naira" as const)
-          : ("phone" as const);
+          : payoutRaw === "airtime"
+            ? ("airtime" as const)
+            : ("phone" as const);
     try {
       if (QUOTE_RPC) {
         // Live gas evidence — a dead RPC must refuse (fail closed), not
@@ -197,8 +208,9 @@ async function handle(
       amountUsdg: amountNum,
       velocity24h: body?.velocity24h ?? 0,
       knownBad: body?.knownBad,
-      ...(rec.type === "phone"
+      ...(rec.type === "phone" || rec.type === "airtime"
         ? {
+            // both phone exits are SIM targets: SIM age / blocklist signals
             ...(body?.phoneAgeDays !== undefined
               ? { phoneAgeDays: Number(body.phoneAgeDays) }
               : {}),
@@ -367,8 +379,9 @@ async function handle(
       amountUsdg: amountNum,
       velocity24h: body?.velocity24h ?? 0,
       knownBad: body?.knownBad,
-      ...(rec.type === "phone"
+      ...(rec.type === "phone" || rec.type === "airtime"
         ? {
+            // both phone exits are SIM targets: SIM age / blocklist signals
             ...(body?.phoneAgeDays !== undefined
               ? { phoneAgeDays: Number(body.phoneAgeDays) }
               : {}),
@@ -462,7 +475,9 @@ async function handle(
           ? "M-PESA (operator disburses to MSISDN)"
           : rec.type === "naira"
             ? "NGN bank payout (USDG-hub off-ramp)"
-            : "on-chain USDG",
+            : rec.type === "airtime"
+              ? "Airtime top-up (USDG-hub spoke)"
+              : "on-chain USDG",
       route: best,
       risk,
       evidenceSource: receipt.evidenceSource,
@@ -624,6 +639,64 @@ async function handle(
           status: "PAYOUT_SUBMITTED",
           naira: { traceId: ack.traceId, reference: ack.reference },
           note: "accepted by NairaLine — final outcome arrives via callback",
+        });
+      } catch (err) {
+        // Fail closed: the transfer stays QUEUED, nothing is marked paid.
+        return json(res, 503, {
+          error: "payout_failed",
+          failClosed: true,
+          reason: (err as Error).message,
+          message: "Payout refused — transfer remains QUEUED",
+        });
+      }
+    }
+
+    // ── Airtime payout (prepaid top-up exit — USDG-hub spoke #2) ─
+    // Additive leg behind the same endpoint: same level-B gate, same
+    // PAYOUT_SUBMITTED → callback → PAID/FAILED lifecycle, same fail-closed
+    // rule — unconfigured rail refuses, nothing is ever marked paid blind.
+    if (t.recipientType === "airtime") {
+      const arec = detectRecipient(t.recipient);
+      if (arec?.type !== "airtime") {
+        return json(res, 409, {
+          error: "invalid_airtime_recipient",
+          message: "Stored recipient is not a valid airtime target (air:msisdn)",
+        });
+      }
+      const acfg = airtimeConfigFromEnv();
+      if (!acfg) {
+        return json(res, 503, {
+          error: "payout_unavailable",
+          failClosed: true,
+          reason: "AIRTIMELINE_* not configured (mock rail — aggregator credentials pending)",
+          message: "Payout refused: AirtimeLine credentials are not configured",
+        });
+      }
+      if (!t.amountOutKes || t.amountOutKes < 10) {
+        return json(res, 409, { error: "transfer has no KES airtime amount to top up" });
+      }
+      try {
+        const ack = await airtimePayout(acfg, {
+          msisdn: arec.msisdn,
+          amountKes: Math.round(t.amountOutKes),
+          reference: `PesaRoute ${id}`,
+        });
+        putTransfer({
+          ...t,
+          status: "PAYOUT_SUBMITTED",
+          airtime: {
+            traceId: ack.traceId,
+            reference: ack.reference,
+            submittedAt: Date.now(),
+          },
+        });
+        // Accepted ≠ paid: AirtimeLine delivers async and reports the real
+        // outcome to the callback URL (POST /api/airtime/callback).
+        return json(res, 200, {
+          transfer_id: id,
+          status: "PAYOUT_SUBMITTED",
+          airtime: { traceId: ack.traceId, reference: ack.reference },
+          note: "accepted by AirtimeLine — final outcome arrives via callback",
         });
       } catch (err) {
         // Fail closed: the transfer stays QUEUED, nothing is marked paid.
@@ -817,6 +890,70 @@ async function handle(
     });
   }
 
+  // ── AirtimeLine callback (the real top-up outcome) ──────────
+  // Same contract as the NairaLine / Daraja callbacks: unauthenticated by
+  // design (the rail posts from their IPs); in production restrict by
+  // source IP / shared secret — documented limitation.
+  if (req.method === "POST" && url.pathname === "/api/airtime/callback") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    let cb;
+    try {
+      cb = parseAirtimeCallback(body);
+    } catch (err) {
+      // A malformed callback must never mark anything paid.
+      return json(res, 400, { error: (err as Error).message });
+    }
+    // Audit every delivery — matched or not (source of truth stays the store).
+    appendCallback({
+      rail: "airtime",
+      conversationId: cb.traceId,
+      resultCode: cb.status === "PAID" ? 0 : 1,
+      resultDesc: cb.status === "PAID" ? "airtime credit delivered to SIM" : (cb.failureReason ?? "top-up failed"),
+      ...(cb.reference ? { reference: cb.reference } : {}),
+      ...(cb.amountKes !== undefined ? { amountKes: cb.amountKes } : {}),
+    });
+    const entry = [...transfers.values()].find((t) => t.airtime?.traceId === cb.traceId);
+    if (!entry) {
+      // Uncorrelated callback (e.g. a diagnostic probe): surface the verdict
+      // and log it — an uncorrelated payout outcome is an operational event.
+      console.log(
+        `airtime callback: unknown trace ${cb.traceId} → ${cb.status}`,
+      );
+      return json(res, 404, {
+        error: "unknown trace",
+        traceId: cb.traceId,
+        status: cb.status,
+      });
+    }
+    if (entry.status === "PAID") {
+      // Idempotent: a replayed callback must not rewrite a settled transfer.
+      return json(res, 200, {
+        transfer_id: entry.id,
+        status: "PAID",
+        note: "already processed",
+      });
+    }
+    const paid = cb.status === "PAID";
+    putTransfer({
+      ...entry,
+      status: paid ? "PAID" : "PAYOUT_FAILED",
+      airtime: {
+        ...entry.airtime!,
+        ...(cb.reference ? { providerReference: cb.reference } : {}),
+        resultDesc: paid ? "airtime credit delivered to SIM" : (cb.failureReason ?? "top-up failed"),
+      },
+    });
+    return json(res, 200, {
+      transfer_id: entry.id,
+      status: paid ? "PAID" : "PAYOUT_FAILED",
+    });
+  }
+
   return json(res, 404, { error: "not found" });
 }
 
@@ -853,10 +990,11 @@ server.listen(PORT, () => {
   console.log(`  POST /v1/assess           (risk pre-check, free)`);
   console.log(`  POST /v1/transfers          (402 → pay → retry)`);
   console.log(`  GET  /v1/transfers/:id`);
-  console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C / NGN off-ramp)`);
+  console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C / NGN off-ramp / airtime)`);
   console.log(`  POST /v1/transfers/:id/approve  (level-B human gate)`);
   console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)`);
   console.log(`  POST /api/nairaline/callback    (NGN off-ramp → PAID/FAILED)`);
+  console.log(`  POST /api/airtime/callback      (airtime top-up → PAID/FAILED)`);
   console.log(
     `  state: ${transfers.size} transfer(s) from ${getStateStore().path} (survives restart)\n`,
   );

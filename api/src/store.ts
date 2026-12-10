@@ -25,8 +25,8 @@ export interface Transfer {
   status: string;
   corridor: string;
   recipient: string;
-  /** phone = M-PESA, wallet = on-chain USDG, naira = NGN bank (off-ramp). */
-  recipientType: "phone" | "wallet" | "naira";
+  /** phone = M-PESA, wallet = on-chain USDG, naira = NGN bank, airtime = prepaid top-up. */
+  recipientType: "phone" | "wallet" | "naira" | "airtime";
   amountUsdg: number;
   /** KES the recipient gets (from the locked route) — what Daraja pays out. */
   amountOutKes?: number;
@@ -46,6 +46,14 @@ export interface Transfer {
   };
   /** Naira payout trail (naira exit only — same accepted ≠ paid lifecycle). */
   naira?: {
+    traceId: string;
+    reference: string;
+    submittedAt: number;
+    providerReference?: string;
+    resultDesc?: string;
+  };
+  /** Airtime top-up trail (airtime exit only — same lifecycle). */
+  airtime?: {
     traceId: string;
     reference: string;
     submittedAt: number;

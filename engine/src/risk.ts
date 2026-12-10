@@ -39,7 +39,9 @@ const RULES: Rule[] = [
     weight: 100,
     hardBlock: true,
     reason: "Phone number is on the M-PESA fraud blocklist",
-    test: (i) => i.recipientType === "phone" && i.phoneKnownBad === true,
+    test: (i) =>
+      (i.recipientType === "phone" || i.recipientType === "airtime") &&
+      i.phoneKnownBad === true,
   },
   {
     id: "high_value_new_address",
@@ -47,7 +49,9 @@ const RULES: Rule[] = [
     weight: 45,
     reason: "New address receiving a high-value transfer",
     test: (i) =>
-      i.recipientType !== "phone" &&
+      // undefined = no exit claimed (direct engine callers) → chain rules
+      // eligible, exactly like a wallet; phone/airtime/naira never match
+      (i.recipientType === undefined || i.recipientType === "wallet") &&
       i.addressAgeDays !== undefined &&
       i.addressAgeDays < 7 &&
       i.amountUsdg > 1_000,
@@ -58,7 +62,7 @@ const RULES: Rule[] = [
     weight: 45,
     reason: "Brand-new SIM receiving a high-value transfer",
     test: (i) =>
-      i.recipientType === "phone" &&
+      (i.recipientType === "phone" || i.recipientType === "airtime") &&
       i.phoneAgeDays !== undefined &&
       i.phoneAgeDays < 7 &&
       i.amountUsdg > 1_000,
@@ -69,7 +73,7 @@ const RULES: Rule[] = [
     weight: 20,
     reason: "No transaction history for this address",
     test: (i) =>
-      i.recipientType !== "phone" &&
+      (i.recipientType === undefined || i.recipientType === "wallet") &&
       i.priorTxCount === 0 &&
       i.addressAgeDays !== undefined &&
       i.addressAgeDays < 30,
@@ -128,13 +132,15 @@ const REVIEW_SCORE = 30;
  * claimed `priorTxCount` — the chain is the source of truth.
  */
 export function assessRisk(input: RiskInput): RiskResult {
-  // Phones and naira accounts never carry chain evidence — an MSISDN and a
-  // NUBAN have no chain, and we never dress up client claims as reads.
-  // Wallet rules apply only where a chain exists.
+  // Only wallets ever carry chain evidence — an MSISDN (cash or airtime)
+  // and a NUBAN have no chain, and we never dress up client claims as reads.
+  // Phone rules apply to both phone exits (M-PESA cash and airtime credit).
+  // An omitted recipientType means nobody claimed otherwise (direct engine
+  // callers) — evidence stays eligible, same as before the hub spokes.
   const ev =
-    input.recipientType === "phone" || input.recipientType === "naira"
-      ? undefined
-      : input.evidence;
+    input.recipientType === undefined || input.recipientType === "wallet"
+      ? input.evidence
+      : undefined;
   const effective: RiskInput = ev
     ? { ...input, priorTxCount: ev.txCount }
     : input;
@@ -165,7 +171,7 @@ export function assessRisk(input: RiskInput): RiskResult {
     reasons,
     evidenceSource: ev
       ? "chain"
-      : input.recipientType === "phone"
+      : input.recipientType === "phone" || input.recipientType === "airtime"
         ? "phone-signals"
         : "client-supplied",
     ...(ev ? { evidence: ev } : {}),
