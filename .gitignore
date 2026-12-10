@@ -22,8 +22,10 @@ contracts/broadcast/
 *.log
 npm-debug.log*
 
-# Runtime data (transfer ledger — regenerate by running the API)
+# Runtime data (transfer ledger + durable state — regenerate by running the API)
 api/data/*.json
+api/data/*.db
+api/data/*.db-*
 
 # Editors / OS
 .DS_Store

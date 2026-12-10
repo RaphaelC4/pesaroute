@@ -13,10 +13,9 @@
     "dev:api": "npm run dev --workspace api",
     "engine": "npm run start --workspace engine",
     "agent": "npm run start --workspace agent",
-    "test:contracts": "cd contracts && forge test -vv",
-    "build": "npm run build --workspaces"
+    "test:contracts": "cd contracts && forge test -vv"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   }
 }

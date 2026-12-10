@@ -1,0 +1,129 @@
+/**
+ * Durable state — transfers + consumed x402 payment nonces.
+ *
+ * Zero dependencies: `node:sqlite` (DatabaseSync) ships with Node ≥ 22.5 —
+ * a real embedded database without a single npm package.
+ *
+ * Write-through contract: every mutation is persisted before the API
+ * responds, and the working set is rehydrated on boot. Consequences:
+ *   - a restart never loses an in-flight transfer (level-B approvals and
+ *     PAYOUT_SUBMITTED transfers awaiting their ResultURL callback survive)
+ *   - a consumed x402 payment nonce can never be replayed after a restart
+ *   - if the store cannot open, the API refuses to boot — no amnesiac mode
+ *
+ * Swap point: the surface is three methods (save / load / consume), so a
+ * hosted database later changes nothing above this file.
+ */
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The transfer record the API serves — persisted whole (payload = JSON). */
+export interface Transfer {
+  id: string;
+  status: string;
+  corridor: string;
+  recipient: string;
+  recipientType: "phone" | "wallet";
+  amountUsdg: number;
+  /** KES the recipient gets (from the locked route) — what Daraja pays out. */
+  amountOutKes?: number;
+  createdAt: number;
+  /** Level-B human approval (present only when a REVIEW was approved). */
+  approvedBy?: string;
+  approvedAt?: number;
+  /** M-PESA payout trail (phone exit only). */
+  mpesa?: {
+    conversationId: string;
+    originatorConversationId?: string;
+    submittedAt: number;
+    transactionId?: string;
+    resultDesc?: string;
+  };
+}
+
+/** DATA_DB overrides the location (tests point it at temp files). */
+const DEFAULT_DB =
+  process.env.DATA_DB ??
+  join(dirname(fileURLToPath(import.meta.url)), "..", "data", "state.db");
+
+export class StateStore {
+  readonly path: string;
+  private readonly db: DatabaseSync;
+
+  constructor(path: string = DEFAULT_DB) {
+    this.path = path;
+    mkdirSync(dirname(path), { recursive: true });
+    this.db = new DatabaseSync(path);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS transfers (
+        id         TEXT PRIMARY KEY,
+        status     TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        payload    TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS used_payments (
+        nonce   TEXT PRIMARY KEY,
+        used_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  /** Write-through save — INSERT … ON CONFLICT upserts by transfer id. */
+  saveTransfer(t: Transfer): void {
+    this.db
+      .prepare(
+        `INSERT INTO transfers (id, status, updated_at, payload) VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           status     = excluded.status,
+           updated_at = excluded.updated_at,
+           payload    = excluded.payload`,
+      )
+      .run(t.id, t.status, Date.now(), JSON.stringify(t));
+  }
+
+  /** Every persisted transfer (boot rehydration). */
+  allTransfers(): Transfer[] {
+    const rows = this.db.prepare(`SELECT payload FROM transfers`).all() as Array<{
+      payload: string;
+    }>;
+    return rows.map((row) => JSON.parse(row.payload) as Transfer);
+  }
+
+  /**
+   * Atomically consume an x402 payment nonce.
+   * true = first use (accepted) · false = already used (replay → reject).
+   * The PRIMARY KEY turns check-and-mark into one race-free statement.
+   * Anything other than the UNIQUE violation rethrows — fail closed.
+   */
+  consumePayment(nonce: string): boolean {
+    try {
+      this.db
+        .prepare(`INSERT INTO used_payments (nonce, used_at) VALUES (?, ?)`)
+        .run(nonce, Date.now());
+      return true;
+    } catch (err) {
+      const e = err as { code?: string; message?: string };
+      if (e.code === "ERR_SQLITE_ERROR" && e.message?.includes("UNIQUE constraint failed")) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
+
+let shared: StateStore | null = null;
+
+/**
+ * Process-wide store (path from DATA_DB, default api/data/state.db).
+ * Lazy: importing this module alone never touches the disk.
+ */
+export function getStateStore(): StateStore {
+  shared ??= new StateStore();
+  return shared;
+}

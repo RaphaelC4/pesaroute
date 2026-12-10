@@ -24,6 +24,7 @@ import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback } from "./mpesa.ts";
+import { getStateStore, type Transfer } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PRICE_USDG = 0.5; // price per transfer call, paid in USDG via x402
@@ -46,38 +47,29 @@ const USDG_TOKEN = process.env.USDG_TOKEN;
  */
 const QUOTE_RPC = process.env.QUOTE_RPC;
 
-/** Single-use payments: a consumed tx hash can never be replayed. */
-const usedPayments = new Set<string>();
+/**
+ * Single-use payments, persisted: a consumed tx hash can never be replayed
+ * — not within a run, and not after a restart (see store.consumePayment).
+ */
 
 /** The one-page product UI — served at GET /. */
 const UI_PATH = new URL("../../web/index.html", import.meta.url);
 
-/** In-memory store — swap for a real DB later. */
-const transfers = new Map<
-  string,
-  {
-    id: string;
-    status: string;
-    corridor: string;
-    recipient: string;
-    recipientType: "phone" | "wallet";
-    amountUsdg: number;
-    /** KES the recipient gets (from the locked route) — what Daraja pays out. */
-    amountOutKes?: number;
-    createdAt: number;
-    /** Level-B human approval (present only when a REVIEW was approved). */
-    approvedBy?: string;
-    approvedAt?: number;
-    /** M-PESA payout trail (phone exit only). */
-    mpesa?: {
-      conversationId: string;
-      originatorConversationId?: string;
-      submittedAt: number;
-      transactionId?: string;
-      resultDesc?: string;
-    };
-  }
->();
+/**
+ * Working set, rehydrated from the durable store on boot — a restart never
+ * loses an in-flight transfer (approvals, submitted payouts, callbacks).
+ * If the store cannot open, this throws and the API refuses to start:
+ * serving with amnesia would silently break replay protection.
+ */
+const transfers = new Map<string, Transfer>(
+  getStateStore().allTransfers().map((t) => [t.id, t]),
+);
+
+/** Write-through: memory first, disk before the response goes out. */
+function putTransfer(t: Transfer): void {
+  transfers.set(t.id, t);
+  getStateStore().saveTransfer(t);
+}
 
 function json(res: import("node:http").ServerResponse, status: number, body: unknown) {
   const payload = JSON.stringify(body, null, 2);
@@ -331,13 +323,14 @@ async function handle(
           hint: "pay the quoted amount, then send the tx hash in X-Payment-Signature",
         });
       }
-      if (usedPayments.has(paymentNonce.toLowerCase())) {
+      // Check-and-mark in ONE durable INSERT: the nonce is rejected on the
+      // second attempt even if the process restarted in between.
+      if (!getStateStore().consumePayment(paymentNonce.toLowerCase())) {
         return json(res, 402, {
           x402: { error: "Payment rejected: tx hash already used (replay)" },
           hint: "each payment tx authorises exactly one request",
         });
       }
-      usedPayments.add(paymentNonce.toLowerCase());
       paymentProof = { ...verdict.details, verified: "on-chain" as const };
     } else {
       // Demo mode (local only): header presence = paid. Never for production.
@@ -395,7 +388,7 @@ async function handle(
     }
 
     const id = randomUUID();
-    transfers.set(id, {
+    putTransfer({
       id,
       status: risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED",
       corridor,
@@ -430,7 +423,7 @@ async function handle(
     const memoHash = receiptHash(receipt);
     appendReceipt(receipt, memoHash);
 
-    transfers.set(id, { ...transfers.get(id)!, status });
+    putTransfer({ ...transfers.get(id)!, status });
 
     return json(res, 202, {
       transfer_id: id,
@@ -504,7 +497,7 @@ async function handle(
       });
     }
     const approvedBy = String(req.headers["x-approver"] ?? "human-operator");
-    transfers.set(id, {
+    putTransfer({
       ...t,
       status: "QUEUED",
       approvedBy,
@@ -563,7 +556,7 @@ async function handle(
         amountKes: Math.round(t.amountOutKes),
         remarks: `PesaRoute ${id}`,
       });
-      transfers.set(id, {
+      putTransfer({
         ...t,
         status: "PAYOUT_SUBMITTED",
         mpesa: {
@@ -627,7 +620,7 @@ async function handle(
       });
     }
     const paid = cb.resultCode === 0;
-    transfers.set(entry.id, {
+    putTransfer({
       ...entry,
       status: paid ? "PAID" : "PAYOUT_FAILED",
       mpesa: {
@@ -681,5 +674,8 @@ server.listen(PORT, () => {
   console.log(`  GET  /v1/transfers/:id`);
   console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C, phone exits)`);
   console.log(`  POST /v1/transfers/:id/approve  (level-B human gate)`);
-  console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)\n`);
+  console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)`);
+  console.log(
+    `  state: ${transfers.size} transfer(s) from ${getStateStore().path} (survives restart)\n`,
+  );
 });

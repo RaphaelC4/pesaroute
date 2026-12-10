@@ -11,6 +11,19 @@
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { stopAndRemove } from "./testutil.ts";
+
+/** Fresh SQLite file per run — persisted nonces must not leak across runs. */
+const DB = join(tmpdir(), `pesaroute-breakit-${randomUUID().slice(0, 8)}.db`);
+rmSync(DB, { force: true });
+
+/** Isolated receipt ledger (concurrent test files must not race this file's appends). */
+const LEDGER = mkdtempSync(join(tmpdir(), "pesaroute-ledger-"));
+after(() => rmSync(LEDGER, { recursive: true, force: true }));
 
 const TOPIC_TRANSFER =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -112,6 +125,8 @@ describe("BREAK-IT — attack matrix", () => {
       env: {
         ...process.env,
         PORT: "3131",
+        DATA_DB: DB,
+        LEDGER_DIR: LEDGER,
         PAY_RPC: "http://127.0.0.1:3130",
         QUOTE_RPC: "http://127.0.0.1:3130",
         RISK_RPC: "http://127.0.0.1:3130",
@@ -132,14 +147,14 @@ describe("BREAK-IT — attack matrix", () => {
     throw new Error("break-it server did not start");
   });
 
-  after(() => {
-    api?.kill();
+  after(async () => {
     try {
       mockChain?.closeAllConnections?.();
       mockChain?.close();
     } catch {
       /* already closed */
     }
+    await stopAndRemove(api, DB);
   });
 
   // ── Payment attacks ────────────────────────────────────────

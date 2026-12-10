@@ -1,19 +1,40 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { stopAndRemove } from "./testutil.ts";
 
 // Boot the server on a test port before importing assertions against it
 process.env.PORT = "3123";
 process.env.PAY_TO_ADDRESS = "0xTestTreasury";
 
+/** Fresh SQLite file per spawned server — persisted state must not leak across runs. */
+function freshDb(tag: string): string {
+  const p = join(tmpdir(), `pesaroute-${tag}-${randomUUID().slice(0, 8)}.db`);
+  rmSync(p, { force: true });
+  return p;
+}
+
+/**
+ * Per-file receipt ledger: spawned servers rewrite the whole JSON on append,
+ * so concurrent test FILES would race each other's receipts out of the file.
+ * One writer per process — this dir keeps every file's writers to itself.
+ */
+const LEDGER = mkdtempSync(join(tmpdir(), "pesaroute-ledger-"));
+after(() => rmSync(LEDGER, { recursive: true, force: true }));
+
 let base = "";
 let serverProc: any;
 
 describe("api", () => {
+  const db = freshDb("3123");
   before(async () => {
     const { spawn } = await import("node:child_process");
     serverProc = spawn("node", ["src/server.ts"], {
       cwd: new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
-      env: { ...process.env, PORT: "3123" },
+      env: { ...process.env, PORT: "3123", DATA_DB: db, LEDGER_DIR: LEDGER },
       stdio: ["ignore", "pipe", "pipe"],
     });
     base = "http://localhost:3123";
@@ -30,8 +51,8 @@ describe("api", () => {
     throw new Error("server did not start");
   });
 
-  after(() => {
-    serverProc?.kill();
+  after(async () => {
+    await stopAndRemove(serverProc, db);
   });
 
   it("GET /health", async () => {
@@ -227,6 +248,7 @@ describe("api", () => {
 describe("api fail-closed (RISK_RPC down)", () => {
   let proc: any;
   const base = "http://localhost:3124";
+  const db = freshDb("3124");
 
   before(async () => {
     const { spawn } = await import("node:child_process");
@@ -235,6 +257,8 @@ describe("api fail-closed (RISK_RPC down)", () => {
       env: {
         ...process.env,
         PORT: "3124",
+        DATA_DB: db,
+        LEDGER_DIR: LEDGER,
         RISK_RPC: "http://127.0.0.1:9", // dead endpoint on purpose
         QUOTE_RPC: "http://127.0.0.1:9", // dead endpoint on purpose
         PAY_TO_ADDRESS: "0xTestTreasury",
@@ -253,8 +277,8 @@ describe("api fail-closed (RISK_RPC down)", () => {
     throw new Error("fail-closed server did not start");
   });
 
-  after(() => {
-    proc?.kill();
+  after(async () => {
+    await stopAndRemove(proc, db);
   });
 
   it("refuses a paid transfer when evidence cannot be gathered (503, fail closed)", async () => {
@@ -387,6 +411,7 @@ describe("api x402 on-chain payment verification", () => {
   let mockRpc: any;
   let apiProc: any;
   const base = "http://localhost:3129";
+  const db = freshDb("3129");
 
   const post = (txHash: string) =>
     fetch(`${base}/v1/transfers`, {
@@ -433,6 +458,8 @@ describe("api x402 on-chain payment verification", () => {
       env: {
         ...process.env,
         PORT: "3129",
+        DATA_DB: db,
+        LEDGER_DIR: LEDGER,
         PAY_RPC: "http://127.0.0.1:3128",
         QUOTE_RPC: "http://127.0.0.1:3128",
         PAY_TO_ADDRESS: PAY_TO,
@@ -452,14 +479,14 @@ describe("api x402 on-chain payment verification", () => {
     throw new Error("x402 server did not start");
   });
 
-  after(() => {
-    apiProc?.kill();
+  after(async () => {
     try {
       mockRpc?.closeAllConnections?.();
       mockRpc?.close();
     } catch {
       /* already closed */
     }
+    await stopAndRemove(apiProc, db);
   });
 
   it("accepts a proven on-chain payment → 202 with on-chain proof", async () => {
@@ -536,6 +563,7 @@ describe("api x402 on-chain payment verification", () => {
 describe("api M-PESA payout (Daraja mock)", () => {
   const apiBase = "http://localhost:3126";
   const DARAJA_BASE = "http://127.0.0.1:3125";
+  const db = freshDb("3126");
   let apiProc: any;
   let mockProc: any;
 
@@ -574,6 +602,8 @@ describe("api M-PESA payout (Daraja mock)", () => {
       env: {
         ...process.env,
         PORT: "3126",
+        DATA_DB: db,
+        LEDGER_DIR: LEDGER,
         PAY_TO_ADDRESS: "0xTestTreasury",
         DARAJA_CONSUMER_KEY: "mock-key",
         DARAJA_CONSUMER_SECRET: "mock-secret",
@@ -588,9 +618,9 @@ describe("api M-PESA payout (Daraja mock)", () => {
     await waitUp(`${apiBase}/health`);
   });
 
-  after(() => {
-    apiProc?.kill();
+  after(async () => {
     mockProc?.kill();
+    await stopAndRemove(apiProc, db);
   });
 
   it("phone transfer → payout → 200 PAYOUT_SUBMITTED (Daraja ack), not PAID yet", async () => {

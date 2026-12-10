@@ -7,6 +7,10 @@
  *     (consumed by contracts/script/AnchorMemos.s.sol)
  *
  * Swap for a real DB when this outgrows a file — the API surface stays.
+ *
+ * Single-writer by design: one API process appends synchronously (safe —
+ * JS is single-threaded). Multiple CONCURRENT processes would race the
+ * whole-file rewrite, so tests give each file its own LEDGER_DIR.
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
