@@ -46,24 +46,40 @@ If not approved by Day 5 → mock the payout with a clean UI and note "sandbox i
 
 ---
 
-## Phase 2 — after submit: the other two visions
+## Product vision — USDG hub (the full picture)
 
-Agreed when we locked NG→KE for phase 1. Recorded here so they survive the sprint:
+The agreed north star: **USDG is the pivot asset.** Value comes in as USDG on
+Arbitrum + Robinhood Chain and off-ramps to wherever the recipient actually is —
+Naira, Shilling, airtime, or straight on-chain USDG. One product, corridor-
+agnostic, rail-agnostic. Phase 1 proves the hub on the NG→KE corridor; the rest
+is spokes.
 
-1. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
-   recipient gets Naira. The engine, risk scorer and escrow are corridor-agnostic
-   already; a corridor is config + payout adapter. This is what makes the deck's
-   "corridor #2, architecture is corridor-agnostic" line *true* instead of a claim.
-2. **Airtime top-up payout exit.** The recipient chooses prepaid airtime credit
-   instead of M-PESA cash — a second exit behind the same
-   `POST /v1/transfers/:id/payout` (exits: M-PESA cash · airtime voucher ·
-   on-chain USDG wallet). Strong PMF story for the unbanked-recipient case and a
-   visible differentiator in the pitch.
+| Flow | Status |
+|---|---|
+| USDG in (x402) → Shilling out (M-PESA) | ✅ built (phase 1) |
+| USDG in (x402) → USDG wallet out (on-chain) | ✅ built (phase 1) |
+| USDG in → **Naira** out (NGN off-ramp) | 🔜 phase 2 — new spoke |
+| USDG in → **airtime top-up** out | 🔜 phase 2 — new spoke |
+| **Shilling in → Naira out** (reverse corridor) | 🔜 phase 2 |
+
+## Phase 2 — after submit: the new spokes
+
+1. **Naira off-ramp (USDG → NGN).** The missing spoke: a USDG holder on
+   Arbitrum/Robinhood Chain sends, recipient gets Naira to bank/wallet. The
+   engine, risk scorer and escrow are untouched — it is a payout adapter behind
+   the same `POST /v1/transfers/:id/payout`, same lifecycle. Demoable with an
+   adapter even before a live NGN partner.
+2. **Airtime top-up exit.** Third exit type: prepaid airtime credit instead of
+   cash — same endpoint, `exit=airtime`. Strong PMF story for the unbanked
+   recipient; sandbox-verifiable through Daraja once the credential unlocks.
+3. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
+   recipient gets Naira. This is what makes the deck's "corridor #2,
+   architecture is corridor-agnostic" line *true* instead of a claim.
 
 **Why phase 1 stays NG→KE only:** one locked Safaricom credential has cost us 7
 days — doubling integration surface against the *same* rail risks the Feb 28 demo.
-"Never cut the demo. Cut features." Both visions are cheap *after* submit because
-the hard part (the rail) is shared.
+"Never cut the demo. Cut features." Every phase-2 spoke shares the hard part
+(the rails, the escrow, the lifecycle) and only adds an adapter.
 
 ## Risks (ordered)
 
@@ -77,7 +93,7 @@ the hard part (the rail) is shared.
 - ❌ Fully autonomous key-holding agent — agent proposes, **human signs**
 - ❌ KYC/compliance product — mention in deck, don't build
 - ❌ Multi-language UI — English is fine
-- ⏸️ Reverse KES→NGN + airtime top-up — *deferred, not cut: Phase 2 above*
+- ⏸️ Naira off-ramp, airtime top-up, reverse KES→NGN — *deferred, not cut: USDG hub vision above*
 
 ## The 60-second stage demo
 
