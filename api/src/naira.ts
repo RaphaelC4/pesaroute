@@ -1,0 +1,242 @@
+/**
+ * NairaLine client — the naira-exit payout leg (USDG → NGN off-ramp).
+ * USDG-hub spoke #1: additive rail, never used by the NG→KE demo path.
+ *
+ * Zero dependencies: fetch only. Every network/API failure THROWS — the API
+ * maps throws → 503 fail-closed. A payout is never reported as done unless
+ * NairaLine acknowledged it. Same accepted ≠ paid contract as Daraja:
+ *
+ *   1. nairaPayout()        — POST /v1/payouts → status "accepted" + traceId
+ *                             (NOT yet paid — the rail settles async)
+ *   2. callback             — NairaLine POSTs the real outcome later
+ *                             → parseNairaCallback() → PAID / PAYOUT_FAILED
+ *
+ * Auth differs from Daraja on purpose: static per-partner key + secret sent
+ * as X-Api-Key / X-Api-Secret headers (no OAuth hop to cache). The secret is
+ * never logged and never appears in error messages.
+ *
+ * The real NGN rail partner (post-submit) drops in here: same submit →
+ * traceId → async callback shape, credentials via .env (NAIRALINE_*).
+ */
+export interface NairaConfig {
+  /** Partner API key (header X-Api-Key). */
+  apiKey: string;
+  /** Partner API secret (header X-Api-Secret) — never logged. */
+  apiSecret: string;
+  /** Our float NUBAN the payout is debited from. */
+  payoutAccount: string;
+  /** Where NairaLine posts the real outcome (must be publicly reachable). */
+  callbackUrl: string;
+  /** Sandbox default; override for prod. */
+  baseUrl: string;
+}
+
+const SANDBOX_BASE = "https://sandbox.nairaline.test";
+
+/** All vars required before we will attempt a payout. */
+export function isNairaConfigured(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return Boolean(
+    env.NAIRALINE_API_KEY && env.NAIRALINE_API_SECRET && env.NAIRALINE_PAYOUT_ACCOUNT,
+  );
+}
+
+/** Build config from env, or null when not fully configured. */
+export function nairaConfigFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): NairaConfig | null {
+  if (!isNairaConfigured(env)) return null;
+  return {
+    apiKey: env.NAIRALINE_API_KEY!,
+    apiSecret: env.NAIRALINE_API_SECRET!,
+    payoutAccount: env.NAIRALINE_PAYOUT_ACCOUNT!,
+    callbackUrl: env.NAIRALINE_CALLBACK_URL ?? "",
+    baseUrl: env.NAIRALINE_BASE_URL?.replace(/\/$/, "") || SANDBOX_BASE,
+  };
+}
+
+export class NairaError extends Error {
+  readonly stage: "config" | "payout" | "callback";
+  readonly detail?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    stage: "config" | "payout" | "callback",
+    detail?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "NairaError";
+    this.stage = stage;
+    this.detail = detail;
+  }
+}
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+// ── Payout request ───────────────────────────────────────────────
+export interface NairaPayout {
+  /** 10-digit NUBAN, e.g. "0123456789". */
+  account: string;
+  /** 3-digit CBN bank code, e.g. "033" (Zenith). */
+  bankCode: string;
+  /** Whole NGN (rails reject fractions; 50 NGN minimum below). */
+  amountNgn: number;
+  reference?: string;
+}
+
+export interface NairaSubmitResult {
+  /** Use this to match the later callback. */
+  traceId: string;
+  reference: string;
+  status: "accepted";
+}
+
+/** Normalise + validate a payout request. Throws NairaError on bad input. */
+export function validateNaira(p: NairaPayout): {
+  account: string;
+  bankCode: string;
+  amountNgn: number;
+  reference: string;
+} {
+  const account = String(p.account ?? "").trim();
+  if (!/^\d{10}$/.test(account)) {
+    throw new NairaError("Invalid account number — expected a 10-digit NUBAN", "config");
+  }
+  const bankCode = String(p.bankCode ?? "").trim();
+  if (!/^\d{3}$/.test(bankCode)) {
+    throw new NairaError("Invalid bank code — expected a 3-digit CBN code", "config");
+  }
+  const amountNgn = Math.round(Number(p.amountNgn));
+  if (!Number.isFinite(amountNgn) || amountNgn < 50) {
+    throw new NairaError("Amount must be at least 50 NGN", "config");
+  }
+  const reference = String(p.reference ?? "").trim().slice(0, 64) || "PesaRoute payout";
+  return { account, bankCode, amountNgn, reference };
+}
+
+/**
+ * Submit a NGN payout. status "accepted" = accepted for processing
+ * (NOT yet paid — the callback carries the real outcome).
+ * Any failure throws — callers must fail closed.
+ */
+export async function nairaPayout(
+  cfg: NairaConfig,
+  payment: NairaPayout,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<NairaSubmitResult> {
+  const { account, bankCode, amountNgn, reference } = validateNaira(payment);
+
+  const body = {
+    sourceAccount: cfg.payoutAccount,
+    beneficiary: { account, bankCode },
+    amountNgn,
+    reference,
+    callbackUrl: cfg.callbackUrl,
+  };
+
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.baseUrl}/v1/payouts`, {
+      method: "POST",
+      headers: {
+        "X-Api-Key": cfg.apiKey,
+        "X-Api-Secret": cfg.apiSecret,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    // never echo the secret — it lives only in headers, keep the message short
+    throw new NairaError(`NairaLine network failure: ${(err as Error).message}`, "payout");
+  }
+
+  if (!res.ok) {
+    // Surface the rail's own error (they carry no secrets) — a bare status
+    // turned a field-level rejection into an unactionable 503.
+    let detail = "";
+    try {
+      const text = await res.text();
+      if (text) {
+        try {
+          const j = JSON.parse(text) as { error?: string; message?: string };
+          detail = [j.error, j.message].filter(Boolean).join(" ");
+        } catch {
+          detail = text.slice(0, 200);
+        }
+      }
+    } catch {
+      /* body unreadable — status alone still fails closed */
+    }
+    throw new NairaError(
+      `NairaLine payout rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
+      "payout",
+      { status: res.status },
+    );
+  }
+
+  const ack = (await res.json()) as {
+    status?: string;
+    traceId?: string;
+    reference?: string;
+    code?: string;
+    reason?: string;
+  };
+
+  // Rail-level refusal with HTTP 200 (bad beneficiary account, limits…) —
+  // anything but "accepted" fails closed, never reported as submitted.
+  if (ack.status !== "accepted") {
+    throw new NairaError(
+      `NairaLine refused payout: ${ack.reason ?? ack.code ?? "unknown error"}`,
+      "payout",
+      { code: ack.code },
+    );
+  }
+  if (!ack.traceId) {
+    throw new NairaError("NairaLine ack missing traceId", "payout");
+  }
+
+  return { traceId: ack.traceId, reference: ack.reference ?? reference, status: "accepted" };
+}
+
+// ── Callback (the real outcome) ──────────────────────────────────
+export interface NairaCallback {
+  traceId: string;
+  /** "PAID" = settled to the beneficiary's account, else failed. */
+  status: "PAID" | "FAILED";
+  reference?: string;
+  amountNgn?: number;
+  failureReason?: string;
+}
+
+/**
+ * Parse the payload NairaLine POSTs to our callback URL.
+ * Throws on anything that isn't a recognisable result — a malformed
+ * callback must never be able to mark a transfer paid.
+ */
+export function parseNairaCallback(raw: unknown): NairaCallback {
+  const r = raw as {
+    traceId?: unknown;
+    status?: unknown;
+    reference?: unknown;
+    amountNgn?: unknown;
+    failureReason?: unknown;
+  };
+  const traceId = typeof r?.traceId === "string" ? r.traceId.trim() : "";
+  const status = r?.status;
+  if (!traceId || (status !== "PAID" && status !== "FAILED")) {
+    throw new NairaError(
+      "Malformed NairaLine callback (need traceId + status PAID|FAILED)",
+      "callback",
+    );
+  }
+  return {
+    traceId,
+    status,
+    ...(typeof r.reference === "string" && r.reference ? { reference: r.reference } : {}),
+    ...(typeof r.amountNgn === "number" ? { amountNgn: r.amountNgn } : {}),
+    ...(typeof r.failureReason === "string" && r.failureReason
+      ? { failureReason: r.failureReason }
+      : {}),
+  };
+}

@@ -74,7 +74,8 @@ async function runWithLLM(apiKey: string) {
       role: "system",
       content:
         "You are the PesaRoute agent. Use tools to quote, risk-assess and prepare a transfer. " +
-        "Recipients are either phone numbers (+254…, M-PESA payout) or wallet addresses (0x…, on-chain payout). " +
+        "Recipients are phone numbers (+254…, M-PESA payout), wallet addresses (0x…, on-chain payout), " +
+        "or naira accounts (ng:NUBAN:bankcode, USDG→NGN off-ramp). " +
         "You never hold keys — always end with AWAITING_SIGNATURE for the user to sign.",
     },
     { role: "user", content: "Send $200 to my sister in Nairobi — she's on +254712345678" },

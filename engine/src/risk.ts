@@ -128,9 +128,13 @@ const REVIEW_SCORE = 30;
  * claimed `priorTxCount` — the chain is the source of truth.
  */
 export function assessRisk(input: RiskInput): RiskResult {
-  // Phones never carry chain evidence — an MSISDN has no chain, and we
-  // never dress up client claims as reads. Phone rules apply instead.
-  const ev = input.recipientType === "phone" ? undefined : input.evidence;
+  // Phones and naira accounts never carry chain evidence — an MSISDN and a
+  // NUBAN have no chain, and we never dress up client claims as reads.
+  // Wallet rules apply only where a chain exists.
+  const ev =
+    input.recipientType === "phone" || input.recipientType === "naira"
+      ? undefined
+      : input.evidence;
   const effective: RiskInput = ev
     ? { ...input, priorTxCount: ev.txCount }
     : input;

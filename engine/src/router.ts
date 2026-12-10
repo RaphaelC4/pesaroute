@@ -20,11 +20,26 @@ const FX: Record<Corridor, number> = {
 };
 
 /**
+ * Mock reference rate: 1 USDG → NGN, for the naira off-ramp leg
+ * (USDG-hub spoke #1). Modelled for the demo like the KES rate — and,
+ * like it, carried in evidence.fx with an honest `source` label. Swap for
+ * a live rate-provider call in getQuotesAsync when a feed is licensed;
+ * the quote plumbing ({ source, asOf }) does not change.
+ */
+export const USDG_TO_NGN = 1650;
+
+/**
  * M-PESA float cost — pre-funding KES liquidity so payout is instant
  * costs capital, and the sender pays for it. On-chain payout has no float
  * (gas is already priced per-route), which is why wallet mode is cheaper.
  */
 export const MPESA_FLOAT_USDG = 0.05;
+
+/**
+ * Naira float cost — same capital story as the M-PESA float: pre-funded
+ * NGN bank inventory so the off-ramp settles without waiting on a ramp.
+ */
+export const NGN_FLOAT_USDG = 0.1;
 
 /** Gas units assumed per on-chain hop (ERC-20 transfer + bridge call). */
 export const GAS_PER_HOP = 150_000;
@@ -85,9 +100,9 @@ function feeFor(venue: Venue, amountUsdg: number): number {
   return fixed + amountUsdg * variablePct;
 }
 
-/** On-chain hops = every path entry except the fiat exit (M-PESA). */
+/** On-chain hops = every path entry except the fiat exits (M-PESA / Naira). */
 function onChainHops(path: string[]): number {
-  return path.filter((c) => c !== "mpesa").length;
+  return path.filter((c) => c !== "mpesa" && c !== "ngn").length;
 }
 
 /** Gas cost of a route in USDG at the given gas price (gwei). */
@@ -120,14 +135,19 @@ function build(
 
   const rate = FX[corridor];
   const now = Date.now();
-  const exit = payout === "phone" ? "mpesa" : "onchain";
+  // Fiat exit leg: M-PESA (phone), Naira bank (naira), or on-chain USDG.
+  const exit = payout === "phone" ? "mpesa" : payout === "naira" ? "ngn" : "onchain";
+  // Recipient-currency rate: the naira exit pays out NGN, not KES — the
+  // corridor field stays NGN_KES (demo corridor) but the exit leg is USDG→NGN.
+  const outRate = payout === "naira" ? USDG_TO_NGN : rate;
 
   const routes: RouteOption[] = VENUES.map((v) => {
-    const floatCost = payout === "phone" ? MPESA_FLOAT_USDG : 0;
+    const floatCost =
+      payout === "phone" ? MPESA_FLOAT_USDG : payout === "naira" ? NGN_FLOAT_USDG : 0;
     const venueFee = feeFor(v, amountUsdg) + floatCost;
     const path = [...v.path.slice(0, -1), exit];
     // gas is priced on the REAL path: the on-chain exit pays gas, the
-    // M-PESA exit doesn't (it's off-chain — paid for via the float fee)
+    // M-PESA / Naira exits don't (they're off-chain — paid for via float fees)
     const gasCost = round4(gasCostUsdg(path, gas.gwei));
     const totalCostUsdg = venueFee + gasCost;
     const netUsdg = amountUsdg - totalCostUsdg;
@@ -136,9 +156,12 @@ function build(
       label:
         payout === "phone"
           ? v.label
-          : v.label.replace(/M-PESA/g, "on-chain USDG"),
+          : v.label.replace(
+              /M-PESA/g,
+              payout === "naira" ? "Naira bank payout" : "on-chain USDG",
+            ),
       path,
-      amountOutMinor: Math.floor(netUsdg * rate * 100) / 100,
+      amountOutMinor: Math.floor(netUsdg * outRate * 100) / 100,
       totalCostUsdg: round4(totalCostUsdg),
       gasCostUsdg: gasCost,
       etaSeconds: v.etaSeconds,
@@ -155,7 +178,12 @@ function build(
 
   const evidence: QuoteEvidence = {
     gas: { gwei: gas.gwei, source: gas.source, asOf: gas.asOf ?? now },
-    fx: { usdgToKes: rate, source: "reference-rate (modelled for demo)", asOf: now },
+    fx: {
+      usdgToKes: rate,
+      ...(payout === "naira" ? { usdgToNgn: USDG_TO_NGN } : {}),
+      source: "reference-rate (modelled for demo)",
+      asOf: now,
+    },
     liquidity: { source: "venue-model (pre-funded inventory, simulated)", asOf: now },
   };
 
@@ -166,14 +194,15 @@ function build(
  * Offline quote — gas is explicitly labelled offline (gwei = 0), never
  * presented as a chain read. Use getQuotesAsync for live gas.
  *
- * @param opts.payout  "phone" (M-PESA exit, default) or "wallet" (on-chain exit).
+ * @param opts.payout  "phone" (M-PESA exit, default), "wallet" (on-chain
+ *                     exit) or "naira" (USDG→NGN off-ramp, modelled rate).
  */
 export function getQuotes(
   corridor: Corridor,
   amountUsdg: number,
   opts: { payout?: PayoutMode } = {},
 ): Quote {
-  const payout: PayoutMode = opts.payout === "wallet" ? "wallet" : "phone";
+  const payout: PayoutMode = normalizePayout(opts.payout);
   return build(corridor, amountUsdg, OFFLINE_GAS, payout);
 }
 
@@ -197,7 +226,7 @@ export async function getQuotesAsync(
       asOf: Date.now(),
     };
   }
-  const payout: PayoutMode = opts.payout === "wallet" ? "wallet" : "phone";
+  const payout: PayoutMode = normalizePayout(opts.payout);
   return build(corridor, amountUsdg, gas, payout);
 }
 
@@ -209,6 +238,11 @@ export function bestRoute(
 ): RouteOption {
   const quote = getQuotes(corridor, amountUsdg, opts);
   return quote.routes[0];
+}
+
+/** Unknown payout modes fall back to the M-PESA exit (default), never to a guess. */
+function normalizePayout(payout: PayoutMode | undefined): PayoutMode {
+  return payout === "wallet" ? "wallet" : payout === "naira" ? "naira" : "phone";
 }
 
 function round4(n: number): number {

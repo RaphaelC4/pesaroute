@@ -25,10 +25,13 @@ export interface Transfer {
   status: string;
   corridor: string;
   recipient: string;
-  recipientType: "phone" | "wallet";
+  /** phone = M-PESA, wallet = on-chain USDG, naira = NGN bank (off-ramp). */
+  recipientType: "phone" | "wallet" | "naira";
   amountUsdg: number;
   /** KES the recipient gets (from the locked route) — what Daraja pays out. */
   amountOutKes?: number;
+  /** NGN the recipient gets on the naira exit (USDG-hub off-ramp spoke). */
+  amountOutNgn?: number;
   createdAt: number;
   /** Level-B human approval (present only when a REVIEW was approved). */
   approvedBy?: string;
@@ -39,6 +42,14 @@ export interface Transfer {
     originatorConversationId?: string;
     submittedAt: number;
     transactionId?: string;
+    resultDesc?: string;
+  };
+  /** Naira payout trail (naira exit only — same accepted ≠ paid lifecycle). */
+  naira?: {
+    traceId: string;
+    reference: string;
+    submittedAt: number;
+    providerReference?: string;
     resultDesc?: string;
   };
 }

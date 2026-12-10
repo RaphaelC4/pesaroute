@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { getQuotes, getQuotesAsync } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
-import { detectRecipient, RECIPIENT_HINT } from "../../engine/src/recipients.ts";
+import { detectRecipient, RECIPIENT_HINT, type Recipient } from "../../engine/src/recipients.ts";
 import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
 import type { RiskInput } from "../../engine/src/types.ts";
@@ -24,6 +24,7 @@ import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback } from "./mpesa.ts";
+import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
 import { getStateStore, type Transfer } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -46,6 +47,14 @@ const USDG_TOKEN = process.env.USDG_TOKEN;
  * dressed up as a chain read.
  */
 const QUOTE_RPC = process.env.QUOTE_RPC;
+
+/**
+ * Recipient as stored on the transfer: an MSISDN for phones, a 0x address
+ * for wallets, the raw `ng:NUBAN:bankcode` string for the naira exit.
+ */
+function recValue(r: Recipient): string {
+  return r.type === "phone" ? r.msisdn : r.type === "naira" ? r.raw : r.address;
+}
 
 /**
  * Single-use payments, persisted: a consumed tx hash can never be replayed
@@ -123,10 +132,17 @@ async function handle(
     const corridor = (url.searchParams.get("corridor") ?? "NGN_KES") as "NGN_KES";
     const amount = Number(url.searchParams.get("amount"));
     const payoutRaw = url.searchParams.get("payout");
-    if (payoutRaw && payoutRaw !== "phone" && payoutRaw !== "wallet") {
-      return json(res, 400, { error: "payout must be 'phone' (M-PESA) or 'wallet' (on-chain)" });
+    if (payoutRaw && payoutRaw !== "phone" && payoutRaw !== "wallet" && payoutRaw !== "naira") {
+      return json(res, 400, {
+        error: "payout must be 'phone' (M-PESA), 'wallet' (on-chain) or 'naira' (NGN bank)",
+      });
     }
-    const payout = payoutRaw === "wallet" ? ("wallet" as const) : ("phone" as const);
+    const payout =
+      payoutRaw === "wallet"
+        ? ("wallet" as const)
+        : payoutRaw === "naira"
+          ? ("naira" as const)
+          : ("phone" as const);
     try {
       if (QUOTE_RPC) {
         // Live gas evidence — a dead RPC must refuse (fail closed), not
@@ -176,7 +192,7 @@ async function handle(
     }
 
     const riskInput: RiskInput = {
-      address: rec.type === "phone" ? rec.msisdn : rec.address,
+      address: recValue(rec),
       recipientType: rec.type,
       amountUsdg: amountNum,
       velocity24h: body?.velocity24h ?? 0,
@@ -190,14 +206,17 @@ async function handle(
               ? { phoneKnownBad: Boolean(body.phoneKnownBad) }
               : {}),
           }
-        : {
-            ...(body?.addressAgeDays !== undefined
-              ? { addressAgeDays: Number(body.addressAgeDays) }
-              : {}),
-            ...(body?.priorTxCount !== undefined
-              ? { priorTxCount: Number(body.priorTxCount) }
-              : {}),
-          }),
+        : rec.type === "naira"
+          ? // bank rails: no SIM age, no chain age — amount/velocity only
+            {}
+          : {
+              ...(body?.addressAgeDays !== undefined
+                ? { addressAgeDays: Number(body.addressAgeDays) }
+                : {}),
+              ...(body?.priorTxCount !== undefined
+                ? { priorTxCount: Number(body.priorTxCount) }
+                : {}),
+            }),
     };
 
     if (RISK_RPC && rec.type === "wallet") {
@@ -217,7 +236,7 @@ async function handle(
 
     const risk = assessRisk(riskInput);
     return json(res, 200, {
-      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipient: recValue(rec),
       recipientType: rec.type,
       verdict: risk.verdict,
       riskScore: risk.riskScore,
@@ -343,7 +362,7 @@ async function handle(
     // queued blind. Phones: there is no chain for an MSISDN — phone signals
     // (SIM age, velocity, blocklist) apply instead, no fake chain reads.
     const riskInput: RiskInput = {
-      address: rec.type === "phone" ? rec.msisdn : rec.address,
+      address: recValue(rec),
       recipientType: rec.type,
       amountUsdg: amountNum,
       velocity24h: body?.velocity24h ?? 0,
@@ -357,14 +376,17 @@ async function handle(
               ? { phoneKnownBad: Boolean(body.phoneKnownBad) }
               : {}),
           }
-        : {
-            ...(body?.addressAgeDays !== undefined
-              ? { addressAgeDays: Number(body.addressAgeDays) }
-              : {}),
-            ...(body?.priorTxCount !== undefined
-              ? { priorTxCount: Number(body.priorTxCount) }
-              : {}),
-          }),
+        : rec.type === "naira"
+          ? // bank rails: no SIM age, no chain age — amount/velocity only
+            {}
+          : {
+              ...(body?.addressAgeDays !== undefined
+                ? { addressAgeDays: Number(body.addressAgeDays) }
+                : {}),
+              ...(body?.priorTxCount !== undefined
+                ? { priorTxCount: Number(body.priorTxCount) }
+                : {}),
+            }),
     };
 
     if (RISK_RPC && rec.type === "wallet") {
@@ -392,10 +414,13 @@ async function handle(
       id,
       status: risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED",
       corridor,
-      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipient: recValue(rec),
       recipientType: rec.type,
       amountUsdg: amountNum,
-      amountOutKes: best.amountOutMinor,
+      // the exit leg's recipient currency: NGN on the naira off-ramp, KES otherwise
+      ...(rec.type === "naira"
+        ? { amountOutNgn: best.amountOutMinor }
+        : { amountOutKes: best.amountOutMinor }),
       createdAt: Date.now(),
     });
 
@@ -407,7 +432,7 @@ async function handle(
       id,
       corridor,
       amountUsdg: amountNum,
-      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipient: recValue(rec),
       recipientType: rec.type,
       route: {
         id: best.id,
@@ -430,9 +455,14 @@ async function handle(
       status,
       corridor,
       amountUsdg: amountNum,
-      recipient: rec.type === "phone" ? rec.msisdn : rec.address,
+      recipient: recValue(rec),
       recipientType: rec.type,
-      payout: rec.type === "phone" ? "M-PESA (operator disburses to MSISDN)" : "on-chain USDG",
+      payout:
+        rec.type === "phone"
+          ? "M-PESA (operator disburses to MSISDN)"
+          : rec.type === "naira"
+            ? "NGN bank payout (USDG-hub off-ramp)"
+            : "on-chain USDG",
       route: best,
       risk,
       evidenceSource: receipt.evidenceSource,
@@ -528,7 +558,7 @@ async function handle(
     const id = payoutMatch[1];
     const t = transfers.get(id);
     if (!t) return json(res, 404, { error: "transfer not found" });
-    if (t.recipientType !== "phone") {
+    if (t.recipientType === "wallet") {
       return json(res, 409, {
         error: "wallet_transfer_settles_on_chain",
         message: "Wallet exits settle on-chain — no M-PESA payout exists for this transfer",
@@ -546,6 +576,67 @@ async function handle(
         message: "Only QUEUED transfers can be paid out",
       });
     }
+
+    // ── Naira payout (NGN bank exit — USDG-hub off-ramp) ────────
+    // Additive leg behind the same endpoint: same level-B gate, same
+    // PAYOUT_SUBMITTED → callback → PAID/FAILED lifecycle, same fail-closed
+    // rule — unconfigured rail refuses, nothing is ever marked paid blind.
+    if (t.recipientType === "naira") {
+      const nrec = detectRecipient(t.recipient);
+      if (nrec?.type !== "naira") {
+        return json(res, 409, {
+          error: "invalid_naira_recipient",
+          message: "Stored recipient is not a valid naira account (ng:NUBAN:bankcode)",
+        });
+      }
+      const ncfg = nairaConfigFromEnv();
+      if (!ncfg) {
+        return json(res, 503, {
+          error: "payout_unavailable",
+          failClosed: true,
+          reason: "NAIRALINE_* not configured (mock rail — partner credentials pending)",
+          message: "Payout refused: NairaLine credentials are not configured",
+        });
+      }
+      if (!t.amountOutNgn || t.amountOutNgn < 1) {
+        return json(res, 409, { error: "transfer has no NGN amount to pay out" });
+      }
+      try {
+        const ack = await nairaPayout(ncfg, {
+          account: nrec.account,
+          bankCode: nrec.bankCode,
+          amountNgn: Math.round(t.amountOutNgn),
+          reference: `PesaRoute ${id}`,
+        });
+        putTransfer({
+          ...t,
+          status: "PAYOUT_SUBMITTED",
+          naira: {
+            traceId: ack.traceId,
+            reference: ack.reference,
+            submittedAt: Date.now(),
+          },
+        });
+        // Accepted ≠ paid: NairaLine settles async and reports the real
+        // outcome to the callback URL (POST /api/nairaline/callback).
+        return json(res, 200, {
+          transfer_id: id,
+          status: "PAYOUT_SUBMITTED",
+          naira: { traceId: ack.traceId, reference: ack.reference },
+          note: "accepted by NairaLine — final outcome arrives via callback",
+        });
+      } catch (err) {
+        // Fail closed: the transfer stays QUEUED, nothing is marked paid.
+        return json(res, 503, {
+          error: "payout_failed",
+          failClosed: true,
+          reason: (err as Error).message,
+          message: "Payout refused — transfer remains QUEUED",
+        });
+      }
+    }
+
+    // ── M-PESA payout (phone exit) ────────────────────────────
     const cfg = darajaConfigFromEnv();
     if (!cfg) {
       return json(res, 503, {
@@ -662,6 +753,70 @@ async function handle(
     });
   }
 
+  // ── NairaLine callback (the real off-ramp outcome) ─────────
+  // Same contract as the Daraja ResultURL: unauthenticated by design
+  // (the rail posts from their IPs); in production restrict by source IP /
+  // shared secret — documented limitation.
+  if (req.method === "POST" && url.pathname === "/api/nairaline/callback") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    let cb;
+    try {
+      cb = parseNairaCallback(body);
+    } catch (err) {
+      // A malformed callback must never mark anything paid.
+      return json(res, 400, { error: (err as Error).message });
+    }
+    // Audit every delivery — matched or not (source of truth stays the store).
+    appendCallback({
+      rail: "nairaline",
+      conversationId: cb.traceId,
+      resultCode: cb.status === "PAID" ? 0 : 1,
+      resultDesc: cb.status === "PAID" ? "settled to beneficiary account" : (cb.failureReason ?? "payout failed"),
+      ...(cb.reference ? { reference: cb.reference } : {}),
+      ...(cb.amountNgn !== undefined ? { amountNgn: cb.amountNgn } : {}),
+    });
+    const entry = [...transfers.values()].find((t) => t.naira?.traceId === cb.traceId);
+    if (!entry) {
+      // Uncorrelated callback (e.g. a diagnostic probe): surface the verdict
+      // and log it — an uncorrelated payout outcome is an operational event.
+      console.log(
+        `nairaline callback: unknown trace ${cb.traceId} → ${cb.status}`,
+      );
+      return json(res, 404, {
+        error: "unknown trace",
+        traceId: cb.traceId,
+        status: cb.status,
+      });
+    }
+    if (entry.status === "PAID") {
+      // Idempotent: a replayed callback must not rewrite a settled transfer.
+      return json(res, 200, {
+        transfer_id: entry.id,
+        status: "PAID",
+        note: "already processed",
+      });
+    }
+    const paid = cb.status === "PAID";
+    putTransfer({
+      ...entry,
+      status: paid ? "PAID" : "PAYOUT_FAILED",
+      naira: {
+        ...entry.naira!,
+        ...(cb.reference ? { providerReference: cb.reference } : {}),
+        resultDesc: paid ? "settled to beneficiary account" : (cb.failureReason ?? "payout failed"),
+      },
+    });
+    return json(res, 200, {
+      transfer_id: entry.id,
+      status: paid ? "PAID" : "PAYOUT_FAILED",
+    });
+  }
+
   return json(res, 404, { error: "not found" });
 }
 
@@ -698,9 +853,10 @@ server.listen(PORT, () => {
   console.log(`  POST /v1/assess           (risk pre-check, free)`);
   console.log(`  POST /v1/transfers          (402 → pay → retry)`);
   console.log(`  GET  /v1/transfers/:id`);
-  console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C, phone exits)`);
+  console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C / NGN off-ramp)`);
   console.log(`  POST /v1/transfers/:id/approve  (level-B human gate)`);
   console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)`);
+  console.log(`  POST /api/nairaline/callback    (NGN off-ramp → PAID/FAILED)`);
   console.log(
     `  state: ${transfers.size} transfer(s) from ${getStateStore().path} (survives restart)\n`,
   );

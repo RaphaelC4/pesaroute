@@ -141,4 +141,51 @@ describe("router", () => {
       assert.ok(routes[0].etaSeconds <= 60, `${payout} eta`);
     }
   });
+
+  // ── Naira exit (USDG-hub off-ramp spoke #1) ──────────────────
+
+  it("naira mode prices the leg in NGN with a labelled modelled rate", () => {
+    const q = getQuotes("NGN_KES", 200, { payout: "naira" });
+    assert.equal(q.payout, "naira");
+    // provenance: present, honest, same label style as the corridor rate
+    assert.equal(q.evidence.fx.usdgToNgn, 1650);
+    assert.match(q.evidence.fx.source, /modelled/);
+    for (const r of q.routes) {
+      assert.ok(r.path.includes("ngn"), `${r.id} must exit via ngn`);
+      assert.ok(!r.path.includes("mpesa"));
+      assert.ok(r.label.includes("Naira bank payout"), `${r.id} label`);
+      // NGN, not KES: (200 − cost) × 1650 ≈ 327k — KES would be ≈ 25.6k
+      assert.ok(r.amountOutMinor > 100_000, `${r.id} must use the NGN rate`);
+    }
+  });
+
+  it("naira exit pays a liquidity float (pre-funded NGN inventory)", () => {
+    const wallet = getQuotes("NGN_KES", 200, { payout: "wallet" });
+    const naira = getQuotes("NGN_KES", 200, { payout: "naira" });
+    for (const r of naira.routes) {
+      const w = wallet.routes.find((x) => x.id === r.id)!;
+      assert.ok(r.totalCostUsdg > w.totalCostUsdg, `${r.id}: naira float > 0`);
+      assert.ok(r.totalCostUsdg - w.totalCostUsdg >= 0.09, "≈ 0.10 float");
+    }
+  });
+
+  it("ngn is a fiat exit — never priced as an on-chain hop", () => {
+    // offline naira quote: zero gas everywhere (gwei = 0)
+    const q = getQuotes("NGN_KES", 200, { payout: "naira" });
+    assert.ok(q.routes.every((r) => r.gasCostUsdg === 0));
+    // at a real gas price, adding ngn must not add a hop (same as mpesa)
+    assert.equal(
+      gasCostUsdg(["robinhood", "ngn"], 1),
+      gasCostUsdg(["robinhood", "mpesa"], 1),
+      "fiat exits cost no gas",
+    );
+  });
+
+  it("phone and wallet quotes carry no usdgToNgn (spoke is opt-in)", () => {
+    assert.equal(getQuotes("NGN_KES", 200).evidence.fx.usdgToNgn, undefined);
+    assert.equal(
+      getQuotes("NGN_KES", 200, { payout: "wallet" }).evidence.fx.usdgToNgn,
+      undefined,
+    );
+  });
 });

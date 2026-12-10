@@ -17,7 +17,10 @@ export interface RouteOption {
   label: string;
   /** Ordered chain/venue hops. */
   path: string[];
-  /** What the recipient gets, in KES minor units (2 decimals). */
+  /**
+   * What the recipient gets, in recipient-currency minor units (2 decimals):
+   * KES for phone/wallet exits, NGN for the naira exit (USDG-hub spoke).
+   */
   amountOutMinor: number;
   /** All-in cost in USDG: bridge + slippage + gas + fx spread. */
   totalCostUsdg: number;
@@ -43,14 +46,21 @@ export interface SourceTag {
 export interface QuoteEvidence {
   /** Gas price used for per-route gas cost. gwei = 0 when offline. */
   gas: SourceTag & { gwei: number };
-  /** USDG→KES conversion rate applied. */
-  fx: SourceTag & { usdgToKes: number };
+  /**
+   * USDG→KES conversion rate applied (corridor rate).
+   * `usdgToNgn` is present ONLY on the naira exit — the USDG-hub off-ramp
+   * leg, modelled for the demo and labelled as such, like every other number.
+   */
+  fx: SourceTag & { usdgToKes: number; usdgToNgn?: number };
   /** Pre-funded venue liquidity numbers. */
   liquidity: SourceTag;
 }
 
-/** Where the money lands: M-PESA (phone) or an on-chain wallet. */
-export type PayoutMode = "phone" | "wallet";
+/**
+ * Where the money lands: M-PESA (phone), an on-chain wallet, or a Naira
+ * bank account (the USDG-hub off-ramp spoke — additive, mock-backed rail).
+ */
+export type PayoutMode = "phone" | "wallet" | "naira";
 
 /** Ranked quote returned to the agent / API client. */
 export interface Quote {
@@ -83,8 +93,8 @@ export interface RiskResult {
   evidenceSource?: "chain" | "phone-signals" | "client-supplied";
 }
 
-/** Who gets the money — an MSISDN (M-PESA) or an 0x wallet (on-chain). */
-export type RecipientKind = "phone" | "wallet";
+/** Who gets the money — an MSISDN (M-PESA), an 0x wallet (on-chain), or a Naira NUBAN. */
+export type RecipientKind = "phone" | "wallet" | "naira";
 
 /** Inputs to the fraud scorer. */
 export interface RiskInput {

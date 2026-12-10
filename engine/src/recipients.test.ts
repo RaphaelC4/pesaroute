@@ -52,5 +52,34 @@ describe("detectRecipient — Opay-style: phone OR wallet", () => {
   it("exposes a helpful hint for 400 responses", () => {
     assert.match(RECIPIENT_HINT, /0x/);
     assert.match(RECIPIENT_HINT, /\+254/);
+    assert.match(RECIPIENT_HINT, /ng:/); // naira exit format
+  });
+
+  // ── Naira exit (USDG-hub off-ramp spoke) ─────────────────────
+
+  it("detects a naira account (ng:NUBAN:bankcode)", () => {
+    const r = detectRecipient("ng:0123456789:033");
+    assert.equal(r?.type, "naira");
+    if (r?.type === "naira") {
+      assert.equal(r.account, "0123456789");
+      assert.equal(r.bankCode, "033");
+      assert.equal(r.raw, "ng:0123456789:033");
+    }
+  });
+
+  it("rejects malformed naira recipients (strict, fail closed)", () => {
+    assert.equal(detectRecipient("ng:123:033"), null); // account too short
+    assert.equal(detectRecipient("ng:01234567890:033"), null); // 11-digit account
+    assert.equal(detectRecipient("ng:0123456789:03"), null); // bank code too short
+    assert.equal(detectRecipient("ng:0123456789:0330"), null); // 4-digit bank code
+    assert.equal(detectRecipient("ng:0123456789:03A"), null); // non-digit bank code
+    assert.equal(detectRecipient("NG:0123456789:033"), null); // prefix is case-sensitive
+    assert.equal(detectRecipient("0123456789:033"), null); // bare NUBAN, no ng: prefix
+  });
+
+  it("naira detection never shadows wallet or phone formats", () => {
+    assert.equal(detectRecipient("0x2222222222222222222222222222222222222222")?.type, "wallet");
+    assert.equal(detectRecipient("+254712345678")?.type, "phone");
+    assert.equal(detectRecipient("ng:0123456789:033")?.type, "naira");
   });
 });

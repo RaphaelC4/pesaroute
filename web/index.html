@@ -478,10 +478,10 @@
       <div class="chips" id="chips"></div>
       <form class="inputs" id="composer" autocomplete="off">
         <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
-        <input id="recipient" type="text" placeholder="recipient: phone +2547… or wallet 0x…" aria-label="Recipient">
+        <input id="recipient" type="text" placeholder="recipient: +2547… · 0x… · ng:0123456789:033" aria-label="Recipient">
         <button type="submit" id="sendBtn">SEND &rarr;</button>
       </form>
-      <div class="composer-note">nothing moves until you check the details and approve once</div>
+      <div class="composer-note">exit: <b id="exitPick">phone or wallet</b> &middot; nothing moves until you check the details and approve once</div>
     </div>
   </section>
 
@@ -623,10 +623,26 @@ const CHIPS = [
     label: "new SIM · $2000 · review",
     spec: { amountUsdg: 2000, recipient: "+254700011122", phoneAgeDays: 2 },
   },
+  {
+    label: "$200 · USDG → Naira",
+    spec: { amountUsdg: 200, recipient: "ng:0123456789:033" },
+  },
 ];
 
 function recipientTypeOf(r) {
-  return /^0x[0-9a-fA-F]{40}$/.test(String(r).trim()) ? "wallet" : "phone";
+  const s = String(r).trim();
+  if (/^ng:\d{10}:\d{3}$/.test(s)) return "naira";
+  return /^0x[0-9a-fA-F]{40}$/.test(s) ? "wallet" : "phone";
+}
+/** Live exit readout — the recipient format IS the exit selector (single source of truth). */
+function updateExitPick() {
+  const el = $("exitPick");
+  if (!el) return;
+  const r = $("recipient").value.trim();
+  if (!r) { el.textContent = "phone or wallet"; return; }
+  const t = recipientTypeOf(r);
+  el.textContent =
+    t === "naira" ? "Naira bank (NGN)" : t === "wallet" ? "on-chain USDG" : "M-PESA (KES)";
 }
 function specFromInputs() {
   const amountUsdg = Number($("amount").value);
@@ -638,6 +654,7 @@ function specFromInputs() {
 function fillInputs(spec) {
   $("amount").value = spec.amountUsdg;
   $("recipient").value = spec.recipient;
+  updateExitPick();
 }
 function setBusy(b) {
   busy = b;
@@ -678,9 +695,10 @@ async function runFlow(spec) {
     tool("GET", qp, 200, q.ms, `cheapest of ${q.body.routes.length} route(s) · gas evidence: ${q.body.evidenceSource || "static"}`);
     if (!route) { say("err", "Router returned no routes."); return; }
     renderRoute(route);
+    const outCur = payout === "naira" ? "NGN" : "KES";
     say("bot",
       `Route locked: **${route.label}** — ${route.totalCostUsdg} USDG all-in, ` +
-      `~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} KES**.`);
+      `~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.`);
 
     // 2 ── free risk pre-check (know before you pay)
     const ap = "/v1/assess";
@@ -732,7 +750,7 @@ async function execute(spec, paymentHeader, route) {
   if (r.status === 202) {
     goStale(); // paid — this card's job is done
     tool("POST", pp, 202, r.ms, `transfer ${r.body.transfer_id.slice(0, 8)}… · payment ${r.body.payment.verified} · ${r.body.payment.charged}`);
-    current = { ...r.body, route: r.body.route || route, approvedBy: null, mpesa: null, status: r.body.status, receiptHash: r.body.receipt.hash, live: true };
+    current = { ...r.body, route: r.body.route || route, approvedBy: null, mpesa: null, naira: null, status: r.body.status, receiptHash: r.body.receipt.hash, live: true };
     lastReceiptHash = r.body.receipt.hash;
     renderTape();
     void loadActivity();
@@ -741,7 +759,9 @@ async function execute(spec, paymentHeader, route) {
       "— anchored to the ledger, verifiable on the tape. " +
       (r.body.recipientType === "phone"
         ? "Next: the M-PESA payout is one click away."
-        : "Next: this exit settles **on-chain USDG** through the escrow."));
+        : r.body.recipientType === "naira"
+          ? "Next: the **Naira off-ramp** payout is one click away (USDG → NGN)."
+          : "Next: this exit settles **on-chain USDG** through the escrow."));
     return;
   }
 
@@ -842,10 +862,34 @@ function tapeSkeleton() {
   </div>`;
 }
 
-/** KES the recipient gets — fresh quotes carry amountOutMinor, transfers carry amountOutKes. */
+/** Recipient-currency amount — fresh quotes carry amountOutMinor, transfers carry amountOutKes / amountOutNgn. */
 function kesOf(route, t) {
-  const v = (route && route.amountOutMinor) ?? (t && t.amountOutKes);
+  const v = (route && route.amountOutMinor) ?? (t && (t.amountOutNgn ?? t.amountOutKes));
   return v == null ? "—" : v;
+}
+
+/** Currency of the exit leg: NGN on the naira off-ramp, KES otherwise. */
+function outCurrency(route, t) {
+  const last = route && route.path && route.path[route.path.length - 1];
+  if (last === "ngn" || (t && t.recipientType === "naira")) return "NGN";
+  return "KES";
+}
+
+/** Status wording — the naira off-ramp waits on the rail, not the M-PESA carrier. */
+function statusText(status, recipientType, fallback) {
+  if (status === "PAYOUT_SUBMITTED" && recipientType === "naira") {
+    return "Sent to NairaLine — waiting for settlement";
+  }
+  return STATUS_TEXT[status] || fallback || status;
+}
+
+/** Rail label for the exit leg. */
+function railLabel(recipientType) {
+  return recipientType === "phone"
+    ? "M-PESA · MSISDN"
+    : recipientType === "naira"
+      ? "Naira bank · NUBAN"
+      : "on-chain USDG";
 }
 
 function fillTapeSections({ route, risk, preview }) {
@@ -869,7 +913,7 @@ function fillTapeSections({ route, risk, preview }) {
       <div class="t-grid">
         <span class="k">provider</span><span class="v">${esc(route.label)}</span>
         <span class="k">all-in cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
-        <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} KES</span>
+        <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} ${outCurrency(route, current)}</span>
         <span class="k">eta</span><span class="v">~${esc(route.etaSeconds)}s</span>
       </div></div>`);
   }
@@ -882,12 +926,16 @@ function fillTapeSections({ route, risk, preview }) {
         <span class="k">id</span><span class="v">${esc(t.transfer_id || t.id)}</span>
         <span class="k">amount</span><span class="v">${esc(t.amountUsdg)} USDG</span>
         <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
-        <span class="k">rail</span><span class="v">${t.recipientType === "phone" ? "M-PESA · MSISDN" : "on-chain USDG"}</span>
+        <span class="k">rail</span><span class="v">${railLabel(t.recipientType)}</span>
         <span class="k">status</span><span class="v"><span class="pill ${esc(t.status)}">${esc(t.status)}</span></span>
-        ${t.amountOutKes ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutKes)} KES</span>` : ""}
+        ${t.amountOutNgn
+          ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutNgn)} NGN</span>`
+          : t.amountOutKes
+            ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutKes)} KES</span>`
+            : ""}
         ${t.approvedBy ? `<span class="k">approved by</span><span class="v">${esc(t.approvedBy)}</span>` : ""}
       </div>
-      <p class="t-say">${esc(STATUS_TEXT[t.status] || "in progress")}</p></div>`);
+      <p class="t-say">${esc(statusText(t.status, t.recipientType, "in progress"))}</p></div>`);
 
     parts.push(`<div class="t-sec"><div class="t-lab">payout timeline</div><ul class="tl">${timeline(t)}</ul>${timerHtml(t)}</div>`);
 
@@ -907,24 +955,46 @@ function timelineSteps(t) {
   const steps = [];
   steps.push({ label: "transfer created", state: "done", note: `status ${t.status} · risk ${t.risk ? t.risk.verdict : "—"}` });
 
-  if (t.recipientType === "phone") {
+  if (t.recipientType === "phone" || t.recipientType === "naira") {
+    const naira = t.recipientType === "naira";
+    const trail = naira ? t.naira : t.mpesa;
     if (t.status === "REVIEW") {
       steps.push({ label: "human approval (level-B)", state: "now", note: "payout locked until a human signs once" });
     } else if (t.approvedBy) {
       steps.push({ label: "human approval (level-B)", state: "done", note: `signed by ${t.approvedBy}` });
     }
-    if (t.mpesa) {
-      steps.push({ label: "M-PESA B2C submitted", state: "done", note: `conversation ${t.mpesa.conversationId} · accepted ≠ paid` });
+    if (trail) {
+      steps.push({
+        label: naira ? "NairaLine payout submitted" : "M-PESA B2C submitted",
+        state: "done",
+        note: `${naira ? "trace" : "conversation"} ${trail.traceId || trail.conversationId} · accepted ≠ paid`,
+      });
       if (t.status === "PAID") {
-        steps.push({ label: "funds delivered", state: "done", note: t.mpesa.transactionId ? `M-PESA tx ${t.mpesa.transactionId}` : "ResultCode 0" });
+        steps.push({
+          label: "funds delivered",
+          state: "done",
+          note: naira
+            ? trail.resultDesc || "settled to beneficiary account"
+            : t.mpesa.transactionId
+              ? `M-PESA tx ${t.mpesa.transactionId}`
+              : "ResultCode 0",
+        });
       } else if (t.status === "PAYOUT_FAILED") {
-        steps.push({ label: "funds delivered", state: "fail", note: t.mpesa.resultDesc || "payout failed" });
+        steps.push({ label: "funds delivered", state: "fail", note: trail.resultDesc || "payout failed" });
       } else {
-        steps.push({ label: "awaiting ResultURL callback", state: "now", note: "no callback → never marked PAID" });
+        steps.push({
+          label: naira ? "awaiting rail callback" : "awaiting ResultURL callback",
+          state: "now",
+          note: "no callback → never marked PAID",
+        });
       }
     } else if (t.status === "QUEUED") {
-      steps.push({ label: "M-PESA payout", state: t.approvedBy || !t.risk || t.risk.verdict !== "REVIEW" ? "now" : "pending", note: "operator action · Daraja B2C" });
-      steps.push({ label: "funds delivered", state: "pending", note: "ResultURL callback" });
+      steps.push({
+        label: naira ? "Naira payout" : "M-PESA payout",
+        state: t.approvedBy || !t.risk || t.risk.verdict !== "REVIEW" ? "now" : "pending",
+        note: naira ? "operator action · NairaLine" : "operator action · Daraja B2C",
+      });
+      steps.push({ label: "funds delivered", state: "pending", note: naira ? "rail callback" : "ResultURL callback" });
     }
   } else {
     steps.push({ label: "escrow settlement (on-chain USDG)", state: t.status === "PAID" ? "done" : "now", note: "RemittanceEscrow · settle() by payout operator" });
@@ -939,23 +1009,33 @@ function timeline(t) {
   ).join("");
 }
 
-/** Live carrier timer — honest elapsed time while waiting for the ResultURL callback. */
+/** Live carrier timer — honest elapsed time while waiting for the payout callback. */
 function timerHtml(t) {
-  if (t.recipientType !== "phone" || t.status !== "PAYOUT_SUBMITTED" || !t.mpesa) return "";
+  if (t.recipientType !== "phone" && t.recipientType !== "naira") return "";
+  if (t.status !== "PAYOUT_SUBMITTED") return "";
+  const trail = t.recipientType === "naira" ? t.naira : t.mpesa;
+  if (!trail) return "";
   return `<div class="t-timer" id="tTimer"></div>`;
 }
 
 function tickTimer() {
   const el = document.getElementById("tTimer");
-  if (!el || !current || current.status !== "PAYOUT_SUBMITTED" || !current.mpesa) return;
-  const s = Math.max(0, Math.floor((Date.now() - (current.mpesa.submittedAt || Date.now())) / 1000));
+  if (!el || !current || current.status !== "PAYOUT_SUBMITTED") return;
+  const trail = current.mpesa || current.naira;
+  if (!trail) return;
+  const naira = current.recipientType === "naira";
+  const s = Math.max(0, Math.floor((Date.now() - (trail.submittedAt || Date.now())) / 1000));
   const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   if (s > 180) {
     el.className = "t-timer slow";
-    el.textContent = `${clock} elapsed — taking longer than usual. Do not send it again; the ResultURL callback updates this tape by itself.`;
+    el.textContent = `${clock} elapsed — taking longer than usual. Do not send it again; the ${
+      naira ? "rail" : "ResultURL"
+    } callback updates this tape by itself.`;
   } else {
     el.className = "t-timer";
-    el.textContent = `${clock} elapsed · carrier callback expected within about a minute`;
+    el.textContent = `${clock} elapsed · ${
+      naira ? "NairaLine settlement" : "carrier callback"
+    } expected within about a minute`;
   }
 }
 
@@ -982,15 +1062,24 @@ function renderActions() {
     return;
   }
 
-  if (t.recipientType === "phone") {
+  if (t.recipientType === "phone" || t.recipientType === "naira") {
+    const naira = t.recipientType === "naira";
     if (t.status === "REVIEW") {
       btns.push(`<button class="green" id="actApprove">✓ human approve (level-B)</button>`);
     }
     if (t.status === "QUEUED") {
-      btns.push(`<button class="primary" id="actPayout">submit M-PESA payout</button>`);
+      btns.push(
+        `<button class="primary" id="actPayout">${
+          naira ? "submit Naira payout" : "submit M-PESA payout"
+        }</button>`,
+      );
     }
     if (t.status === "PAYOUT_SUBMITTED") {
-      btns.push(`<button class="green" id="actCallback">simulate ResultURL callback → PAID</button>`);
+      btns.push(
+        `<button class="green" id="actCallback">${
+          naira ? "simulate callback → PAID" : "simulate ResultURL callback → PAID"
+        }</button>`,
+      );
     }
     if (t.status === "PAYOUT_FAILED") {
       btns.push(`<button class="primary" id="actPayout">retry payout</button>`);
@@ -1065,24 +1154,38 @@ async function doPayout() {
   setBusy(true);
   try {
     const id = current.transfer_id || current.id;
+    const naira = current.recipientType === "naira";
     const r = await post(`/v1/transfers/${id}/payout`);
+    const ackId =
+      r.status === 200
+        ? naira
+          ? r.body.naira && r.body.naira.traceId
+          : r.body.mpesa && r.body.mpesa.conversationId
+        : null;
     tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/payout`, r.status, r.ms,
-      r.status === 200 ? `conversation ${r.body.mpesa.conversationId}` : r.body && (r.body.reason || r.body.error));
+      r.status === 200 ? `${naira ? "trace" : "conversation"} ${ackId}` : r.body && (r.body.reason || r.body.error));
     if (r.status === 200) {
       current.status = r.body.status;
-      current.mpesa = r.body.mpesa;
+      if (naira) current.naira = r.body.naira;
+      else current.mpesa = r.body.mpesa;
       renderTape();
       void loadActivity();
       say("bot",
-        `Daraja **accepted** — \`PAYOUT_SUBMITTED\`, conversation \`${r.body.mpesa.conversationId}\`. ` +
-        "**Accepted ≠ paid**: the real outcome arrives via the ResultURL callback. " +
+        (naira
+          ? `NairaLine **accepted** — \`PAYOUT_SUBMITTED\`, trace \`${ackId}\`. `
+          : `Daraja **accepted** — \`PAYOUT_SUBMITTED\`, conversation \`${ackId}\`. `) +
+        (naira
+          ? "**Accepted ≠ paid**: the real outcome arrives via the rail callback. "
+          : "**Accepted ≠ paid**: the real outcome arrives via the ResultURL callback. ") +
         (r.body.note || ""));
     } else if (r.status === 503) {
       say("err",
         `Payout refused, fail-closed: **${r.body.reason}** — transfer stays \`QUEUED\`, nothing marked paid. ` +
         (String(r.body.reason).includes("DARAJA")
           ? "Live payout needs `DARAJA_*` in `.env` (see docs/TESTNET.md) — the suite runs against a local Daraja sandbox instead."
-          : ""));
+          : String(r.body.reason).includes("NAIRALINE")
+            ? "The naira leg runs on the local mock rail until licensed NGN partner creds (`NAIRALINE_*`) land in `.env`."
+            : ""));
       await refreshTape();
     } else if (r.status === 409) {
       say("err", `Payout blocked: **${r.body.message}**`);
@@ -1096,23 +1199,37 @@ async function doPayout() {
 async function doCallback() {
   setBusy(true);
   try {
-    const cid = current.mpesa && current.mpesa.conversationId;
-    if (!cid) { say("err", "No conversation to confirm."); return; }
-    const payload = {
-      Result: {
-        ResultType: 0,
-        ResultCode: 0,
-        ResultDesc: "The service request is processed successfully.",
-        ConversationID: cid,
-        TransactionID: "LK" + Math.floor(1000000 + Math.random() * 8999999),
-      },
-    };
-    const r = await post("/api/daraja/callback", payload);
-    tool("POST", "/api/daraja/callback", r.status, r.ms, `ResultCode 0 → ${r.body && r.body.status}`);
+    const naira = current.recipientType === "naira";
+    const cid = naira
+      ? current.naira && current.naira.traceId
+      : current.mpesa && current.mpesa.conversationId;
+    if (!cid) { say("err", naira ? "No trace to confirm." : "No conversation to confirm."); return; }
+    const endpoint = naira ? "/api/nairaline/callback" : "/api/daraja/callback";
+    const payload = naira
+      ? {
+          traceId: cid,
+          status: "PAID",
+          reference: (current.naira && current.naira.reference) || `PesaRoute ${current.transfer_id || current.id}`,
+          amountNgn: current.amountOutNgn,
+        }
+      : {
+          Result: {
+            ResultType: 0,
+            ResultCode: 0,
+            ResultDesc: "The service request is processed successfully.",
+            ConversationID: cid,
+            TransactionID: "LK" + Math.floor(1000000 + Math.random() * 8999999),
+          },
+        };
+    const r = await post(endpoint, payload);
+    tool("POST", endpoint, r.status, r.ms,
+      naira ? `status PAID → ${r.body && r.body.status}` : `ResultCode 0 → ${r.body && r.body.status}`);
     if (r.status === 200 && r.body.status === "PAID") {
       await refreshTape();
       void loadActivity();
-      say("bot", `**PAID** — ResultURL callback confirmed delivery. This is the only path to \`PAID\`: no callback, no PAID.`);
+      say("bot", naira
+        ? "**PAID** — the rail callback confirmed settlement to the NUBAN. This is the only path to `PAID`: no callback, no PAID."
+        : "**PAID** — ResultURL callback confirmed delivery. This is the only path to `PAID`: no callback, no PAID.");
     } else {
       say("err", `Callback rejected (${r.status}): ${r.body && r.body.error}`);
     }
@@ -1207,10 +1324,11 @@ async function loadActivity() {
   host.innerHTML = rows.map((x) => {
     const st = (live.get(String(x.id)) || {}).status || x.status;
     const active = current && String(current.transfer_id || current.id) === String(x.id);
-    const rail = x.recipientType === "phone" ? "M-PESA" : "on-chain";
-    const icon = x.recipientType === "phone" ? "☎" : "◇";
+    const rail =
+      x.recipientType === "phone" ? "M-PESA" : x.recipientType === "naira" ? "Naira" : "on-chain";
+    const icon = x.recipientType === "phone" ? "☎" : x.recipientType === "naira" ? "₦" : "◇";
     const stateLine = st
-      ? `<i class="sdot ${esc(st)}"></i>${esc(STATUS_TEXT[st] || st)} · ${esc(whenLabel(x.createdAt))}`
+      ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, x.recipientType, st))} · ${esc(whenLabel(x.createdAt))}`
       : `${esc(whenLabel(x.createdAt))} · ${esc(x.risk ? x.risk.verdict : "")}`;
     return `<button type="button" class="arow${active ? " on" : ""}" data-id="${esc(x.id)}"
       title="${esc(x.route ? x.route.label : "")} · ${esc(x.risk ? x.risk.verdict : "")} · ${esc(x.id)}">
@@ -1307,7 +1425,7 @@ function saveReceiptImage() {
   if (t.route) {
     head("ROUTE · CHEAPEST SELECTED");
     text(t.route.label, 12, "#1a1c22", 700);
-    text(`all-in ${t.route.totalCostUsdg} USDG · recipient gets ${kesOf(t.route, t)} KES · ~${t.route.etaSeconds}s`, 10, "#55524a");
+    text(`all-in ${t.route.totalCostUsdg} USDG · recipient gets ${kesOf(t.route, t)} ${outCurrency(t.route, t)} · ~${t.route.etaSeconds}s`, 10, "#55524a");
   }
   if (t.risk) {
     head("RISK VERDICT");
@@ -1317,7 +1435,7 @@ function saveReceiptImage() {
   head("TRANSFER");
   text(`amount     ${t.amountUsdg} USDG`, 10.5, "#1a1c22");
   text(`recipient  ${t.recipient}`, 10.5, "#1a1c22");
-  text(`rail       ${t.recipientType === "phone" ? "M-PESA · MSISDN" : "on-chain USDG"}`, 10.5, "#1a1c22");
+  text(`rail       ${railLabel(t.recipientType)}`, 10.5, "#1a1c22");
   const stColor = t.status === "PAID" ? "#0b7a4f" : t.status === "PAYOUT_FAILED" ? "#b3271c" : "#96700c";
   text(`state      ${t.status} — ${STATUS_TEXT[t.status] || ""}`, 10.5, stColor, 700);
   if (t.approvedBy) text(`approved   ${t.approvedBy}`, 10.5, "#1a1c22");
@@ -1407,6 +1525,8 @@ function boot() {
   });
 
   // composer
+  $("recipient").oninput = updateExitPick;
+  updateExitPick();
   $("composer").onsubmit = (e) => {
     e.preventDefault();
     if (busy) return;

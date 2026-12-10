@@ -1,0 +1,253 @@
+/**
+ * NairaLine client unit tests — mocked fetch, zero network.
+ *
+ * Proves: validation before any network call, fail-closed throws on every
+ * refusal shape, secrets never leak into error messages, callback parsing
+ * that can't be fooled into "paid". Mirrors mpesa.test.ts.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  isNairaConfigured,
+  nairaConfigFromEnv,
+  nairaPayout,
+  NairaError,
+  parseNairaCallback,
+  validateNaira,
+  type NairaConfig,
+} from "./naira.ts";
+
+const CFG: NairaConfig = {
+  apiKey: "k-test",
+  apiSecret: "s-test-SECRET",
+  payoutAccount: "0123456789",
+  callbackUrl: "https://example.test/cb",
+  baseUrl: "https://rail.test",
+};
+
+const FULL_ENV = {
+  NAIRALINE_API_KEY: "k",
+  NAIRALINE_API_SECRET: "s",
+  NAIRALINE_PAYOUT_ACCOUNT: "0123456789",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** Tiny fetch recorder: replays scripted responses in order. */
+function recorder(responses: Response[]) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+    calls.push({ url, init });
+    if (responses.length === 0) throw new Error("no scripted response left");
+    return responses.shift()!;
+  };
+  return { fetchImpl, calls };
+}
+
+describe("naira config", () => {
+  it("not configured when any required var is missing", () => {
+    assert.equal(isNairaConfigured({}), false);
+    assert.equal(isNairaConfigured(FULL_ENV), true);
+    for (const key of Object.keys(FULL_ENV)) {
+      const partial = { ...FULL_ENV };
+      delete (partial as Record<string, string>)[key];
+      assert.equal(isNairaConfigured(partial), false, `${key} must be required`);
+    }
+  });
+
+  it("configFromEnv returns null when unconfigured", () => {
+    assert.equal(nairaConfigFromEnv({}), null);
+  });
+
+  it("configFromEnv builds from env with sandbox default base", () => {
+    const cfg = nairaConfigFromEnv(FULL_ENV)!;
+    assert.equal(cfg.payoutAccount, "0123456789");
+    assert.equal(cfg.baseUrl, "https://sandbox.nairaline.test");
+  });
+
+  it("NAIRALINE_BASE_URL overrides and strips trailing slash", () => {
+    const cfg = nairaConfigFromEnv({ ...FULL_ENV, NAIRALINE_BASE_URL: "http://127.0.0.1:3140/" })!;
+    assert.equal(cfg.baseUrl, "http://127.0.0.1:3140");
+  });
+});
+
+describe("validateNaira — before any network call", () => {
+  it("accepts a well-formed payout and rounds the amount", () => {
+    const v = validateNaira({
+      account: "0123456789",
+      bankCode: "033",
+      amountNgn: 327525.6,
+      reference: "PesaRoute abc",
+    });
+    assert.equal(v.amountNgn, 327526);
+    assert.equal(v.account, "0123456789");
+    assert.equal(v.bankCode, "033");
+    assert.equal(v.reference, "PesaRoute abc");
+  });
+
+  it("rejects malformed accounts and bank codes", () => {
+    assert.throws(() => validateNaira({ account: "123", bankCode: "033", amountNgn: 100 }), NairaError);
+    assert.throws(() => validateNaira({ account: "01234567890", bankCode: "033", amountNgn: 100 }), NairaError);
+    assert.throws(() => validateNaira({ account: "0123456789", bankCode: "03", amountNgn: 100 }), NairaError);
+    assert.throws(() => validateNaira({ account: "0123456789", bankCode: "03A", amountNgn: 100 }), NairaError);
+  });
+
+  it("rejects zero / negative / NaN / below-minimum amounts", () => {
+    assert.throws(() => validateNaira({ account: "0123456789", bankCode: "033", amountNgn: 0 }), NairaError);
+    assert.throws(() => validateNaira({ account: "0123456789", bankCode: "033", amountNgn: -5 }), NairaError);
+    assert.throws(() => validateNaira({ account: "0123456789", bankCode: "033", amountNgn: NaN }), NairaError);
+    assert.throws(() => validateNaira({ account: "0123456789", bankCode: "033", amountNgn: 49 }), NairaError);
+  });
+
+  it("defaults the reference when absent", () => {
+    const v = validateNaira({ account: "0123456789", bankCode: "033", amountNgn: 100 });
+    assert.equal(v.reference, "PesaRoute payout");
+  });
+
+  it("bad input throws BEFORE fetch is ever called", async () => {
+    const { fetchImpl, calls } = recorder([]);
+    await assert.rejects(
+      nairaPayout(CFG, { account: "nope", bankCode: "033", amountNgn: 100 }, fetchImpl),
+      NairaError,
+    );
+    assert.equal(calls.length, 0, "no network call may happen for invalid input");
+  });
+});
+
+describe("nairaPayout — accepted ≠ paid, fail closed", () => {
+  const OK_BODY = {
+    status: "accepted",
+    traceId: "NLR-123",
+    reference: "PesaRoute abc",
+  };
+
+  it("success: posts key+secret headers and the full payout body", async () => {
+    const { fetchImpl, calls } = recorder([jsonResponse(OK_BODY)]);
+    const ack = await nairaPayout(
+      CFG,
+      { account: "0123456789", bankCode: "033", amountNgn: 327_525, reference: "PesaRoute abc" },
+      fetchImpl,
+    );
+
+    assert.equal(ack.traceId, "NLR-123");
+    assert.equal(ack.status, "accepted");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://rail.test/v1/payouts");
+
+    const headers = calls[0].init!.headers as Record<string, string>;
+    assert.equal(headers["X-Api-Key"], "k-test");
+    assert.equal(headers["X-Api-Secret"], "s-test-SECRET");
+
+    const body = JSON.parse(String(calls[0].init!.body));
+    assert.equal(body.sourceAccount, "0123456789");
+    assert.deepEqual(body.beneficiary, { account: "0123456789", bankCode: "033" });
+    assert.equal(body.amountNgn, 327_525);
+    assert.equal(body.reference, "PesaRoute abc");
+    assert.equal(body.callbackUrl, "https://example.test/cb");
+  });
+
+  it("HTTP rejection (422 amount limit) throws with the rail's detail", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ error: "AMOUNT_LIMIT", message: "per-transaction limit" }, 422),
+    ]);
+    await assert.rejects(
+      nairaPayout(CFG, { account: "0123456789", bankCode: "033", amountNgn: 9_999_999 }, fetchImpl),
+      (err: Error) => err instanceof NairaError && /422/.test(err.message) && /AMOUNT_LIMIT/.test(err.message),
+    );
+  });
+
+  it("HTTP 401 (bad credentials) throws — no silent retry", async () => {
+    const { fetchImpl } = recorder([jsonResponse({ error: "invalid_api_key" }, 401)]);
+    await assert.rejects(
+      nairaPayout(CFG, { account: "0123456789", bankCode: "033", amountNgn: 100 }, fetchImpl),
+      (err: Error) => err instanceof NairaError && /401/.test(err.message),
+    );
+  });
+
+  it("HTTP 200 with status 'rejected' (bad beneficiary) still fails closed", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ status: "rejected", code: "INVALID_ACCOUNT", reason: "Beneficiary account does not exist" }),
+    ]);
+    await assert.rejects(
+      nairaPayout(CFG, { account: "0000000000", bankCode: "033", amountNgn: 100 }, fetchImpl),
+      (err: Error) =>
+        err instanceof NairaError &&
+        /refused payout/.test(err.message) &&
+        /Beneficiary account does not exist/.test(err.message),
+    );
+  });
+
+  it("accepted ack without traceId throws (callback correlation required)", async () => {
+    const { fetchImpl } = recorder([jsonResponse({ status: "accepted" })]);
+    await assert.rejects(
+      nairaPayout(CFG, { account: "0123456789", bankCode: "033", amountNgn: 100 }, fetchImpl),
+      /traceId/,
+    );
+  });
+
+  it("network failure throws NairaError (API maps it to 503)", async () => {
+    const fetchImpl = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    await assert.rejects(
+      nairaPayout(CFG, { account: "0123456789", bankCode: "033", amountNgn: 100 }, fetchImpl),
+      (err: Error) => err instanceof NairaError && /ECONNREFUSED/.test(err.message),
+    );
+  });
+
+  it("the API secret never appears in an error message", async () => {
+    const { fetchImpl } = recorder([jsonResponse({ error: "boom" }, 500)]);
+    try {
+      await nairaPayout(CFG, { account: "0123456789", bankCode: "033", amountNgn: 100 }, fetchImpl);
+      assert.fail("must throw");
+    } catch (err) {
+      assert.ok(!String((err as Error).message).includes("s-test-SECRET"), "secret leaked!");
+      assert.ok(!String((err as Error).message).includes("k-test"), "key leaked!");
+    }
+  });
+});
+
+describe("parseNairaCallback — can't be fooled into paid", () => {
+  it("parses a settled callback", () => {
+    const cb = parseNairaCallback({
+      traceId: " NLR-123 ",
+      status: "PAID",
+      reference: "NLRREF-1",
+      amountNgn: 327_525,
+    });
+    assert.equal(cb.traceId, "NLR-123"); // trimmed
+    assert.equal(cb.status, "PAID");
+    assert.equal(cb.reference, "NLRREF-1");
+    assert.equal(cb.amountNgn, 327_525);
+  });
+
+  it("parses a failed callback with its reason", () => {
+    const cb = parseNairaCallback({
+      traceId: "NLR-9",
+      status: "FAILED",
+      failureReason: "Beneficiary account closed",
+    });
+    assert.equal(cb.status, "FAILED");
+    assert.equal(cb.failureReason, "Beneficiary account closed");
+  });
+
+  it("throws on anything that isn't a recognisable result", () => {
+    assert.throws(() => parseNairaCallback({}), NairaError); // no traceId
+    assert.throws(() => parseNairaCallback({ traceId: "NLR-1" }), NairaError); // no status
+    assert.throws(() => parseNairaCallback({ traceId: "NLR-1", status: "OK" }), NairaError);
+    assert.throws(() => parseNairaCallback({ traceId: "NLR-1", status: "PAID!" }), NairaError);
+    assert.throws(() => parseNairaCallback({ traceId: 42, status: "PAID" }), NairaError);
+    assert.throws(() => parseNairaCallback(null), NairaError);
+    assert.throws(() => parseNairaCallback("PAID"), NairaError);
+  });
+
+  it("status must be exactly PAID or FAILED — a truthy string never passes", () => {
+    assert.throws(() => parseNairaCallback({ traceId: "NLR-1", status: true }), NairaError);
+    assert.throws(() => parseNairaCallback({ traceId: "NLR-1", status: 1 }), NairaError);
+  });
+});
