@@ -163,6 +163,12 @@ describe("b2cPayment", () => {
     assert.equal(body.OriginatorShortcode, "174379");
     assert.equal(body.SecurityCredential, "enc-SECRET");
     assert.equal(body.ResultURL, "https://example.test/result");
+    // Live Daraja 400.002.02 without this field (verified Dec 10, 2026)
+    assert.match(
+      String(body.OriginatorConversationID),
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      "OriginatorConversationID must be a fresh uuid per payout",
+    );
     const auth = (b2cCall.init!.headers as Record<string, string>).Authorization;
     assert.match(auth, /^Bearer tok$/);
   });

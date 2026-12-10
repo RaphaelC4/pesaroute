@@ -53,6 +53,16 @@ export function startMockDaraja(port: number): Promise<MockDaraja> {
           return send(400, { error: "bad json" });
         }
         b2cRequests.push(body);
+        // Mirror the real sandbox: a B2C without OriginatorConversationID is
+        // refused with HTTP 400 / errorCode 400.002.02 (verified live
+        // Dec 10, 2026) — so a client that drops the field fails here too.
+        if (!String(body.OriginatorConversationID ?? "").trim()) {
+          return send(400, {
+            requestId: "mock-0001",
+            errorCode: "400.002.02",
+            errorMessage: "Bad Request - Invalid OriginatorConversationID",
+          });
+        }
         if (body.Amount === 666) {
           return send(200, { ResponseCode: "1001", ResponseDescription: "Invalid Amount" });
         }

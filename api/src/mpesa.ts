@@ -183,6 +183,12 @@ export async function b2cPayment(
 ): Promise<B2CSubmitResult> {
   const { msisdn, amountKes } = validateB2C(payment);
 
+  // Real Daraja rejects a B2C whose OriginatorConversationID is absent or
+  // empty (HTTP 400, errorCode 400.002.02 "Invalid OriginatorConversationID"
+  // — verified against the live sandbox Dec 10, 2026). We mint one: it makes
+  // the request valid and gives the ResultURL callback a correlation id.
+  const originatorConversationId = crypto.randomUUID();
+
   const body = {
     OriginatorShortcode: cfg.shortcode,
     InitiatorName: cfg.initiatorName,
@@ -195,6 +201,7 @@ export async function b2cPayment(
     QueueTimeOutURL: cfg.queueTimeoutUrl,
     ResultURL: cfg.resultUrl,
     Occasion: payment.occasion ?? "PesaRoute",
+    OriginatorConversationID: originatorConversationId,
   };
 
   const post = async (token: string): Promise<Response> =>
@@ -227,7 +234,27 @@ export async function b2cPayment(
   }
 
   if (!res.ok) {
-    throw new DarajaError(`Daraja B2C rejected (HTTP ${res.status})`, "b2c", { status: res.status });
+    // Surface Daraja's own errorCode/errorMessage (they carry no secrets) —
+    // a bare status turned a field-level 400 into an unactionable 503.
+    let detail = "";
+    try {
+      const text = await res.text();
+      if (text) {
+        try {
+          const j = JSON.parse(text) as { errorCode?: string; errorMessage?: string };
+          detail = [j.errorCode, j.errorMessage].filter(Boolean).join(" ");
+        } catch {
+          detail = text.slice(0, 200);
+        }
+      }
+    } catch {
+      /* body unreadable — status alone still fails closed */
+    }
+    throw new DarajaError(
+      `Daraja B2C rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
+      "b2c",
+      { status: res.status },
+    );
   }
 
   const ack = (await res.json()) as {
@@ -252,7 +279,7 @@ export async function b2cPayment(
 
   return {
     conversationId: ack.ConversationID,
-    ...(ack.OriginatorConversationID ? { originatorConversationId: ack.OriginatorConversationID } : {}),
+    originatorConversationId: ack.OriginatorConversationID ?? originatorConversationId,
     responseCode: code,
     responseDescription: ack.ResponseDescription ?? ack.Result?.ResultDesc ?? "Success",
   };
