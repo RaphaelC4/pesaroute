@@ -82,7 +82,8 @@ curl -s localhost:3000/v1/transfers/<transfer-id> | head -20   # PAID + M-PESA t
 
 ## Beat 3c — the console (15s)
 
-Open `http://localhost:3000` — chat left, receipt tape right. Click the
+Open `http://localhost:3000` — wallet rail left (live rate card, quick
+actions, recent activity), chat centre, receipt tape right. Click the
 **new SIM · $2000 · review** chip and let it run:
 
 - three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
@@ -90,6 +91,8 @@ Open `http://localhost:3000` — chat left, receipt tape right. Click the
 - the tape prints: verdict REVIEW (45/100), route, payout timeline
 - click **human approve (level-B)** → **submit M-PESA payout** →
   **simulate ResultURL callback** → tape flips to **PAID**, M-PESA tx id shows
+- the activity rail updates itself: the row reads **Delivered** (plain
+  language, live status) — click any row to reopen its receipt
 
 > "Same loop the API does, but you can watch every decision print as a
 > receipt. One human signature in the middle — the agent never holds a key."

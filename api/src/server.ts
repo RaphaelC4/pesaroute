@@ -472,6 +472,14 @@ async function handle(
     });
   }
 
+  // ── Transfer list (wallet activity: one round-trip instead of
+  //    per-row status probes that 404 on ledger-only receipts) ──
+  if (req.method === "GET" && url.pathname === "/v1/transfers") {
+    const all = Array.from(transfers.values())
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return json(res, 200, { count: all.length, transfers: all });
+  }
+
   // ── Transfer status ───────────────────────────────────────
   const statusMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)$/);
   if (req.method === "GET" && statusMatch) {

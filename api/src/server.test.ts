@@ -146,6 +146,20 @@ describe("api", () => {
     createdReceipt = entry;
   });
 
+  it("GET /v1/transfers lists live transfers (wallet activity)", async () => {
+    const r = await fetch(`${base}/v1/transfers`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.ok(body.count >= 1);
+    const entry = body.transfers.find((x: any) => x.id === createdId);
+    assert.ok(entry, "created transfer must be in the list");
+    // this fixture scores PASS → created straight into QUEUED
+    assert.equal(entry.status, "QUEUED");
+    // newest first — the wallet rail shows recent activity
+    const times = body.transfers.map((x: any) => x.createdAt);
+    assert.deepEqual(times, [...times].sort((a: number, b: number) => b - a));
+  });
+
   it("GET /api/memo/:id returns the receipt + its hash", async () => {
     const r = await fetch(`${base}/api/memo/${createdId}`);
     assert.equal(r.status, 200);

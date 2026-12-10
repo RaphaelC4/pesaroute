@@ -42,7 +42,7 @@
   }
   body::after{ /* film grain */
     content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;z-index:9;
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E");
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctades='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E");
   }
   ::selection{background:var(--amber);color:#0a0b0f}
 
@@ -78,20 +78,96 @@
   .dot.ok{background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.7)}
   .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(255,97,84,.7)}
 
-  /* ── layout ──────────────────────────────────────────── */
+  /* ── layout: wallet rail | chat | receipt ────────────── */
   .layout{
-    display:grid;grid-template-columns:minmax(0,1.25fr) minmax(340px,.9fr);
+    display:grid;
+    grid-template-columns:270px minmax(0,1.25fr) minmax(340px,.9fr);
+    grid-template-areas:"rail chat receipt";
     height:calc(100vh - 56px);
   }
-  @media (max-width:980px){
-    body{overflow:auto}
-    .layout{grid-template-columns:1fr;height:auto}
-    .receipt{border-left:none!important;border-top:1px solid var(--line)}
-    .tagline{display:none}
+
+  /* ── wallet rail ─────────────────────────────────────── */
+  .rail{
+    grid-area:rail;display:flex;flex-direction:column;gap:14px;
+    border-right:1px solid var(--line);padding:16px 14px 16px;
+    overflow-y:auto;min-height:0;background:rgba(13,16,21,.45);
+  }
+  .rail::-webkit-scrollbar{width:8px}
+  .rail::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+  .rail::-webkit-scrollbar-track{background:transparent}
+
+  .rate-card{
+    position:relative;overflow:hidden;flex:none;
+    border:1px solid var(--line2);border-radius:10px;padding:14px 14px 12px;
+    background:linear-gradient(180deg,#141821,#101319);
+    box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  .rate-card::after{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(140px 70px at 100% 0, rgba(240,180,41,.12), transparent 70%);
+  }
+  .rc-label{font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
+  .rc-big{display:flex;align-items:baseline;gap:7px;margin-top:6px}
+  #rateBig{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:-.02em;color:var(--amber)}
+  .rc-cur{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--muted)}
+  .rc-sub{font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:5px}
+  .rc-src{
+    font-family:var(--mono);font-size:9px;color:var(--dim);margin-top:9px;
+    border-top:1px dashed var(--line);padding-top:8px;line-height:1.6;word-break:break-word;
   }
 
+  .actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;flex:none}
+  .act{
+    display:flex;flex-direction:column;align-items:center;gap:6px;
+    padding:10px 2px 8px;border:1px solid var(--line);border-radius:12px;
+    background:var(--panel);white-space:nowrap;
+    font-family:var(--mono);font-size:8.5px;letter-spacing:.03em;
+    text-transform:uppercase;color:var(--muted);transition:.15s;
+  }
+  .act svg{width:17px;height:17px;fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .act:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
+  .act:hover:not(:disabled) svg{stroke:var(--amber)}
+  .act:active:not(:disabled){transform:none}
+  .act:disabled{opacity:.4;cursor:not-allowed}
+
+  .rail-sec{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1}
+  .rail-h{
+    display:flex;justify-content:space-between;align-items:center;
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);
+  }
+  .rail-h button{
+    border:none;background:none;color:var(--dim);font-size:13px;padding:1px 6px;letter-spacing:0;
+  }
+  .rail-h button:hover{color:var(--amber);transform:none;border:none}
+
+  .activity{display:flex;flex-direction:column;gap:6px;min-height:0}
+  .arow{
+    display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+    border:1px solid var(--line);border-radius:9px;background:var(--panel);
+    padding:9px 10px;cursor:pointer;transition:.15s;
+  }
+  .arow:hover{border-color:var(--line2);background:#141821;transform:none;color:var(--ink)}
+  .arow.on{border-color:rgba(240,180,41,.55);background:var(--amber-dim)}
+  .arow-ic{
+    width:26px;height:26px;border-radius:50%;flex:none;display:grid;place-items:center;
+    background:var(--panel2);border:1px solid var(--line);font-size:12px;color:var(--muted);
+  }
+  .arow.on .arow-ic{border-color:rgba(240,180,41,.45);color:var(--amber)}
+  .arow-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .arow-t{font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arow-s{font-family:var(--mono);font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arow-amt{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ink);text-align:right;flex:none}
+  .arow-amt span{display:block;font-size:8px;color:var(--dim);font-weight:400;letter-spacing:.1em}
+  .act-empty{
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--dim);
+    border:1px dashed var(--line);border-radius:9px;padding:18px 12px;text-align:center;
+    line-height:1.8;text-transform:uppercase;
+  }
+  .act-empty span{display:block;font-size:8.5px;color:#3f4654;letter-spacing:.06em;text-transform:none;margin-top:4px}
+  .rail-foot{display:flex;gap:6px;flex-wrap:wrap;flex:none}
+
   /* ── chat pane ───────────────────────────────────────── */
-  .chat{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+  .chat{grid-area:chat;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
   .stream{
     flex:1;overflow-y:auto;padding:26px 26px 12px;
     display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth;
@@ -183,7 +259,7 @@
   .composer{border-top:1px solid var(--line);background:rgba(13,16,21,.7);padding:12px 18px 16px}
   .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:11px}
   .chips button{
-    font-size:11px;padding:6px 11px;border-radius:14px;border-color:var(--line);
+    font-size:11px;padding:6px 12px;border-radius:16px;border-color:var(--line);
     color:var(--muted);background:var(--panel);
   }
   .chips button:hover{color:var(--amber);border-color:rgba(240,180,41,.5);transform:none}
@@ -197,9 +273,14 @@
   #amount{width:96px;flex:none}
   #recipient{flex:1;min-width:0}
   .inputs button{padding:10px 18px}
+  .composer-note{
+    font-family:var(--mono);font-size:9.5px;color:var(--dim);margin-top:9px;
+    letter-spacing:.05em;text-align:center;
+  }
 
   /* ── receipt pane ────────────────────────────────────── */
   .receipt{
+    grid-area:receipt;
     min-height:0;overflow-y:auto;padding:26px 24px 30px;
     background:linear-gradient(180deg,rgba(16,19,25,.4),rgba(10,11,15,.2));
   }
@@ -233,6 +314,10 @@
   .tape .t-grid{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12px}
   .tape .t-grid .k{color:#55524a}
   .tape .t-grid .v{text-align:right;font-weight:600;word-break:break-all}
+  .tape .t-say{
+    font-size:10.5px;color:#55524a;margin-top:6px;padding:5px 8px;
+    background:#ebe7dd;border-radius:3px;line-height:1.5;
+  }
   .tape .t-rule{border-top:1.5px dashed #b9b3a5;margin:14px 0 4px}
   .tape .t-foot{font-size:9px;color:#8d887b;letter-spacing:.1em;text-align:center;margin-top:16px;
     text-transform:uppercase}
@@ -243,6 +328,13 @@
   .pill.REVIEW,.pill.PAYOUT_SUBMITTED{background:#fdf0d0;color:#96700c}
   .pill.BLOCK,.pill.PAYOUT_FAILED{background:#fde0dd;color:#b3271c}
   .pill.grey{background:#e6e2d8;color:#6d6a61}
+  /* status dots for the dark activity rail */
+  .sdot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:1px;background:var(--dim)}
+  .sdot.PAID{background:var(--green)}
+  .sdot.PAYOUT_SUBMITTED{background:var(--amber);animation:pulse 1.1s ease-in-out infinite}
+  .sdot.REVIEW{background:var(--blue)}
+  .sdot.QUEUED{background:var(--muted)}
+  .sdot.PAYOUT_FAILED{background:var(--red)}
 
   /* timeline inside tape */
   .tl{list-style:none;font-size:11.5px}
@@ -259,6 +351,13 @@
   .tl li.pending{color:#9b968a}
   .tl li .tnote{display:block;font-size:9.5px;color:#8d887b;font-weight:400;word-break:break-all}
   @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(201,138,0,.5)}50%{box-shadow:0 0 0 5px rgba(201,138,0,0)}}
+
+  /* live carrier timer under the payout timeline */
+  .t-timer{
+    font-family:var(--mono);font-size:10px;color:#6d6a61;margin-top:7px;
+    padding:6px 8px;background:#ebe7dd;border-radius:3px;line-height:1.55;
+  }
+  .t-timer.slow{background:#fdf0d0;color:#96700c;font-weight:700}
 
   /* receipt action buttons live on the dark pane, below the tape */
   .tape-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
@@ -281,6 +380,44 @@
 
   .kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line2);
     border-bottom-width:2px;border-radius:3px;padding:1px 5px;color:var(--muted)}
+
+  /* ── breakpoints ─────────────────────────────────────── */
+  @media (max-width:1180px){
+    .layout{
+      grid-template-columns:minmax(0,1.25fr) minmax(320px,.9fr);
+      grid-template-areas:"rail rail" "chat receipt";
+      grid-template-rows:auto minmax(0,1fr);
+    }
+    .rail{
+      flex-direction:row;flex-wrap:wrap;align-items:stretch;gap:10px;
+      border-right:none;border-bottom:1px solid var(--line);
+      padding:10px 14px;overflow:visible;
+    }
+    .rate-card{flex:1 1 220px}
+    .actions{flex:0 0 auto;grid-template-columns:repeat(4,76px);align-content:center}
+    .rail-sec{flex:1 1 280px}
+    .activity{max-height:120px;overflow-y:auto;padding-right:2px}
+    .rail-foot{display:none}
+    .tagline{display:none}
+  }
+  @media (max-width:980px){
+    body{overflow:auto}
+    .layout{
+      grid-template-columns:1fr;
+      grid-template-areas:"rail" "chat" "receipt";
+      grid-template-rows:auto auto auto;
+      height:auto;
+    }
+    .rail{flex-direction:column;overflow:visible}
+    /* column direction: flex-basis is HEIGHT — let the card size to content */
+    .rate-card{flex:0 0 auto}
+    .actions{grid-template-columns:repeat(4,1fr)}
+    .activity{max-height:210px}
+    .chat{border-right:none}
+    .stream{max-height:64vh}
+    .receipt{border-left:none!important;border-top:1px solid var(--line)}
+    .tagline{display:none}
+  }
 </style>
 </head>
 <body>
@@ -303,6 +440,37 @@
 </header>
 
 <main class="layout">
+
+  <!-- ══ wallet rail ══ -->
+  <aside class="rail" id="rail" aria-label="Wallet">
+    <div class="rate-card" title="Corridor reference rate from the quote engine — evidence shown with its source">
+      <div class="rc-label">1 USDG buys</div>
+      <div class="rc-big"><span id="rateBig">&mdash;</span><span class="rc-cur">KES</span></div>
+      <div class="rc-sub" id="rateSub">loading corridor rate&hellip;</div>
+      <div class="rc-src" id="rateSrc"></div>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="act" id="railSend" title="Jump to the send composer">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>Send</button>
+      <button type="button" class="act" id="railActivity" title="Recent transfers">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Activity</button>
+      <button type="button" class="act" id="railVerify" title="Re-hash the receipt server-side and compare">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Verify</button>
+      <button type="button" class="act" id="railSave" title="Save the current receipt as an image">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></svg>Save</button>
+    </div>
+
+    <div class="rail-sec">
+      <div class="rail-h"><span>recent activity</span><button type="button" id="railReload" title="Reload rate + activity">&#8635;</button></div>
+      <div class="activity" id="activityList">
+        <div class="act-empty">loading&hellip;</div>
+      </div>
+    </div>
+
+    <div class="rail-foot"><span class="chip">level-B &middot; human signs once</span></div>
+  </aside>
+
   <!-- ══ chat ══ -->
   <section class="chat">
     <div class="stream" id="stream"></div>
@@ -313,6 +481,7 @@
         <input id="recipient" type="text" placeholder="recipient: phone +2547… or wallet 0x…" aria-label="Recipient">
         <button type="submit" id="sendBtn">SEND &rarr;</button>
       </form>
+      <div class="composer-note">nothing moves until you check the details and approve once</div>
     </div>
   </section>
 
@@ -330,9 +499,11 @@
 <script>
 "use strict";
 /* ═══════════════════════════════════════════════════════════════
-   PesaRoute console — drives the REAL API (no mocks in this file).
+   PesaRoute wallet console — drives the REAL API (no mocks in this file).
    Pipeline: GET /v1/quote → POST /v1/assess → POST /v1/transfers
    (402 → pay → retry) → payout/callback/approve/verify.
+   Wallet rail: rate card (quote evidence), quick actions, activity
+   (GET /api/ledger merged with live GET /v1/transfers/:id).
    ═══════════════════════════════════════════════════════════════ */
 
 const $ = (id) => document.getElementById(id);
@@ -344,6 +515,15 @@ const verifyOut = $("verifyOut");
 let busy = false;
 /** Current transfer — drives the receipt tape + actions. */
 let current = null;
+
+/** Plain-language status — every state a human should be able to read at a glance. */
+const STATUS_TEXT = {
+  REVIEW: "Waiting for your approval",
+  QUEUED: "Ready — payout starts when it is submitted",
+  PAYOUT_SUBMITTED: "Sent to M-PESA — waiting for the carrier",
+  PAID: "Delivered",
+  PAYOUT_FAILED: "Failed — nothing was marked paid",
+};
 
 /* ── helpers ──────────────────────────────────────────────── */
 function esc(s) {
@@ -552,9 +732,10 @@ async function execute(spec, paymentHeader, route) {
   if (r.status === 202) {
     goStale(); // paid — this card's job is done
     tool("POST", pp, 202, r.ms, `transfer ${r.body.transfer_id.slice(0, 8)}… · payment ${r.body.payment.verified} · ${r.body.payment.charged}`);
-    current = { ...r.body, route: r.body.route || route, approvedBy: null, mpesa: null, status: r.body.status, receiptHash: r.body.receipt.hash };
+    current = { ...r.body, route: r.body.route || route, approvedBy: null, mpesa: null, status: r.body.status, receiptHash: r.body.receipt.hash, live: true };
     lastReceiptHash = r.body.receipt.hash;
     renderTape();
+    void loadActivity();
     say("bot",
       `Transfer **created** (\`${current.status}\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` ` +
       "— anchored to the ledger, verifiable on the tape. " +
@@ -661,6 +842,12 @@ function tapeSkeleton() {
   </div>`;
 }
 
+/** KES the recipient gets — fresh quotes carry amountOutMinor, transfers carry amountOutKes. */
+function kesOf(route, t) {
+  const v = (route && route.amountOutMinor) ?? (t && t.amountOutKes);
+  return v == null ? "—" : v;
+}
+
 function fillTapeSections({ route, risk, preview }) {
   let body = document.getElementById("tapeBody");
   if (!body) { tapeHost.innerHTML = tapeSkeleton(); body = document.getElementById("tapeBody"); }
@@ -682,7 +869,7 @@ function fillTapeSections({ route, risk, preview }) {
       <div class="t-grid">
         <span class="k">provider</span><span class="v">${esc(route.label)}</span>
         <span class="k">all-in cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
-        <span class="k">recipient gets</span><span class="v">${esc(route.amountOutMinor)} KES</span>
+        <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} KES</span>
         <span class="k">eta</span><span class="v">~${esc(route.etaSeconds)}s</span>
       </div></div>`);
   }
@@ -692,15 +879,17 @@ function fillTapeSections({ route, risk, preview }) {
     parts.push(`<div class="t-rule"></div>`);
     parts.push(`<div class="t-sec"><div class="t-lab">transfer</div>
       <div class="t-grid">
-        <span class="k">id</span><span class="v">${esc(t.transfer_id)}</span>
+        <span class="k">id</span><span class="v">${esc(t.transfer_id || t.id)}</span>
         <span class="k">amount</span><span class="v">${esc(t.amountUsdg)} USDG</span>
         <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
         <span class="k">rail</span><span class="v">${t.recipientType === "phone" ? "M-PESA · MSISDN" : "on-chain USDG"}</span>
         <span class="k">status</span><span class="v"><span class="pill ${esc(t.status)}">${esc(t.status)}</span></span>
+        ${t.amountOutKes ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutKes)} KES</span>` : ""}
         ${t.approvedBy ? `<span class="k">approved by</span><span class="v">${esc(t.approvedBy)}</span>` : ""}
-      </div></div>`);
+      </div>
+      <p class="t-say">${esc(STATUS_TEXT[t.status] || "in progress")}</p></div>`);
 
-    parts.push(`<div class="t-sec"><div class="t-lab">payout timeline</div><ul class="tl">${timeline(t)}</ul></div>`);
+    parts.push(`<div class="t-sec"><div class="t-lab">payout timeline</div><ul class="tl">${timeline(t)}</ul>${timerHtml(t)}</div>`);
 
     if (t.receiptHash) {
       parts.push(`<div class="t-rule"></div>
@@ -713,7 +902,8 @@ function fillTapeSections({ route, risk, preview }) {
     `<div class="t-sec" style="color:#8d887b;font-size:11px">awaiting quote…</div>`;
 }
 
-function timeline(t) {
+/** The payout timeline as data — rendered to HTML on the tape and to canvas in the saved image. */
+function timelineSteps(t) {
   const steps = [];
   steps.push({ label: "transfer created", state: "done", note: `status ${t.status} · risk ${t.risk ? t.risk.verdict : "—"}` });
 
@@ -740,9 +930,33 @@ function timeline(t) {
     steps.push({ label: "escrow settlement (on-chain USDG)", state: t.status === "PAID" ? "done" : "now", note: "RemittanceEscrow · settle() by payout operator" });
     steps.push({ label: "receipt anchored (MemoAnchor)", state: "pending", note: "anchor() posts the SHA-256 memo hash" });
   }
-  return steps.map((s) =>
+  return steps;
+}
+
+function timeline(t) {
+  return timelineSteps(t).map((s) =>
     `<li class="${s.state}"><span class="tdot"></span><span>${esc(s.label)}<span class="tnote">${esc(s.note)}</span></span></li>`
   ).join("");
+}
+
+/** Live carrier timer — honest elapsed time while waiting for the ResultURL callback. */
+function timerHtml(t) {
+  if (t.recipientType !== "phone" || t.status !== "PAYOUT_SUBMITTED" || !t.mpesa) return "";
+  return `<div class="t-timer" id="tTimer"></div>`;
+}
+
+function tickTimer() {
+  const el = document.getElementById("tTimer");
+  if (!el || !current || current.status !== "PAYOUT_SUBMITTED" || !current.mpesa) return;
+  const s = Math.max(0, Math.floor((Date.now() - (current.mpesa.submittedAt || Date.now())) / 1000));
+  const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  if (s > 180) {
+    el.className = "t-timer slow";
+    el.textContent = `${clock} elapsed — taking longer than usual. Do not send it again; the ResultURL callback updates this tape by itself.`;
+  } else {
+    el.className = "t-timer";
+    el.textContent = `${clock} elapsed · carrier callback expected within about a minute`;
+  }
 }
 
 /* ── receipt actions ──────────────────────────────────────── */
@@ -750,6 +964,23 @@ function renderActions() {
   if (!current) { tapeActions.hidden = true; tapeActions.innerHTML = ""; return; }
   const t = current;
   const btns = [];
+
+  // archived receipt (no live store record): only read-only actions —
+  // approve/payout would 404 against a transfer the server doesn't have
+  if (t.live === false) {
+    btns.push(`<button id="actRefresh">refresh status</button>`);
+    if (t.receiptHash) btns.push(`<button id="actVerify">verify receipt integrity</button>`);
+    btns.push(`<button id="actSaveImg">save receipt image</button>`);
+    tapeActions.hidden = false;
+    tapeActions.innerHTML = btns.join("");
+    const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = fn; };
+    on("actRefresh", () => say("bot",
+      "This one is an **archived receipt** — its live transfer record is gone (test-suite leftover), so there is nothing to refresh. The receipt itself still verifies."));
+    on("actVerify", doVerify);
+    on("actSaveImg", saveReceiptImage);
+    scrollDown();
+    return;
+  }
 
   if (t.recipientType === "phone") {
     if (t.status === "REVIEW") {
@@ -769,6 +1000,7 @@ function renderActions() {
   }
   btns.push(`<button id="actRefresh">refresh status</button>`);
   if (t.receiptHash) btns.push(`<button id="actVerify">verify receipt integrity</button>`);
+  btns.push(`<button id="actSaveImg">save receipt image</button>`);
 
   tapeActions.hidden = false;
   tapeActions.innerHTML = btns.join("");
@@ -780,6 +1012,7 @@ function renderActions() {
   on("actCallback", doCallback);
   on("actRefresh", doRefresh);
   on("actVerify", doVerify);
+  on("actSaveImg", saveReceiptImage);
   on("actOnchain", () => say("bot",
     "Wallet exits settle through **RemittanceEscrow** (`0x924bF9b5292DaA5DD415119cF909a40aEB8B812C`, both testnets): " +
     "operator calls `settle()` after the payout leg, and the decision memo hash goes to **MemoAnchor**. " +
@@ -787,13 +1020,14 @@ function renderActions() {
 }
 
 async function refreshTape() {
-  if (!current) return;
-  const r = await api(`/v1/transfers/${current.transfer_id}`);
+  if (!current || current.live === false) return;
+  const id = current.transfer_id || current.id;
+  const r = await api(`/v1/transfers/${id}`);
   if (r.status === 200) {
-    current = { ...current, ...r.body };
+    current = { ...current, ...r.body, transfer_id: r.body.id || current.transfer_id };
     renderTape();
   } else if (r.status === 404) {
-    say("err", "Transfer vanished from the store (in-memory ledger — restarting the API clears it).");
+    say("err", "Transfer not found in the live store.");
   }
 }
 
@@ -802,10 +1036,11 @@ function renderTape() {
   if (!current.receiptHash && lastReceiptHash) current.receiptHash = lastReceiptHash;
   if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
   const tid = tapeHost.querySelector(".t-id");
-  if (tid) tid.textContent = current.transfer_id.slice(0, 8) + "…";
+  if (tid) tid.textContent = String(current.transfer_id || current.id || "").slice(0, 8) + "…";
   $("tapeStamp").textContent = new Date().toLocaleTimeString();
   fillTapeSections({ route: current.route, risk: current.risk, preview: false });
   renderActions();
+  tickTimer();
 }
 
 let lastReceiptHash = null;
@@ -813,11 +1048,13 @@ let lastReceiptHash = null;
 async function doApprove() {
   setBusy(true);
   try {
-    const r = await post(`/v1/transfers/${current.transfer_id}/approve`, {}, { "X-Approver": "human@pesaroute" });
-    tool("POST", `/v1/transfers/${current.transfer_id.slice(0, 8)}…/approve`, r.status, r.ms, r.body && (r.body.note || r.body.error));
+    const id = current.transfer_id || current.id;
+    const r = await post(`/v1/transfers/${id}/approve`, {}, { "X-Approver": "human@pesaroute" });
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/approve`, r.status, r.ms, r.body && (r.body.note || r.body.error));
     if (r.status === 200) {
       say("bot", `**Human signed once** (level-B) — approved by \`${r.body.approvedBy}\`, payout leg unblocked.`);
       await refreshTape();
+      void loadActivity();
     } else {
       say("err", `Approval refused (${r.status}): ${r.body && r.body.message}`);
     }
@@ -827,14 +1064,15 @@ async function doApprove() {
 async function doPayout() {
   setBusy(true);
   try {
-    const id = current.transfer_id;
+    const id = current.transfer_id || current.id;
     const r = await post(`/v1/transfers/${id}/payout`);
-    tool("POST", `/v1/transfers/${id.slice(0, 8)}…/payout`, r.status, r.ms,
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/payout`, r.status, r.ms,
       r.status === 200 ? `conversation ${r.body.mpesa.conversationId}` : r.body && (r.body.reason || r.body.error));
     if (r.status === 200) {
       current.status = r.body.status;
       current.mpesa = r.body.mpesa;
       renderTape();
+      void loadActivity();
       say("bot",
         `Daraja **accepted** — \`PAYOUT_SUBMITTED\`, conversation \`${r.body.mpesa.conversationId}\`. ` +
         "**Accepted ≠ paid**: the real outcome arrives via the ResultURL callback. " +
@@ -873,6 +1111,7 @@ async function doCallback() {
     tool("POST", "/api/daraja/callback", r.status, r.ms, `ResultCode 0 → ${r.body && r.body.status}`);
     if (r.status === 200 && r.body.status === "PAID") {
       await refreshTape();
+      void loadActivity();
       say("bot", `**PAID** — ResultURL callback confirmed delivery. This is the only path to \`PAID\`: no callback, no PAID.`);
     } else {
       say("err", `Callback rejected (${r.status}): ${r.body && r.body.error}`);
@@ -882,26 +1121,26 @@ async function doCallback() {
 
 async function doRefresh() {
   setBusy(true);
-  try { await refreshTape(); tool("GET", `/v1/transfers/${(current.transfer_id || "").slice(0, 8)}…`, 200, 8, `status ${current.status}`); }
+  try { await refreshTape(); tool("GET", `/v1/transfers/${String((current.transfer_id || current.id || "")).slice(0, 8)}…`, 200, 8, `status ${current.status}`); }
   finally { setBusy(false); }
 }
 
 /* ── receipt verify (integrity) ───────────────────────────── */
 async function doVerify() {
-  if (!current) return;
+  if (!current) { say("err", "No transfer yet — run a flow, then verify its receipt."); return; }
   setBusy(true);
   try {
-    const id = current.transfer_id;
+    const id = current.transfer_id || current.id;
     const g = await api(`/api/memo/${id}`);
     if (g.status !== 200) {
-      tool("GET", `/api/memo/${id.slice(0, 8)}…`, g.status, g.ms, "memo not found");
-      verifyOut.innerHTML = `<div class="verify-out">memo not found (${g.status}) — ledger is in-memory; restarting the API clears it.</div>`;
+      tool("GET", `/api/memo/${String(id).slice(0, 8)}…`, g.status, g.ms, "memo not found");
+      verifyOut.innerHTML = `<div class="verify-out">memo not found (${g.status}) — no receipt is recorded for this transfer.</div>`;
       return;
     }
     const v = await post("/api/memo/verify", { receipt: g.body.receipt, hash: g.body.hash });
     tool("POST", "/api/memo/verify", v.status, v.ms, v.body && v.body.verdict);
     const ok = v.body && v.body.matches;
-    verifyOut.innerHTML = `<div class="verify-out">verify ${esc(id.slice(0, 8))}… → ${ok
+    verifyOut.innerHTML = `<div class="verify-out">verify ${esc(String(id).slice(0, 8))}… → ${ok
       ? `<b>INTEGRITY OK</b> — digest matches, receipt unchanged`
       : `<b class="bad">TAMPERED</b> — digest mismatch`}<br>hash ${esc(g.body.hash)}</div>`;
     say("bot", ok
@@ -909,6 +1148,245 @@ async function doVerify() {
       : "**TAMPERED** — the receipt no longer matches its hash.");
     scrollDown();
   } finally { setBusy(false); }
+}
+
+/* ═══ wallet rail ═══════════════════════════════════════════ */
+
+/** Corridor rate card — real quote evidence, source shown with the number. */
+async function loadRate() {
+  const r = await api("/v1/quote?corridor=NGN_KES&amount=1");
+  const fx = r.status === 200 && r.body && r.body.evidence && r.body.evidence.fx;
+  if (fx) {
+    $("rateBig").textContent = Number(fx.usdgToKes).toFixed(2);
+    $("rateSub").textContent = "USDG → KES · naira → shilling";
+    $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
+  } else {
+    $("rateBig").textContent = "—";
+    $("rateSub").textContent = r.net ? "api offline" : "rate unavailable";
+    $("rateSrc").textContent = "";
+  }
+}
+
+function shortRecip(v) {
+  v = String(v ?? "");
+  return v.length > 15 ? v.slice(0, 7) + "…" + v.slice(-4) : v;
+}
+function whenLabel(ms) {
+  const d = new Date(ms || Date.now());
+  const today = new Date().toDateString() === d.toDateString();
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return today ? time : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
+}
+
+/** Activity list: append-only ledger receipts, status merged live from the store. */
+async function loadActivity() {
+  const host = $("activityList");
+  const r = await api("/api/ledger");
+  if (r.status !== 200) {
+    host.innerHTML = `<div class="act-empty">activity unavailable<span>API not reachable — retry with ↻</span></div>`;
+    return;
+  }
+  const rows = (r.body.receipts || [])
+    .slice()
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .slice(0, 6);
+  if (!rows.length) {
+    host.innerHTML = `<div class="act-empty">nothing yet<span>run a scenario in the chat — transfers print here</span></div>`;
+    return;
+  }
+  // one round-trip for every live status — per-row probes would 404 on
+  // ledger receipts whose transfers are gone (test leftovers), spamming
+  // the console; rows missing from the store fall back to the receipt's
+  // frozen status
+  const list = await api("/v1/transfers");
+  const live = new Map();
+  if (list.status === 200 && list.body && list.body.transfers) {
+    for (const t of list.body.transfers) live.set(String(t.id), t);
+  }
+
+  host.innerHTML = rows.map((x) => {
+    const st = (live.get(String(x.id)) || {}).status || x.status;
+    const active = current && String(current.transfer_id || current.id) === String(x.id);
+    const rail = x.recipientType === "phone" ? "M-PESA" : "on-chain";
+    const icon = x.recipientType === "phone" ? "☎" : "◇";
+    const stateLine = st
+      ? `<i class="sdot ${esc(st)}"></i>${esc(STATUS_TEXT[st] || st)} · ${esc(whenLabel(x.createdAt))}`
+      : `${esc(whenLabel(x.createdAt))} · ${esc(x.risk ? x.risk.verdict : "")}`;
+    return `<button type="button" class="arow${active ? " on" : ""}" data-id="${esc(x.id)}"
+      title="${esc(x.route ? x.route.label : "")} · ${esc(x.risk ? x.risk.verdict : "")} · ${esc(x.id)}">
+      <span class="arow-ic">${icon}</span>
+      <span class="arow-main">
+        <span class="arow-t">${esc(shortRecip(x.recipient))} · ${rail}</span>
+        <span class="arow-s">${stateLine}</span>
+      </span>
+      <span class="arow-amt">${esc(x.amountUsdg)}<span>USDG</span></span>
+    </button>`;
+  }).join("");
+  host.querySelectorAll(".arow").forEach((b) => { b.onclick = () => loadTransfer(b.dataset.id); });
+}
+
+/**
+ * Open a past transfer from the activity rail: ledger receipt (always
+ * exists) + live store record resolved from GET /v1/transfers — old
+ * receipts may have no live record (archived/test leftovers), and a
+ * per-id probe would 404 in the console, so we never make one.
+ */
+async function loadTransfer(id) {
+  if (busy || !id) return;
+  const [m, list] = await Promise.all([api(`/api/memo/${id}`), api("/v1/transfers")]);
+  const rec = m.status === 200 && m.body.receipt ? m.body.receipt : null;
+  const t = list.status === 200 && (list.body.transfers || [])
+    .find((x) => String(x.id) === String(id)) || null;
+  if (!rec && !t) { say("err", "Transfer not found — no live record and no receipt."); return; }
+  const risk = t && t.risk
+    ? t.risk
+    : rec && rec.risk
+      ? { ...rec.risk, evidenceSource: rec.risk.evidenceSource || rec.evidenceSource }
+      : null;
+  const route = (t && t.route) || (rec && rec.route) || null;
+  current = {
+    ...(rec || {}),
+    ...(t || {}),
+    transfer_id: id,
+    live: !!t,
+    route,
+    risk,
+    receiptHash: (m.status === 200 && m.body.hash) || lastReceiptHash || null,
+  };
+  lastReceiptHash = current.receiptHash;
+  if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
+  renderTape();
+  document.querySelectorAll(".arow").forEach((r) =>
+    r.classList.toggle("on", String(r.dataset.id) === String(current.transfer_id)));
+  if (window.innerWidth <= 980) $("receiptPane").scrollIntoView({ behavior: "smooth" });
+}
+
+/* ── receipt as a shareable image (canvas, no deps) ──────── */
+function saveReceiptImage() {
+  if (!current) { say("err", "No receipt yet — run a transfer first, then save it."); return; }
+  const t = current;
+  const W = 420, PAD = 24, INNER = W - PAD * 2;
+  const F = (s, w) => `${w || 400} ${s}px "Cascadia Mono", ui-monospace, Menlo, Consolas, monospace`;
+
+  // measuring canvas (drawing onto the real one would clear its state)
+  const mx = document.createElement("canvas").getContext("2d");
+  const wrap = (text, size, weight, maxW) => {
+    mx.font = F(size, weight);
+    const words = String(text).split(/\s+/);
+    const out = []; let cur = "";
+    for (const w of words) {
+      const test = cur ? cur + " " + w : w;
+      if (mx.measureText(test).width > maxW && cur) { out.push(cur); cur = w; }
+      else cur = test;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [""];
+  };
+  const hardWrap = (text, size, weight, maxW) => {
+    mx.font = F(size, weight);
+    const out = []; let cur = "";
+    for (const ch of String(text)) {
+      if (mx.measureText(cur + ch).width > maxW && cur) { out.push(cur); cur = ch; }
+      else cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+
+  const ops = [];
+  const text = (s, size, color, weight) => ops.push({ k: "t", lines: wrap(s, size, weight, INNER), size, color, weight: weight || 400 });
+  const gap = (h) => ops.push({ k: "gap", h });
+  const rule = () => ops.push({ k: "rule" });
+  const head = (s) => { gap(11); text(s, 9, "#8d887b", 700); gap(4); };
+
+  text("PESAROUTE · RECEIPT", 13, "#1a1c22", 700);
+  text(`transfer ${t.transfer_id || t.id}`, 9.5, "#6d6a61");
+  text(new Date(t.createdAt || Date.now()).toLocaleString(), 9.5, "#6d6a61");
+  rule();
+
+  if (t.route) {
+    head("ROUTE · CHEAPEST SELECTED");
+    text(t.route.label, 12, "#1a1c22", 700);
+    text(`all-in ${t.route.totalCostUsdg} USDG · recipient gets ${kesOf(t.route, t)} KES · ~${t.route.etaSeconds}s`, 10, "#55524a");
+  }
+  if (t.risk) {
+    head("RISK VERDICT");
+    text(`${t.risk.verdict} · score ${t.risk.riskScore}/100 · evidence ${t.risk.evidenceSource || "—"}`, 10.5, "#1a1c22", 700);
+    (t.risk.reasons || []).forEach((r) => text("· " + r, 9.5, "#55524a"));
+  }
+  head("TRANSFER");
+  text(`amount     ${t.amountUsdg} USDG`, 10.5, "#1a1c22");
+  text(`recipient  ${t.recipient}`, 10.5, "#1a1c22");
+  text(`rail       ${t.recipientType === "phone" ? "M-PESA · MSISDN" : "on-chain USDG"}`, 10.5, "#1a1c22");
+  const stColor = t.status === "PAID" ? "#0b7a4f" : t.status === "PAYOUT_FAILED" ? "#b3271c" : "#96700c";
+  text(`state      ${t.status} — ${STATUS_TEXT[t.status] || ""}`, 10.5, stColor, 700);
+  if (t.approvedBy) text(`approved   ${t.approvedBy}`, 10.5, "#1a1c22");
+
+  head("TIMELINE");
+  timelineSteps(t).forEach((s) => {
+    const mark = s.state === "done" ? "✓" : s.state === "now" ? "◉" : s.state === "fail" ? "✕" : "○";
+    const col = s.state === "done" ? "#0b7a4f" : s.state === "now" ? "#96700c" : s.state === "fail" ? "#b3271c" : "#9b968a";
+    text(`${mark} ${s.label}`, 10.5, col, s.state === "now" || s.state === "fail" ? 700 : 400);
+    if (s.note) text("   " + s.note, 9, "#8d887b");
+  });
+
+  if (t.receiptHash) {
+    head("RECEIPT · SHA-256");
+    hardWrap(String(t.receiptHash).replace(/^0x/, ""), 9.5, 400, INNER).forEach((l) => text(l, 9.5, "#33302a"));
+  }
+  gap(12);
+  rule();
+  text("verify · POST /api/memo/verify · pesaroute · naira → shilling", 8.5, "#8d887b");
+
+  // pass 1: measure → pass 2: draw
+  let H = PAD;
+  for (const o of ops) {
+    if (o.k === "t") H += o.lines.length * (o.size + 4) + 3;
+    else if (o.k === "gap") H += o.h;
+    else H += 13;
+  }
+  H += PAD;
+
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = Math.ceil(H);
+  const g = c.getContext("2d");
+  g.fillStyle = "#f4f1ea";
+  g.fillRect(0, 0, W, H);
+  g.strokeStyle = "#ddd7c9";
+  g.strokeRect(0.5, 0.5, W - 1, H - 1);
+  g.textBaseline = "top";
+
+  let y = PAD;
+  for (const o of ops) {
+    if (o.k === "gap") { y += o.h; continue; }
+    if (o.k === "rule") {
+      g.strokeStyle = "#b9b3a5";
+      g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(PAD, y + 5); g.lineTo(W - PAD, y + 5); g.stroke();
+      g.setLineDash([]);
+      y += 13;
+      continue;
+    }
+    g.font = F(o.size, o.weight);
+    g.fillStyle = o.color;
+    for (const line of o.lines) { g.fillText(line, PAD, y); y += o.size + 4; }
+    y += 3;
+  }
+
+  c.toBlob((blob) => {
+    if (!blob) { say("err", "Could not render the receipt image."); return; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `pesaroute-receipt-${String(t.transfer_id || t.id).slice(0, 8)}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    say("bot",
+      `Receipt image saved — \`${a.download}\`. Send it to whoever needs proof: ` +
+      "the SHA-256 printed on it re-verifies against the ledger with `POST /api/memo/verify`.");
+  }, "image/png");
 }
 
 /* ── boot ─────────────────────────────────────────────────── */
@@ -938,6 +1416,18 @@ function boot() {
     runFlow(spec);
   };
 
+  // wallet rail actions
+  $("railSend").onclick = () => { const el = $("amount"); el.focus(); el.select(); };
+  $("railActivity").onclick = () => {
+    const host = $("activityList");
+    host.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const first = host.querySelector(".arow");
+    if (first) first.focus();
+  };
+  $("railVerify").onclick = () => { void doVerify(); };
+  $("railSave").onclick = () => saveReceiptImage();
+  $("railReload").onclick = () => { void loadRate(); void loadActivity(); };
+
   // health poll
   const dot = $("healthDot"), htext = $("healthText");
   async function ping() {
@@ -948,6 +1438,23 @@ function boot() {
   }
   ping();
   setInterval(ping, 15000);
+
+  // wallet rail data: corridor rate + activity
+  void loadRate();
+  void loadActivity();
+  setInterval(() => { if (!busy) void loadRate(); }, 120000);
+
+  // while a payout waits on the carrier callback, the tape refreshes itself —
+  // when the real ResultURL lands, PAID appears with nobody clicking anything
+  setInterval(async () => {
+    if (busy || !current || current.status !== "PAYOUT_SUBMITTED") return;
+    const before = current.status;
+    await refreshTape();
+    if (current && current.status !== before) void loadActivity();
+  }, 4000);
+
+  // live carrier elapsed timer
+  setInterval(tickTimer, 1000);
 
   // greeting
   say("bot",
