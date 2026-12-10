@@ -212,4 +212,4 @@ flip `PAYOUT_SUBMITTED → PAYOUT_FAILED` fail-closed with the real
 - [x] `forge test` green locally
 - [x] Escrow + MemoAnchor deployed on **Robinhood testnet** + **Arbitrum Sepolia** (`scripts/deploy-testnet.ps1` — see deploy record above)
 - [x] tUSDG minted/approved, one `createQuote` + `settle` round-trip on-chain — **passed on BOTH chains** (see round-trip record above)
-- [x] **Daraja sandbox approved** — creds pending in `.env`; client + callback fully built & mock-tested
+- [x] **Daraja sandbox approved** — all creds in `.env`; live-verified against the real sandbox: OAuth ✓ · B2C accepted (`ResponseCode "0"`) ✓ · ResultURL callbacks arrive ✓ (fail-closed `PAYOUT_FAILED` recorded) — first `ResultCode 0` payout waiting on the shared sandbox initiator's credential lock (see field notes above)
