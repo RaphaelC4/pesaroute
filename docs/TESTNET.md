@@ -149,6 +149,7 @@ Application approved — creds go in `.env` (never committed, never chat):
 |---|---|
 | `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | portal → "Create App" |
 | `DARAJA_SHORTCODE` | sandbox `174379` |
+| `DARAJA_PARTY_A` | B2C `PartyA` = the **org** the initiator belongs to (sandbox `600984`); falls back to the shortcode when unset |
 | `DARAJA_INITIATOR_NAME` | B2C initiator username |
 | `DARAJA_SECURITY_CREDENTIAL` | encrypted password string from the portal |
 | `DARAJA_RESULT_URL` / `DARAJA_QUEUE_TIMEOUT_URL` | publicly reachable URLs (ngrok in dev) |
@@ -183,6 +184,26 @@ npm run dev:api
 Live sandbox note: `ResultURL` must be reachable from the internet — use
 ngrok/cloudflared while developing. Without it the payment still processes,
 but the async outcome callback can't arrive (we never mark PAID without it).
+
+### Live sandbox field notes (verified Dec 10, 2026)
+
+Every rule below was proven by differential probes against the real
+sandbox (two PartyA variants per call, async verdicts captured on a
+dedicated callback server) — not read off a blog:
+
+| Observation | Meaning |
+|---|---|
+| B2C without `OriginatorConversationID` → sync `400.002.02` | field is mandatory; we mint a uuid per payout |
+| `PartyA=174379` → async `2001` "initiator information is invalid" | initiator `testapi` is **not** attached to the shortcode org — lookup fails before credentials are checked |
+| `PartyA=600984` → async `8006` "security credential is locked" | initiator **found** → passed lookup → hit the password lock (so `600984` is the correct `PartyA`) |
+| `8006` | shared sandbox API user `testapi` locks after repeated failed password attempts (ours included — every wrong-PartyA payout counts). Clears with time / Safaricom-side unlock |
+
+**Probe discipline while `8006`:** one probe every ~15 min, never a loop —
+repeated attempts can keep resetting the lock. The rest of the pipeline
+is already proven: OAuth issues tokens, B2C is accepted (HTTP 200 /
+`ResponseCode "0"`), ResultURL callbacks arrive through the tunnel and
+flip `PAYOUT_SUBMITTED → PAYOUT_FAILED` fail-closed with the real
+`resultDesc`.
 
 ## Day-1 checklist
 

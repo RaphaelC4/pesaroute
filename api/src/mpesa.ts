@@ -22,6 +22,14 @@ export interface DarajaConfig {
   consumerSecret: string;
   /** Pay-as-you-go shortcode, e.g. sandbox 174379. */
   shortcode: string;
+  /**
+   * B2C PartyA — the ORG the initiator is attached to, which is NOT always
+   * the shortcode. Live sandbox (Dec 10, 2026): testapi belongs to org
+   * 600984 (the portal's "Party A"); PartyA=174379 → async 2001
+   * "The initiator information is invalid", PartyA=600984 → initiator found.
+   * Defaults to shortcode when the env var is absent.
+   */
+  partyA: string;
   /** B2C initiator username (portal). */
   initiatorName: string;
   /** Encrypted initiator password from the Daraja portal (never logged). */
@@ -55,6 +63,7 @@ export function darajaConfigFromEnv(
     consumerKey: env.DARAJA_CONSUMER_KEY!,
     consumerSecret: env.DARAJA_CONSUMER_SECRET!,
     shortcode: env.DARAJA_SHORTCODE!,
+    partyA: env.DARAJA_PARTY_A || env.DARAJA_SHORTCODE!,
     initiatorName: env.DARAJA_INITIATOR_NAME!,
     securityCredential: env.DARAJA_SECURITY_CREDENTIAL!,
     resultUrl: env.DARAJA_RESULT_URL ?? "",
@@ -195,7 +204,7 @@ export async function b2cPayment(
     SecurityCredential: cfg.securityCredential,
     CommandID: "BusinessPayment",
     Amount: amountKes,
-    PartyA: cfg.shortcode,
+    PartyA: cfg.partyA,
     PartyB: msisdn,
     Remarks: payment.remarks ?? "PesaRoute payout",
     QueueTimeOutURL: cfg.queueTimeoutUrl,

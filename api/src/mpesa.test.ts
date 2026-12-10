@@ -23,6 +23,7 @@ const CFG: DarajaConfig = {
   consumerKey: "ck-test",
   consumerSecret: "cs-test-SECRET",
   shortcode: "174379",
+  partyA: "174379",
   initiatorName: "pesaroute",
   securityCredential: "enc-SECRET",
   resultUrl: "https://example.test/result",
@@ -77,6 +78,15 @@ describe("config", () => {
     const cfg = darajaConfigFromEnv(FULL_ENV)!;
     assert.equal(cfg.shortcode, "174379");
     assert.equal(cfg.baseUrl, "https://sandbox.safaricom.co.ke");
+  });
+
+  // Live sandbox (Dec 10, 2026): initiator testapi is attached to org
+  // 600984, not shortcode 174379 — PartyA must be overridable per env.
+  it("partyA defaults to shortcode, DARAJA_PARTY_A overrides it", () => {
+    assert.equal(darajaConfigFromEnv(FULL_ENV)!.partyA, "174379");
+    const cfg = darajaConfigFromEnv({ ...FULL_ENV, DARAJA_PARTY_A: "600984" })!;
+    assert.equal(cfg.partyA, "600984");
+    assert.equal(cfg.shortcode, "174379", "shortcode must stay the paybill");
   });
 });
 
@@ -171,6 +181,26 @@ describe("b2cPayment", () => {
     );
     const auth = (b2cCall.init!.headers as Record<string, string>).Authorization;
     assert.match(auth, /^Bearer tok$/);
+  });
+
+  it("sends cfg.partyA as PartyA (org ≠ shortcode on live sandbox)", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok", expires_in: 3599 }),
+      jsonResponse({
+        ResponseCode: "0",
+        ResponseDescription: "Success",
+        ConversationID: "AG-2026-2",
+        OriginatorConversationID: "16443-2",
+      }),
+    ]);
+    await b2cPayment(
+      { ...CFG, partyA: "600984" },
+      { msisdn: "0712345678", amountKes: 517 },
+      fetchImpl,
+    );
+    const body = JSON.parse(calls[1].init!.body as string);
+    assert.equal(body.PartyA, "600984");
+    assert.equal(body.OriginatorShortcode, "174379", "paybill stays the shortcode");
   });
 
   it("fail-closed: ResponseCode != 0 → throws with Daraja's description", async () => {
