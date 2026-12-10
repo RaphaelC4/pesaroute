@@ -46,6 +46,25 @@ If not approved by Day 5 → mock the payout with a clean UI and note "sandbox i
 
 ---
 
+## Phase 2 — after submit: the other two visions
+
+Agreed when we locked NG→KE for phase 1. Recorded here so they survive the sprint:
+
+1. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
+   recipient gets Naira. The engine, risk scorer and escrow are corridor-agnostic
+   already; a corridor is config + payout adapter. This is what makes the deck's
+   "corridor #2, architecture is corridor-agnostic" line *true* instead of a claim.
+2. **Airtime top-up payout exit.** The recipient chooses prepaid airtime credit
+   instead of M-PESA cash — a second exit behind the same
+   `POST /v1/transfers/:id/payout` (exits: M-PESA cash · airtime voucher ·
+   on-chain USDG wallet). Strong PMF story for the unbanked-recipient case and a
+   visible differentiator in the pitch.
+
+**Why phase 1 stays NG→KE only:** one locked Safaricom credential has cost us 7
+days — doubling integration surface against the *same* rail risks the Feb 28 demo.
+"Never cut the demo. Cut features." Both visions are cheap *after* submit because
+the hard part (the rail) is shared.
+
 ## Risks (ordered)
 
 1. 🔴 **Daraja / M-PESA sandbox access** → apply Day 1
@@ -58,6 +77,7 @@ If not approved by Day 5 → mock the payout with a clean UI and note "sandbox i
 - ❌ Fully autonomous key-holding agent — agent proposes, **human signs**
 - ❌ KYC/compliance product — mention in deck, don't build
 - ❌ Multi-language UI — English is fine
+- ⏸️ Reverse KES→NGN + airtime top-up — *deferred, not cut: Phase 2 above*
 
 ## The 60-second stage demo
 
