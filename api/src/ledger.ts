@@ -12,7 +12,7 @@
  * JS is single-threaded). Multiple CONCURRENT processes would race the
  * whole-file rewrite, so tests give each file its own LEDGER_DIR.
  */
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TransferReceipt } from "./receipt.ts";
@@ -62,6 +62,25 @@ export function getReceipt(id: string): TransferReceipt | undefined {
 /** Hashes not yet anchored on-chain (read by the forge anchor script). */
 export function pendingAnchors(): string[] {
   return readJson<{ hashes: string[] }>(PENDING_PATH, { hashes: [] }).hashes;
+}
+
+const CALLBACK_PATH = join(DATA_DIR, "daraja-callbacks.jsonl");
+
+/**
+ * Append one raw Daraja callback outcome (JSONL, one line per callback).
+ * Every ResultURL delivery lands here — matched to a transfer or not — so
+ * the payout outcome is auditable even when the correlation fails, and
+ * diagnostic probes can read their verdict back.
+ * Secondary trail: a write failure is logged, never allowed to break the
+ * callback response (the transfer state in the store is the source of truth).
+ */
+export function appendCallback(entry: Record<string, unknown>): void {
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    appendFileSync(CALLBACK_PATH, JSON.stringify({ at: Date.now(), ...entry }) + "\n", "utf8");
+  } catch (err) {
+    console.error(`callback audit write failed: ${(err as Error).message}`);
+  }
 }
 
 /** Test helper — wipe the ledger. */

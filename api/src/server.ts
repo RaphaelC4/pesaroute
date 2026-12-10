@@ -21,7 +21,7 @@ import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
 import type { RiskInput } from "../../engine/src/types.ts";
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
-import { appendReceipt, listReceipts, getReceipt } from "./ledger.ts";
+import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback } from "./mpesa.ts";
 import { getStateStore, type Transfer } from "./store.ts";
@@ -606,11 +606,29 @@ async function handle(
       // A malformed callback must never mark anything paid.
       return json(res, 400, { error: (err as Error).message });
     }
+    // Audit every delivery — matched or not (source of truth stays the store).
+    appendCallback({
+      conversationId: cb.conversationId,
+      resultCode: cb.resultCode,
+      resultDesc: cb.resultDesc,
+      ...(cb.transactionId ? { transactionId: cb.transactionId } : {}),
+    });
     const entry = [...transfers.values()].find(
       (t) => t.mpesa?.conversationId === cb.conversationId,
     );
     if (!entry) {
-      return json(res, 404, { error: "unknown conversation", conversationId: cb.conversationId });
+      // Uncorrelated callback (e.g. a diagnostic probe): surface the verdict
+      // in the response so the sender learns WHY it's unknown — and log it,
+      // because an uncorrelated payout outcome is an operational event.
+      console.log(
+        `daraja callback: unknown conversation ${cb.conversationId} → ResultCode ${cb.resultCode} (${cb.resultDesc})`,
+      );
+      return json(res, 404, {
+        error: "unknown conversation",
+        conversationId: cb.conversationId,
+        resultCode: cb.resultCode,
+        resultDesc: cb.resultDesc,
+      });
     }
     if (entry.status === "PAID") {
       return json(res, 200, {

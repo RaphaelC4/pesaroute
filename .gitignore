@@ -24,6 +24,7 @@ npm-debug.log*
 
 # Runtime data (transfer ledger + durable state — regenerate by running the API)
 api/data/*.json
+api/data/*.jsonl
 api/data/*.db
 api/data/*.db-*
 
