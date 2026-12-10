@@ -149,7 +149,7 @@ Application approved — creds go in `.env` (never committed, never chat):
 |---|---|
 | `DARAJA_CONSUMER_KEY` / `DARAJA_CONSUMER_SECRET` | portal → "Create App" |
 | `DARAJA_SHORTCODE` | sandbox `174379` |
-| `DARAJA_PARTY_A` | B2C `PartyA` = the **org** the initiator belongs to (sandbox `600984`); falls back to the shortcode when unset |
+| `DARAJA_PARTY_A` | B2C `PartyA` = the **org** the initiator belongs to (sandbox `600426` — read it from portal → Test Credentials; it was `600984` before the app was recreated Dec 10); falls back to the shortcode when unset |
 | `DARAJA_INITIATOR_NAME` | B2C initiator username |
 | `DARAJA_SECURITY_CREDENTIAL` | encrypted password string from the portal |
 | `DARAJA_RESULT_URL` / `DARAJA_QUEUE_TIMEOUT_URL` | publicly reachable URLs (ngrok in dev) |
@@ -195,8 +195,30 @@ dedicated callback server) — not read off a blog:
 |---|---|
 | B2C without `OriginatorConversationID` → sync `400.002.02` | field is mandatory; we mint a uuid per payout |
 | `PartyA=174379` → async `2001` "initiator information is invalid" | initiator `testapi` is **not** attached to the shortcode org — lookup fails before credentials are checked |
-| `PartyA=600984` → async `8006` "security credential is locked" | initiator **found** → passed lookup → hit the password lock (so `600984` is the correct `PartyA`) |
+| `PartyA=600984` → async `8006` "security credential is locked" | initiator **found** → passed lookup → hit the password lock (so `600984` was the correct `PartyA` for the app as of Dec 10 morning — superseded by `600426` after the app was recreated, see fix below) |
 | `8006` | shared sandbox API user `testapi` locks after repeated failed password attempts (ours included — every wrong-PartyA payout counts). Clears with time / Safaricom-side unlock |
+
+**8006 root cause + fix (resolved Dec 10, 2026, no admin unlock needed):**
+the `DARAJA_SECURITY_CREDENTIAL` in `.env` was a stale blob encrypted with a
+wrong/legacy initiator password — so every B2C attempt registered as a *wrong
+password* against `testapi` and kept (re-)tripping the lock, even after
+Safaricom-side unlocks. Fixed by regenerating it **self-service**:
+
+1. Portal → Dashboard → **Test Credentials** (shows the preset sandbox
+   initiator password and a "Generate Security Credential" tool)
+2. Generate with environment = **Sandbox** → fresh 344-char RSA blob
+3. Write it into `.env` (value never passes through chat) + align
+   `DARAJA_PARTY_A` to the portal's current value (`600426` — the app was
+   recreated Dec 10, old `600984` went stale with it)
+4. One probe → `ResultCode 0` ✅
+
+**Full product e2e — verified live Dec 10, 2026:** `POST /v1/transfers`
+($50 → phone `254708374149`) → `POST …/payout` → real Daraja B2C accepted
+(`PAYOUT_SUBMITTED`, conv `AG_20261210_010010031b5hoqay14nx`) → ResultURL
+callback through the cloudflared tunnel → **`PAID`**, M-PESA tx
+`ULA030GWHY`, 6,330.89 KES delivered. Transfer `334026ff-1819-4eb8-ae7f-baad1716579a`.
+The 6-hour lock watcher is retired — its job (detecting the unlock) is done;
+probing discipline above still applies if `8006` ever returns.
 
 **Probe discipline while `8006`:** one probe every ~15 min, never a loop —
 repeated attempts can keep resetting the lock. The rest of the pipeline
@@ -212,4 +234,4 @@ flip `PAYOUT_SUBMITTED → PAYOUT_FAILED` fail-closed with the real
 - [x] `forge test` green locally
 - [x] Escrow + MemoAnchor deployed on **Robinhood testnet** + **Arbitrum Sepolia** (`scripts/deploy-testnet.ps1` — see deploy record above)
 - [x] tUSDG minted/approved, one `createQuote` + `settle` round-trip on-chain — **passed on BOTH chains** (see round-trip record above)
-- [x] **Daraja sandbox approved** — all creds in `.env`; live-verified against the real sandbox: OAuth ✓ · B2C accepted (`ResponseCode "0"`) ✓ · ResultURL callbacks arrive ✓ (fail-closed `PAYOUT_FAILED` recorded) — first `ResultCode 0` payout waiting on the shared sandbox initiator's credential lock (see field notes above)
+- [x] **Daraja sandbox approved** — all creds in `.env`; live-verified against the real sandbox: OAuth ✓ · B2C accepted ✓ · ResultURL callbacks arrive ✓ · **first `ResultCode 0` product payout → `PAID` (M-PESA tx `ULA030GWHY`, Dec 10 2026)** — the 8006 lock root-caused to a stale SecurityCredential and fixed self-service (see field notes above)
