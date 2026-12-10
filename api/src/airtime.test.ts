@@ -116,6 +116,68 @@ describe("validateAirtime — before any network call", () => {
   });
 });
 
+// ── NGN top-ups (air:+234 — send airtime home) ─────────────────────
+describe("validateAirtime — NGN leg (currency follows the SIM)", () => {
+  it("accepts a well-formed NGN top-up and rounds the amount", () => {
+    const v = validateAirtime({ msisdn: "+2348031234567", amountNgn: 41_250.4 });
+    assert.equal(v.currency, "NGN");
+    assert.equal(v.amountNgn, 41_250);
+    assert.equal(v.msisdn, "+2348031234567");
+    assert.equal(v.reference, "PesaRoute top-up");
+  });
+
+  it("rejects malformed NGN msisdns (strict, fail closed)", () => {
+    assert.throws(() => validateAirtime({ msisdn: "+23480312345", amountNgn: 100 }), AirtimeError); // too short
+    assert.throws(() => validateAirtime({ msisdn: "+2342123456789", amountNgn: 100 }), AirtimeError); // not a mobile prefix
+    assert.throws(() => validateAirtime({ msisdn: "08031234567", amountNgn: 100 }), AirtimeError); // local form not E.164
+    assert.throws(() => validateAirtime({ msisdn: "", amountNgn: 100 }), AirtimeError);
+  });
+
+  it("rejects below-minimum / NaN NGN amounts", () => {
+    assert.throws(() => validateAirtime({ msisdn: "+2348031234567", amountNgn: 49 }), AirtimeError);
+    assert.throws(() => validateAirtime({ msisdn: "+2348031234567", amountNgn: NaN }), AirtimeError);
+  });
+
+  it("never mixes the legs — currency is derived from the msisdn", () => {
+    // a +234 SIM demands an NGN amount: a bare KES amount fails closed
+    assert.throws(() => validateAirtime({ msisdn: "+2348031234567", amountKes: 100 }), AirtimeError);
+    // an explicit override can't relabel a Kenyan SIM as NGN
+    assert.throws(
+      () => validateAirtime({ msisdn: "+254712345678", currency: "NGN", amountNgn: 100 }),
+      AirtimeError,
+    );
+  });
+
+  it("NGN payout posts amountNgn + currency, never a KES amount", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ status: "accepted", traceId: "ATL-NGN-1", reference: "PesaRoute abc" }),
+    ]);
+    const ack = await airtimePayout(
+      CFG,
+      { msisdn: "+2348031234567", amountNgn: 41_250, reference: "PesaRoute abc" },
+      fetchImpl,
+    );
+    assert.equal(ack.traceId, "ATL-NGN-1");
+    const body = JSON.parse(String(calls[0].init!.body));
+    assert.equal(body.msisdn, "+2348031234567");
+    assert.equal(body.amountNgn, 41_250);
+    assert.equal(body.currency, "NGN");
+    assert.equal(body.amountKes, undefined, "naira credit must never look like shillings");
+    assert.equal(body.callbackUrl, "https://example.test/cb");
+  });
+
+  it("callback parsing carries the NGN amount through", () => {
+    const cb = parseAirtimeCallback({
+      traceId: " ATL-NGN-2 ",
+      status: "PAID",
+      amountNgn: 41_250,
+    });
+    assert.equal(cb.traceId, "ATL-NGN-2");
+    assert.equal(cb.amountNgn, 41_250);
+    assert.equal(cb.amountKes, undefined);
+  });
+});
+
 describe("airtimePayout — accepted ≠ paid, fail closed", () => {
   const OK_BODY = {
     status: "accepted",

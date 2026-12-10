@@ -63,7 +63,7 @@ function runDemo() {
 // ── Real LLM loop (optional) ──────────────────────────────────────
 
 const TOOLS: Record<string, (args: any) => ReturnType<typeof getQuote> | Promise<ReturnType<typeof getQuote>>> = {
-  get_quote: (a) => getQuote(a.corridor, a.amountUsdg, a.payout ?? "phone"),
+  get_quote: (a) => getQuote(a.corridor, a.amountUsdg, a.payout ?? "phone", a.recipient),
   assess_risk: (a) => assess(a),
   execute: (a) => execute(a),
 };
@@ -76,7 +76,7 @@ async function runWithLLM(apiKey: string) {
         "You are the PesaRoute agent. Use tools to quote, risk-assess and prepare a transfer. " +
         "Recipients are phone numbers (+254…, M-PESA payout), wallet addresses (0x…, on-chain payout), " +
         "naira accounts (ng:NUBAN:bankcode, USDG→NGN off-ramp), " +
-        "or airtime top-ups (air:+254…, USDG→prepaid credit). " +
+        "or airtime top-ups (air:+254… in KES, air:+234… in NGN — the currency follows the SIM). " +
         "You never hold keys — always end with AWAITING_SIGNATURE for the user to sign.",
     },
     { role: "user", content: "Send $200 to my sister in Nairobi — she's on +254712345678" },

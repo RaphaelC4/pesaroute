@@ -14,7 +14,7 @@ import type { Corridor, PayoutMode, Quote, QuoteEvidence, RouteOption } from "./
 import { getGasPriceWei, type RpcClient } from "./chain.ts";
 
 /** Mock reference rates: 1 USDG → KES. */
-const FX: Record<Corridor, number> = {
+export const FX: Record<Corridor, number> = {
   NGN_KES: 129.4,
   GHS_KES: 9.8, // placeholder — Ghana ships post-buildathon
 };
@@ -135,6 +135,8 @@ function build(
   amountUsdg: number,
   gas: GasInput,
   payout: PayoutMode,
+  /** Airtime credit currency — follows the SIM (+234 → NGN, +254 → KES). */
+  airtimeCurrency: "KES" | "NGN" = "KES",
 ): Quote {
   if (amountUsdg <= 0) {
     throw new RangeError("amountUsdg must be > 0");
@@ -154,8 +156,10 @@ function build(
           : "onchain";
   // Recipient-currency rate: the naira exit pays out NGN, not KES — the
   // corridor field stays NGN_KES (demo corridor) but the exit leg is USDG→NGN.
-  // Airtime is KES-denominated prepaid credit (same rate as the cash exit).
-  const outRate = payout === "naira" ? USDG_TO_NGN : rate;
+  // Airtime follows the SIM: +254 tops up in KES (corridor rate), +234
+  // tops up in NGN (USDG→NGN) — naira is the home currency of the hub.
+  const isNgnExit = payout === "naira" || (payout === "airtime" && airtimeCurrency === "NGN");
+  const outRate = isNgnExit ? USDG_TO_NGN : rate;
 
   const routes: RouteOption[] = VENUES.map((v) => {
     const floatCost =
@@ -183,7 +187,9 @@ function build(
               payout === "naira"
                 ? "Naira bank payout"
                 : payout === "airtime"
-                  ? "Airtime top-up"
+                  ? airtimeCurrency === "NGN"
+                    ? "Airtime top-up (NGN)"
+                    : "Airtime top-up"
                   : "on-chain USDG",
             ),
       path,
@@ -205,8 +211,10 @@ function build(
   const evidence: QuoteEvidence = {
     gas: { gwei: gas.gwei, source: gas.source, asOf: gas.asOf ?? now },
     fx: {
+      // NGN leads: the naira home rate rides on EVERY quote (naira is the
+      // hub's dominant currency), KES stays as the corridor reference.
+      usdgToNgn: USDG_TO_NGN,
       usdgToKes: rate,
-      ...(payout === "naira" ? { usdgToNgn: USDG_TO_NGN } : {}),
       source: "reference-rate (modelled for demo)",
       asOf: now,
     },
@@ -222,15 +230,19 @@ function build(
  *
  * @param opts.payout  "phone" (M-PESA exit, default), "wallet" (on-chain
  *                     exit), "naira" (USDG→NGN off-ramp, modelled rate) or
- *                     "airtime" (prepaid top-up, KES credit).
+ *                     "airtime" (prepaid top-up; currency follows the SIM —
+ *                     pass airtimeCurrency "NGN" for air:+234 targets).
+ * @param opts.airtimeCurrency  "KES" (default) or "NGN" — only read when
+ *                     payout is "airtime".
  */
 export function getQuotes(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { payout?: PayoutMode } = {},
+  opts: { payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN" } = {},
 ): Quote {
   const payout: PayoutMode = normalizePayout(opts.payout);
-  return build(corridor, amountUsdg, OFFLINE_GAS, payout);
+  const airtimeCurrency = opts.airtimeCurrency === "NGN" ? "NGN" : "KES";
+  return build(corridor, amountUsdg, OFFLINE_GAS, payout, airtimeCurrency);
 }
 
 /**
@@ -242,7 +254,7 @@ export function getQuotes(
 export async function getQuotesAsync(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { rpc?: RpcClient; payout?: PayoutMode } = {},
+  opts: { rpc?: RpcClient; payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN" } = {},
 ): Promise<Quote> {
   let gas: GasInput = OFFLINE_GAS;
   if (opts.rpc) {
@@ -254,14 +266,15 @@ export async function getQuotesAsync(
     };
   }
   const payout: PayoutMode = normalizePayout(opts.payout);
-  return build(corridor, amountUsdg, gas, payout);
+  const airtimeCurrency = opts.airtimeCurrency === "NGN" ? "NGN" : "KES";
+  return build(corridor, amountUsdg, gas, payout, airtimeCurrency);
 }
 
 /** Cheapest viable route — what the agent picks by default. */
 export function bestRoute(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { payout?: PayoutMode } = {},
+  opts: { payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN" } = {},
 ): RouteOption {
   const quote = getQuotes(corridor, amountUsdg, opts);
   return quote.routes[0];

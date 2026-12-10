@@ -28,9 +28,16 @@ export function getQuote(
   corridor: "NGN_KES",
   amountUsdg: number,
   payout: "phone" | "wallet" | "naira" | "airtime" = "phone",
+  /** Optional recipient — airtime currency follows the SIM (air:+234 → NGN). */
+  recipient?: string,
 ): ToolResult {
   try {
-    const quote = getQuotes(corridor, amountUsdg, { payout });
+    let airtimeCurrency: "KES" | "NGN" | undefined;
+    if (payout === "airtime" && recipient) {
+      const rec = detectRecipient(recipient);
+      if (rec?.type === "airtime") airtimeCurrency = rec.currency;
+    }
+    const quote = getQuotes(corridor, amountUsdg, { payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) });
     const best = quote.routes[0];
     return {
       tool: "get_quote",
@@ -45,7 +52,9 @@ export function getQuote(
               : payout === "naira"
                 ? "Naira bank payout"
                 : payout === "airtime"
-                  ? "Airtime top-up"
+                  ? airtimeCurrency === "NGN"
+                    ? "NGN airtime top-up"
+                    : "Airtime top-up"
                   : "on-chain USDG"
           }`,
         },
@@ -125,7 +134,7 @@ export async function assess(input: RiskInput): Promise<ToolResult> {
 export interface ExecuteInput {
   corridor: "NGN_KES";
   amountUsdg: number;
-  /** Wallet (0x…), phone (+254… / 07…), naira (ng:NUBAN:bankcode) or airtime (air:+254…) — Opay-style. */
+  /** Wallet (0x…), phone (+254… / 07…), naira (ng:NUBAN:bankcode) or airtime (air:+254… / air:+234…) — Opay-style. */
   recipient: string;
   /** Optional override — otherwise cheapest route is used. */
   routeId?: string;
@@ -184,8 +193,12 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
     };
   }
 
-  // 2. Route it — exit leg matches the recipient type
-  const quote = getQuotes(input.corridor, input.amountUsdg, { payout: rec.type });
+  // 2. Route it — exit leg matches the recipient type (airtime currency
+  //    follows the SIM: air:+234 prices in NGN, air:+254 in KES)
+  const quote = getQuotes(input.corridor, input.amountUsdg, {
+    payout: rec.type,
+    ...(rec.type === "airtime" ? { airtimeCurrency: rec.currency } : {}),
+  });
   const route = input.routeId ? quote.routes.find((r) => r.id === input.routeId) : quote.routes[0];
   if (!route) {
     return { tool: "execute", ok: false, data: { error: `Route ${input.routeId} not available` } };
@@ -206,10 +219,13 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
           : rec.type === "naira"
             ? "NGN bank payout (USDG-hub off-ramp)"
             : rec.type === "airtime"
-              ? "Airtime top-up (USDG-hub spoke)"
+              ? rec.currency === "NGN"
+                ? "Airtime top-up (NGN) — USDG-hub spoke, air:+234"
+                : "Airtime top-up (USDG-hub spoke)"
               : "on-chain USDG",
       amountInUsdg: input.amountUsdg,
       payoutMinor: route.amountOutMinor,
+      payoutCurrency: rec.type === "airtime" ? rec.currency : rec.type === "naira" ? "NGN" : "KES",
       chain: "robinhood-testnet",
       risk: { verdict: risk.verdict, riskScore: risk.riskScore, evidenceSource: risk.evidenceSource },
       next:
@@ -235,14 +251,15 @@ export const TOOL_SCHEMAS = [
       properties: {
         corridor: { type: "string", enum: ["NGN_KES"] },
         amountUsdg: { type: "number", exclusiveMinimum: 0 },
-        payout: { type: "string", enum: ["phone", "wallet", "naira", "airtime"], description: "phone = M-PESA exit (default), wallet = on-chain exit, naira = USDG→NGN off-ramp, airtime = USDG→prepaid top-up" },
+        payout: { type: "string", enum: ["phone", "wallet", "naira", "airtime"], description: "phone = M-PESA exit (default), wallet = on-chain exit, naira = USDG→NGN off-ramp, airtime = USDG→prepaid top-up (currency follows the SIM)" },
+        recipient: { type: "string", description: "optional — for airtime, the target SIM: air:+234… prices in NGN, air:+254… in KES" },
       },
       required: ["corridor", "amountUsdg"],
     },
   },
   {
     name: "assess_risk",
-    description: "Score a recipient for fraud before transferring. Accepts a wallet (0x…), phone (+254…), naira account (ng:NUBAN:bankcode) or airtime target (air:+254…). Phones and airtime use SIM/velocity signals, wallets use real chain reads, naira accounts use amount/velocity signals only (bank rails have no chain).",
+    description: "Score a recipient for fraud before transferring. Accepts a wallet (0x…), phone (+254…), naira account (ng:NUBAN:bankcode) or airtime target (air:+254… KES / air:+234… NGN). Phones and airtime use SIM/velocity signals, wallets use real chain reads, naira accounts use amount/velocity signals only (bank rails have no chain).",
     parameters: {
       type: "object",
       properties: {
@@ -260,13 +277,13 @@ export const TOOL_SCHEMAS = [
   },
   {
     name: "execute",
-    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails. Recipient can be a phone number, wallet address, naira account (ng:NUBAN:bankcode), or airtime top-up (air:+254…).",
+    description: "Prepare the transfer. Returns a payload for the user to sign once. Refuses if risk verification fails. Recipient can be a phone number, wallet address, naira account (ng:NUBAN:bankcode), or airtime top-up (air:+254… KES / air:+234… NGN).",
     parameters: {
       type: "object",
       properties: {
         corridor: { type: "string", enum: ["NGN_KES"] },
         amountUsdg: { type: "number" },
-        recipient: { type: "string", description: "phone (+2547… / 07…), wallet (0x…), naira account (ng:0123456789:033), or airtime top-up (air:+254712345678)" },
+        recipient: { type: "string", description: "phone (+2547… / 07…), wallet (0x…), naira account (ng:0123456789:033), or airtime top-up (air:+254712345678 KES / air:+2348031234567 NGN)" },
         routeId: { type: "string" },
         phoneAgeDays: { type: "number" },
         phoneKnownBad: { type: "boolean" },

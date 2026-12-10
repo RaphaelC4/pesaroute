@@ -112,6 +112,95 @@ describe("api", () => {
     assert.equal(body.error, "blocked_by_risk_scorer");
   });
 
+  // ── Pay-with (modelled in-leg: NGN/KES → USDG settles under the hood) ──
+
+  it("payWith NGN → modelled conversion recorded on response, transfer and receipt", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-pw-ngn" },
+      body: JSON.stringify({
+        amountUsdg: 25,
+        recipient: "0x2222222222222222222222222222222222222222",
+        addressAgeDays: 800,
+        priorTxCount: 42,
+        payWith: "NGN",
+      }),
+    });
+    assert.equal(r.status, 202);
+    const body = await r.json();
+    assert.equal(body.payWith.currency, "NGN");
+    assert.equal(body.payWith.amountLocal, 41_250); // 25 USDG × 1650
+    assert.equal(body.payWith.rate, 1650);
+    assert.equal(body.payWith.modelled, true, "honest label — this is a modelled on-ramp");
+    assert.match(body.payWith.note, /modelled NGN on-ramp/);
+    assert.equal(body.amountUsdg, 25, "USDG still settles under the hood");
+
+    // stored on the transfer for the tape
+    const t = await (await fetch(`${base}/v1/transfers/${body.transfer_id}`)).json();
+    assert.equal(t.payWith.currency, "NGN");
+    assert.equal(t.payWith.amountLocal, 41_250);
+
+    // part of the signed receipt bytes — verify must still pass
+    const memo = await (await fetch(`${base}/api/memo/${body.transfer_id}`)).json();
+    assert.equal(memo.receipt.payWith.currency, "NGN");
+    const v = await (
+      await fetch(`${base}/api/memo/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ receipt: memo.receipt, hash: memo.hash }),
+      })
+    ).json();
+    assert.equal(v.matches, true, "payWith rides inside the signed receipt");
+  });
+
+  it("payWith KES → corridor rate; default USDG transfers carry no payWith field", async () => {
+    const kes = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-pw-kes" },
+      body: JSON.stringify({
+        amountUsdg: 25,
+        recipient: "0x2222222222222222222222222222222222222222",
+        addressAgeDays: 800,
+        priorTxCount: 42,
+        payWith: "KES",
+      }),
+    });
+    assert.equal(kes.status, 202);
+    const kb = await kes.json();
+    assert.equal(kb.payWith.currency, "KES");
+    assert.equal(kb.payWith.amountLocal, 3235); // 25 × 129.4
+    assert.equal(kb.payWith.rate, 129.4);
+
+    const plain = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-pw-usdg" },
+      body: JSON.stringify({
+        amountUsdg: 25,
+        recipient: "0x2222222222222222222222222222222222222222",
+        addressAgeDays: 800,
+        priorTxCount: 42,
+      }),
+    });
+    assert.equal(plain.status, 202);
+    assert.equal((await plain.json()).payWith, undefined, "USDG is the default — no field invented");
+  });
+
+  it("unknown payWith → 400 BEFORE the payment gate (no burnable request)", async () => {
+    // deliberately NO payment header: validation must fire before the 402
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        amountUsdg: 25,
+        recipient: "0x2222222222222222222222222222222222222222",
+        payWith: "EUR",
+      }),
+    });
+    assert.equal(r.status, 400);
+    const body = await r.json();
+    assert.match(body.error, /payWith/);
+  });
+
   // ── Receipts, ledger, memo verify ────────────────────────────
 
   let createdId = "";

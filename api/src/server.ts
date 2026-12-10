@@ -14,7 +14,7 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { getQuotes, getQuotesAsync } from "../../engine/src/router.ts";
+import { getQuotes, getQuotesAsync, USDG_TO_NGN, FX } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
 import { detectRecipient, RECIPIENT_HINT, type Recipient } from "../../engine/src/recipients.ts";
 import { failClosed } from "../../engine/src/guard.ts";
@@ -154,12 +154,20 @@ async function handle(
           : payoutRaw === "airtime"
             ? ("airtime" as const)
             : ("phone" as const);
+    // Airtime currency follows the SIM: pass the recipient (air:+234… → NGN,
+    // air:+254… → KES) and the leg is priced in that currency. Without a
+    // recipient the quote defaults to KES (the corridor's destination SIM).
+    let airtimeCurrency: "KES" | "NGN" | undefined;
+    if (payout === "airtime") {
+      const rec = detectRecipient(url.searchParams.get("recipient") ?? "");
+      if (rec?.type === "airtime") airtimeCurrency = rec.currency;
+    }
     try {
       if (QUOTE_RPC) {
         // Live gas evidence — a dead RPC must refuse (fail closed), not
         // silently return numbers that look like chain reads.
         const guard = await failClosed("quote gas evidence", () =>
-          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC), payout }),
+          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC), payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) }),
         );
         if (!guard.ok || !guard.value) {
           return json(res, 503, {
@@ -171,7 +179,7 @@ async function handle(
         }
         return json(res, 200, guard.value);
       }
-      return json(res, 200, getQuotes(corridor, amount, { payout }));
+      return json(res, 200, getQuotes(corridor, amount, { payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) }));
     } catch (err) {
       return json(res, 400, { error: (err as Error).message });
     }
@@ -275,7 +283,7 @@ async function handle(
 
     // Validate BEFORE charging — a malformed or unroutable request must
     // never burn a payment (and must never throw: the handler is crash-proof).
-    const { corridor = "NGN_KES", amountUsdg, recipient } = body ?? {};
+    const { corridor = "NGN_KES", amountUsdg, recipient, payWith } = body ?? {};
     if (!amountUsdg || !recipient) {
       return json(res, 400, { error: "amountUsdg and recipient are required" });
     }
@@ -291,13 +299,43 @@ async function handle(
       return json(res, 400, { error: "invalid_recipient", hint: RECIPIENT_HINT });
     }
 
+    // Pay-with: modelled in-leg — the payer funds in NGN or KES and USDG
+    // settles under the hood at the reference rate (real on-ramps land
+    // post-submit). The x402 fee always stays USDG. Invalid values are
+    // rejected BEFORE any payment is taken.
+    const payCur = payWith === undefined || payWith === null ? "USDG" : String(payWith);
+    if (payCur !== "USDG" && payCur !== "NGN" && payCur !== "KES") {
+      return json(res, 400, { error: "payWith must be 'USDG', 'NGN' or 'KES'" });
+    }
+
     let best;
     try {
-      best = getQuotes(corridor, amountNum, { payout: rec.type }).routes[0];
+      best = getQuotes(corridor, amountNum, {
+        payout: rec.type,
+        // airtime currency follows the SIM: air:+234 prices in NGN, air:+254 in KES
+        ...(rec.type === "airtime" ? { airtimeCurrency: rec.currency } : {}),
+      }).routes[0];
     } catch (err) {
       // e.g. "No route has liquidity for X" — a client error, not a crash
       return json(res, 400, { error: (err as Error).message });
     }
+
+    // Modelled pay-with record — honest about what is happening: the local
+    // amount is a reference-rate conversion, USDG is what actually settles.
+    const payWithInfo =
+      payCur === "USDG"
+        ? undefined
+        : {
+            currency: payCur as "NGN" | "KES",
+            amountLocal:
+              Math.round(amountNum * (payCur === "NGN" ? USDG_TO_NGN : FX[corridor]) * 100) / 100,
+            rate: payCur === "NGN" ? USDG_TO_NGN : FX[corridor],
+            modelled: true as const,
+            note:
+              payCur === "NGN"
+                ? "modelled NGN on-ramp — USDG settles under the hood (reference rate, modelled for demo)"
+                : "modelled KES on-ramp — USDG settles under the hood (reference rate, modelled for demo)",
+          };
 
     // Payment gate: x402 — if no valid payment presented, ask for it.
     const paymentHeader = req.headers["x-payment-signature"];
@@ -430,10 +468,12 @@ async function handle(
       recipient: recValue(rec),
       recipientType: rec.type,
       amountUsdg: amountNum,
-      // the exit leg's recipient currency: NGN on the naira off-ramp, KES otherwise
-      ...(rec.type === "naira"
+      // the exit leg's recipient currency: NGN on the naira off-ramp and on
+      // NGN airtime (air:+234), KES otherwise
+      ...(rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
         ? { amountOutNgn: best.amountOutMinor }
         : { amountOutKes: best.amountOutMinor }),
+      ...(payWithInfo ? { payWith: payWithInfo } : {}),
       createdAt: Date.now(),
     });
 
@@ -456,6 +496,9 @@ async function handle(
       risk: { verdict: risk.verdict, riskScore: risk.riskScore, reasons: risk.reasons },
       evidenceSource: risk.evidenceSource ?? "client-supplied",
       status,
+      // only recorded when the payer picked NGN/KES (modelled in-leg) —
+      // default USDG receipts stay byte-identical to the ones already signed
+      ...(payWithInfo ? { payWith: payWithInfo } : {}),
       createdAt: Date.now(),
     };
     const memoHash = receiptHash(receipt);
@@ -476,8 +519,17 @@ async function handle(
           : rec.type === "naira"
             ? "NGN bank payout (USDG-hub off-ramp)"
             : rec.type === "airtime"
-              ? "Airtime top-up (USDG-hub spoke)"
+              ? rec.currency === "NGN"
+                ? "Airtime top-up (NGN) — USDG-hub spoke, air:+234"
+                : "Airtime top-up (USDG-hub spoke)"
               : "on-chain USDG",
+      ...(payWithInfo ? { payWith: payWithInfo } : {}),
+      // exit-leg amount in the recipient's currency — without it the first
+      // tape render can't tell NGN airtime from KES (status refresh fixes
+      // it a beat later, but the receipt should be right the first time)
+      ...(rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
+        ? { amountOutNgn: best.amountOutMinor }
+        : { amountOutKes: best.amountOutMinor }),
       route: best,
       risk,
       evidenceSource: receipt.evidenceSource,
@@ -672,15 +724,35 @@ async function handle(
           message: "Payout refused: AirtimeLine credentials are not configured",
         });
       }
-      if (!t.amountOutKes || t.amountOutKes < 10) {
-        return json(res, 409, { error: "transfer has no KES airtime amount to top up" });
+      // Currency follows the SIM: air:+234 tops up in NGN (min 50),
+      // air:+254 in KES (min 10) — the amount must match the leg that
+      // was quoted, never a guess.
+      const ngAirtime = arec.currency === "NGN";
+      const amountLocal = ngAirtime ? t.amountOutNgn : t.amountOutKes;
+      const minLocal = ngAirtime ? 50 : 10;
+      if (!amountLocal || amountLocal < minLocal) {
+        return json(res, 409, {
+          error: ngAirtime
+            ? "transfer has no NGN airtime amount to top up"
+            : "transfer has no KES airtime amount to top up",
+        });
       }
       try {
-        const ack = await airtimePayout(acfg, {
-          msisdn: arec.msisdn,
-          amountKes: Math.round(t.amountOutKes),
-          reference: `PesaRoute ${id}`,
-        });
+        const ack = await airtimePayout(
+          acfg,
+          ngAirtime
+            ? {
+                msisdn: arec.msisdn,
+                amountNgn: Math.round(amountLocal),
+                currency: "NGN",
+                reference: `PesaRoute ${id}`,
+              }
+            : {
+                msisdn: arec.msisdn,
+                amountKes: Math.round(amountLocal),
+                reference: `PesaRoute ${id}`,
+              },
+        );
         putTransfer({
           ...t,
           status: "PAYOUT_SUBMITTED",
@@ -853,7 +925,12 @@ async function handle(
       ...(cb.reference ? { reference: cb.reference } : {}),
       ...(cb.amountNgn !== undefined ? { amountNgn: cb.amountNgn } : {}),
     });
-    const entry = [...transfers.values()].find((t) => t.naira?.traceId === cb.traceId);
+    // Correlate to the transfer AWAITING this outcome: a rail that restarts
+    // can reuse trace IDs, so a stale settled transfer holding the same ID
+    // must never swallow a fresh result. Falls back to the first match so a
+    // replayed callback still finds its already-settled transfer.
+    const nMatches = [...transfers.values()].filter((t) => t.naira?.traceId === cb.traceId);
+    const entry = nMatches.find((t) => t.status === "PAYOUT_SUBMITTED") ?? nMatches[0];
     if (!entry) {
       // Uncorrelated callback (e.g. a diagnostic probe): surface the verdict
       // and log it — an uncorrelated payout outcome is an operational event.
@@ -916,8 +993,13 @@ async function handle(
       resultDesc: cb.status === "PAID" ? "airtime credit delivered to SIM" : (cb.failureReason ?? "top-up failed"),
       ...(cb.reference ? { reference: cb.reference } : {}),
       ...(cb.amountKes !== undefined ? { amountKes: cb.amountKes } : {}),
+      ...(cb.amountNgn !== undefined ? { amountNgn: cb.amountNgn } : {}),
     });
-    const entry = [...transfers.values()].find((t) => t.airtime?.traceId === cb.traceId);
+    // Correlate to the transfer AWAITING this outcome (see nairaline
+    // callback): a restarted rail reuses trace IDs, and a stale settled
+    // transfer must never swallow a fresh result.
+    const aMatches = [...transfers.values()].filter((t) => t.airtime?.traceId === cb.traceId);
+    const entry = aMatches.find((t) => t.status === "PAYOUT_SUBMITTED") ?? aMatches[0];
     if (!entry) {
       // Uncorrelated callback (e.g. a diagnostic probe): surface the verdict
       // and log it — an uncorrelated payout outcome is an operational event.

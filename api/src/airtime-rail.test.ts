@@ -181,6 +181,48 @@ describe("api airtime spoke (AirtimeLine mock rail)", () => {
     await stopAndRemove(apiProc, db);
   });
 
+  // Must run FIRST: it depends on the fresh mock counter (ATL-MOCK-1) and
+  // restarts the rail once, which resets the counter for every test below.
+  it("a restarted rail reusing a trace ID can't let a settled transfer swallow the fresh result", async () => {
+    // 1. first top-up after boot → ATL-MOCK-1, delivered and settled
+    const a = await createTransfer(apiBase, "air:+254712345678");
+    const pa = await (await fetch(`${apiBase}/v1/transfers/${a}/payout`, { method: "POST" })).json();
+    assert.equal(pa.airtime.traceId, "ATL-MOCK-1", "fresh mock counter starts at 1");
+    await fetch(`${apiBase}/api/airtime/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ traceId: "ATL-MOCK-1", status: "PAID" }),
+    });
+    assert.equal((await getTransfer(apiBase, a)).status, "PAID");
+
+    // 2. the rail restarts — counter resets, the SAME trace ID is issued again
+    mockProc.kill();
+    await new Promise((r) => setTimeout(r, 300)); // let port 3143 free up
+    const { spawn } = await import("node:child_process");
+    mockProc = spawn("node", ["src/mocks/airtime.ts", "3143"], {
+      cwd: API_CWD(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await waitUp(`${MOCK_BASE}/v1/airtime`);
+
+    const b = await createTransfer(apiBase, "air:+254712345678");
+    const pb = await (await fetch(`${apiBase}/v1/transfers/${b}/payout`, { method: "POST" })).json();
+    assert.equal(pb.airtime.traceId, "ATL-MOCK-1", "the restarted rail reuses the ID");
+
+    // 3. the callback must correlate to the transfer AWAITING the outcome —
+    //    not to the stale settled one holding the same trace ID
+    const cb = await (
+      await fetch(`${apiBase}/api/airtime/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ traceId: "ATL-MOCK-1", status: "PAID" }),
+      })
+    ).json();
+    assert.equal(cb.transfer_id, b, "the fresh result belongs to the transfer awaiting it");
+    assert.equal((await getTransfer(apiBase, b)).status, "PAID");
+    assert.equal((await getTransfer(apiBase, a)).status, "PAID", "the settled transfer stays settled");
+  });
+
   it("create with air: recipient → 202, airtime type, KES amount stored", async () => {
     const r = await fetch(`${apiBase}/v1/transfers`, {
       method: "POST",
@@ -339,5 +381,117 @@ describe("api airtime spoke (AirtimeLine mock rail)", () => {
     const paid = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
     assert.equal(paid.status, 200, "after one human signature the rail opens");
     assert.match((await paid.json()).airtime.traceId, /^ATL-MOCK-\d+$/);
+  });
+
+  // ── NGN airtime (air:+234 — send airtime home) ─────────────────
+
+  it("quote prices air:+234 airtime in NGN (currency follows the SIM)", async () => {
+    const r = await fetch(
+      `${apiBase}/v1/quote?corridor=NGN_KES&amount=25&payout=airtime&recipient=${encodeURIComponent("air:+2348031234567")}`,
+    );
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.payout, "airtime");
+    // 25 USDG ≈ 41k NGN at the home rate — the KES rate would be ≈ 3.2k
+    assert.ok(b.routes[0].amountOutMinor > 30_000, "route must pay out NGN, not KES");
+    assert.match(b.routes[0].label, /Airtime top-up \(NGN\)/);
+    assert.equal(b.evidence.fx.usdgToNgn, 1650, "the NGN rate is stated as evidence");
+  });
+
+  it("create with air:+234 → 202, NGN amount stored (not KES)", async () => {
+    const r = await fetch(`${apiBase}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": `nonce-${randomUUID()}` },
+      body: JSON.stringify({ amountUsdg: 25, recipient: "air:+2348031234567", phoneAgeDays: 800 }),
+    });
+    assert.equal(r.status, 202);
+    const b = await r.json();
+    assert.equal(b.recipientType, "airtime");
+    assert.equal(b.recipient, "air:+2348031234567", "raw prefix is the exit selector — stored verbatim");
+    assert.match(b.payout, /Airtime top-up \(NGN\)/);
+    assert.ok(b.route.amountOutMinor > 30_000, "route pays out NGN of airtime, not KES");
+
+    const t = await getTransfer(apiBase, b.transfer_id);
+    assert.equal(t.status, "QUEUED");
+    assert.equal(t.amountOutNgn, b.route.amountOutMinor, "NGN leg recorded on the transfer");
+    assert.equal(t.amountOutKes, undefined, "no KES field on an NGN airtime exit");
+  });
+
+  it("assess handles an NGN airtime recipient with SIM signals, never chain", async () => {
+    const r = await fetch(`${apiBase}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "air:+2348031234567", amountUsdg: 25, velocity24h: 0 }),
+    });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.recipientType, "airtime");
+    assert.equal(b.verdict, "PASS");
+    assert.notEqual(b.evidenceSource, "chain", "an MSISDN has no chain — never claim one");
+  });
+
+  it("NGN payout → PAYOUT_SUBMITTED (the rail only accepts an NGN body for +234)", async () => {
+    const id = await createTransfer(apiBase, "air:+2348031234567", { amountUsdg: 25 });
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    // If the API had sent amountKes for this +234 SIM the mock's NGN branch
+    // would never run → 422 → 503. A 200 here proves amountNgn + currency went out.
+    assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+    const b = await r.json();
+    assert.equal(b.status, "PAYOUT_SUBMITTED");
+    assert.match(b.airtime.traceId, /^ATL-MOCK-\d+$/);
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAYOUT_SUBMITTED");
+    assert.ok(t.amountOutNgn >= 50, "the NGN amount survives for the payout");
+    assert.equal(t.mpesa, undefined, "the M-PESA trail stays untouched");
+  });
+
+  it("NGN callback PAID → PAID (amountNgn echoed, replay idempotent)", async () => {
+    const id = await createTransfer(apiBase, "air:+2348031234567", { amountUsdg: 25 });
+    const payout = await (await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" })).json();
+    const post = () =>
+      fetch(`${apiBase}/api/airtime/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          traceId: payout.airtime.traceId,
+          status: "PAID",
+          reference: `ATLREF-${payout.airtime.traceId}`,
+          amountNgn: 41_250,
+        }),
+      });
+    assert.equal((await post()).status, 200);
+    assert.equal((await (await post()).json()).status, "PAID", "replay must stay PAID");
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAID");
+    assert.match(t.airtime.resultDesc, /delivered/);
+  });
+
+  it("rail-level refusal on a NGN msisdn → 503 fail-closed, stays QUEUED", async () => {
+    // the mock refuses +2347000000000 with { status: "rejected" } — same
+    // fail-closed contract as the KES side
+    const id = await createTransfer(apiBase, "air:+2347000000000", { amountUsdg: 25 });
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 503);
+    const b = await r.json();
+    assert.equal(b.failClosed, true);
+    assert.match(b.reason, /not reachable|INVALID_MSISDN|refused/);
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "QUEUED", "a refused top-up must not be marked submitted");
+    assert.equal(t.airtime, undefined);
+  });
+
+  it("malformed NGN airtime target is rejected before payment (400)", async () => {
+    const r = await fetch(`${apiBase}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": `nonce-${randomUUID()}` },
+      body: JSON.stringify({ amountUsdg: 25, recipient: "air:+234123" }),
+    });
+    assert.equal(r.status, 400);
+    const b = await r.json();
+    assert.equal(b.error, "invalid_recipient");
+    assert.match(b.hint, /air:\+234/);
   });
 });

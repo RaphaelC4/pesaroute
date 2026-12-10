@@ -22,6 +22,18 @@ export interface TransferReceipt {
   risk: { verdict: string; riskScore: number; reasons: string[] };
   evidenceSource: "chain" | "client-supplied";
   status: string;
+  /**
+   * Modelled pay-with — present only when the payer funded in NGN/KES
+   * (USDG settles under the hood at the reference rate). Default-USDG
+   * receipts carry no such field, so their digests are unchanged.
+   */
+  payWith?: {
+    currency: "NGN" | "KES";
+    amountLocal: number;
+    rate: number;
+    modelled: true;
+    note: string;
+  };
   createdAt: number;
 }
 

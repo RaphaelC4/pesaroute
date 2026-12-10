@@ -255,6 +255,17 @@
   .hashform input:focus{border-color:var(--amber)}
   .hint{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin-top:8px;line-height:1.6}
 
+  /* pay-with selector — modelled in-leg: NGN/KES → USDG settles under the hood */
+  .paywith{margin-top:11px}
+  .pw-lab{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);display:block;margin-bottom:6px}
+  .pw-opts{display:flex;gap:7px;flex-wrap:wrap}
+  .pw-opts button{
+    font-family:var(--mono);font-size:11px;padding:6px 12px;border-radius:16px;
+    border:1px solid var(--line);color:var(--muted);background:var(--panel);cursor:pointer;
+  }
+  .pw-opts button:hover:not(:disabled){color:var(--amber);border-color:rgba(240,180,41,.5)}
+  .pw-opts button.on{color:var(--amber);border-color:rgba(240,180,41,.65);background:rgba(240,180,41,.09)}
+
   /* composer */
   .composer{border-top:1px solid var(--line);background:rgba(13,16,21,.7);padding:12px 18px 16px}
   .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:11px}
@@ -445,7 +456,7 @@
   <aside class="rail" id="rail" aria-label="Wallet">
     <div class="rate-card" title="Corridor reference rate from the quote engine — evidence shown with its source">
       <div class="rc-label">1 USDG buys</div>
-      <div class="rc-big"><span id="rateBig">&mdash;</span><span class="rc-cur">KES</span></div>
+      <div class="rc-big"><span id="rateBig">&mdash;</span><span class="rc-cur" id="rateCur">NGN</span></div>
       <div class="rc-sub" id="rateSub">loading corridor rate&hellip;</div>
       <div class="rc-src" id="rateSrc"></div>
     </div>
@@ -478,7 +489,7 @@
       <div class="chips" id="chips"></div>
       <form class="inputs" id="composer" autocomplete="off">
         <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
-        <input id="recipient" type="text" placeholder="recipient: +2547… · 0x… · ng:0123456789:033 · air:+2547…" aria-label="Recipient">
+        <input id="recipient" type="text" placeholder="recipient: +2547… · 0x… · ng:0123456789:033 · air:+2547…/air:+2348…" aria-label="Recipient">
         <button type="submit" id="sendBtn">SEND &rarr;</button>
       </form>
       <div class="composer-note">exit: <b id="exitPick">phone or wallet</b> &middot; nothing moves until you check the details and approve once</div>
@@ -515,6 +526,11 @@ const verifyOut = $("verifyOut");
 let busy = false;
 /** Current transfer — drives the receipt tape + actions. */
 let current = null;
+/** Currency of the last quote's exit leg (fresh-quote tape previews). */
+let quoteOutCur = "KES";
+/** FX evidence of the last quote — the pay-with selector shows modelled
+ *  NGN/KES equivalents from THIS number, never a hardcoded rate. */
+let lastFx = null;
 
 /** Plain-language status — every state a human should be able to read at a glance. */
 const STATUS_TEXT = {
@@ -628,7 +644,11 @@ const CHIPS = [
     spec: { amountUsdg: 200, recipient: "ng:0123456789:033" },
   },
   {
-    label: "$50 · USDG → Airtime",
+    label: "$25 · USDG → Airtime NGN",
+    spec: { amountUsdg: 25, recipient: "air:+2348031234567", phoneAgeDays: 800 },
+  },
+  {
+    label: "$50 · USDG → Airtime KES",
     spec: { amountUsdg: 50, recipient: "air:+254712345678", phoneAgeDays: 800 },
   },
 ];
@@ -650,7 +670,9 @@ function updateExitPick() {
     t === "naira"
       ? "Naira bank (NGN)"
       : t === "airtime"
-        ? "Airtime top-up (KES)"
+        ? /^air:\+234/.test(r)
+          ? "Airtime top-up (NGN)"
+          : "Airtime top-up (KES)"
         : t === "wallet"
           ? "on-chain USDG"
           : "M-PESA (KES)";
@@ -692,7 +714,9 @@ async function runFlow(spec) {
     const payout = recipientTypeOf(spec.recipient);
 
     // 1 ── quote: cheapest route, with gas evidence
-    const qp = `/v1/quote?corridor=NGN_KES&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}`;
+    // recipient rides along so the server prices airtime in the SIM's
+    // currency (air:+234 → NGN, air:+254 → KES)
+    const qp = `/v1/quote?corridor=NGN_KES&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}&recipient=${encodeURIComponent(spec.recipient)}`;
     const q = await api(qp);
     if (q.net) { tool("GET", qp, 0, q.ms, "network unreachable"); say("err", "API unreachable — is `npm run dev:api` running on :3000?"); return; }
     if (q.status !== 200) {
@@ -705,8 +729,12 @@ async function runFlow(spec) {
     const route = (q.body.routes || [])[0];
     tool("GET", qp, 200, q.ms, `cheapest of ${q.body.routes.length} route(s) · gas evidence: ${q.body.evidenceSource || "static"}`);
     if (!route) { say("err", "Router returned no routes."); return; }
+    // currency of the exit leg: naira exit and NGN airtime pay out naira —
+    // the currency follows the SIM on airtime
+    const outCur = payout === "naira" || (payout === "airtime" && /^air:\+234/.test(spec.recipient)) ? "NGN" : "KES";
+    quoteOutCur = outCur;
+    lastFx = (q.body && q.body.evidence && q.body.evidence.fx) || null;
     renderRoute(route);
-    const outCur = payout === "naira" ? "NGN" : "KES";
     say("bot",
       `Route locked: **${route.label}** — ${route.totalCostUsdg} USDG all-in, ` +
       `~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.`);
@@ -768,12 +796,15 @@ async function execute(spec, paymentHeader, route) {
     say("bot",
       `Transfer **created** (\`${current.status}\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` ` +
       "— anchored to the ledger, verifiable on the tape. " +
+      (r.body.payWith
+        ? `Funded **${r.body.payWith.currency === "NGN" ? "₦" : ""}${r.body.payWith.amountLocal} ${r.body.payWith.currency}** (modelled on-ramp) — ${r.body.payWith.note}. `
+        : "") +
       (r.body.recipientType === "phone"
         ? "Next: the M-PESA payout is one click away."
         : r.body.recipientType === "naira"
           ? "Next: the **Naira off-ramp** payout is one click away (USDG → NGN)."
           : r.body.recipientType === "airtime"
-            ? "Next: the **airtime top-up** payout is one click away (USDG → prepaid credit)."
+            ? `Next: the **airtime top-up** payout is one click away (USDG → prepaid credit${/^air:\+234/.test(String(r.body.recipient || "")) ? ", NGN-denominated" : ", KES-denominated"}).`
             : "Next: this exit settles **on-chain USDG** through the escrow."));
     return;
   }
@@ -810,8 +841,22 @@ async function execute(spec, paymentHeader, route) {
 }
 
 /* ── x402 payment card ────────────────────────────────────── */
+/** Modelled pay-with — thread the payer's choice into the retry payload.
+ *  USDG stays the default (no field → server charges USDG as always). */
+function withPayWith(spec, payCur) {
+  return payCur === "USDG" ? spec : { ...spec, payWith: payCur };
+}
 function render402(spec, acc, x, route) {
   goStale(); // only the newest payment card may be acted on
+  const amt = Number(spec.amountUsdg) || 0;
+  const fx = lastFx || {};
+  const ngnRate = Number(fx.usdgToNgn) || null;
+  const kesRate = Number(fx.usdgToKes) || null;
+  const ngn = ngnRate ? Math.round(amt * ngnRate) : null;
+  const kes = kesRate ? Math.round(amt * kesRate) : null;
+  let payCur = "USDG";
+  const local = (cur) =>
+    cur === "NGN" ? `₦${(ngn || 0).toLocaleString("en-US")} NGN` : `${(kes || 0).toLocaleString("en-US")} KES`;
   const el = card(`
     <h4><span class="dot" style="background:var(--amber)"></span>x402 payment required</h4>
     <dl class="kv">
@@ -821,6 +866,16 @@ function render402(spec, acc, x, route) {
       <dt>network</dt><dd>${esc(acc.network || "—")}</dd>
       <dt>resource</dt><dd>${esc(acc.resource || "/v1/transfers")}</dd>
     </dl>
+    ${(ngn != null || kes != null) ? `
+    <div class="paywith">
+      <span class="pw-lab">pay with</span>
+      <div class="pw-opts" id="pwOpts">
+        <button type="button" data-cur="USDG" class="on">${amt} USDG</button>
+        ${ngn != null ? `<button type="button" data-cur="NGN">₦${ngn.toLocaleString("en-US")} NGN</button>` : ""}
+        ${kes != null ? `<button type="button" data-cur="KES">${kes.toLocaleString("en-US")} KES</button>` : ""}
+      </div>
+      <div class="hint" id="pwHint">settles in USDG — the pivot asset</div>
+    </div>` : ""}
     <div class="btnrow">
       <button class="primary" id="payDemo">pay 0.5 USDG · demo nonce</button>
       <span class="hint" style="margin:0">or paste a real payment tx hash &rarr;</span>
@@ -832,10 +887,27 @@ function render402(spec, acc, x, route) {
     <div class="hint">the server does not trust the header — with <b>PAY_RPC</b> set it re-reads the
     tx receipt on-chain (token, treasury, amount, single-use). Demo nonce works in local mode only.</div>
   `);
+  const hint = el.querySelector("#pwHint");
+  el.querySelectorAll("#pwOpts button").forEach((b) => {
+    b.onclick = () => {
+      el.querySelectorAll("#pwOpts button").forEach((o) => o.classList.remove("on"));
+      b.classList.add("on");
+      payCur = b.dataset.cur;
+      if (hint) {
+        hint.innerHTML = payCur === "USDG"
+          ? "settles in USDG — the pivot asset"
+          : `<b>modelled ${esc(payCur)} on-ramp</b> — ${esc(local(payCur))} converts to ${amt} USDG at ` +
+            `1 USDG = ${payCur === "NGN" ? ngnRate.toLocaleString("en-US") + " NGN" : kesRate.toFixed(2) + " KES"} ` +
+            `(reference rate, modelled for demo). USDG settles under the hood · x402 fee stays USDG.`;
+      }
+    };
+  });
+  const fundedNote = () =>
+    payCur === "USDG" ? "" : ` · funded with ${local(payCur)} (modelled)`;
   el.querySelector("#payDemo").onclick = () => {
     const nonce = "demo-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-    say("me", "pay 0.5 USDG (demo nonce)");
-    execute(spec, nonce, route);
+    say("me", `pay 0.5 USDG (demo nonce)${fundedNote()}`);
+    execute(withPayWith(spec, payCur), nonce, route);
   };
   el.querySelector("#payHashBtn").onclick = () => {
     const h = el.querySelector("#payHash").value.trim();
@@ -843,8 +915,8 @@ function render402(spec, acc, x, route) {
       say("err", "Malformed payment tx hash — expected `0x` + 64 hex chars. The server would 402 this too.");
       return;
     }
-    say("me", `pay 0.5 USDG · tx ${h.slice(0, 12)}…`);
-    execute(spec, h, route);
+    say("me", `pay 0.5 USDG · tx ${h.slice(0, 12)}…${fundedNote()}`);
+    execute(withPayWith(spec, payCur), h, route);
   };
   scrollDown();
 }
@@ -881,10 +953,18 @@ function kesOf(route, t) {
   return v == null ? "—" : v;
 }
 
-/** Currency of the exit leg: NGN on the naira off-ramp, KES otherwise. */
+/** Currency of the exit leg: NGN on the naira off-ramp and NGN airtime
+ *  (air:+234), KES otherwise. Fresh quotes fall back to the last quote's
+ *  currency — the route path only says "airtime", not which currency. */
 function outCurrency(route, t) {
   const last = route && route.path && route.path[route.path.length - 1];
-  if (last === "ngn" || (t && t.recipientType === "naira")) return "NGN";
+  if (t) {
+    if (t.recipientType === "naira") return "NGN";
+    if (t.recipientType === "airtime") return t.amountOutNgn ? "NGN" : "KES";
+    return "KES"; // phone / wallet exits are corridor (KES) exits
+  }
+  if (last === "ngn") return "NGN";
+  if (last === "airtime") return quoteOutCur;
   return "KES";
 }
 
@@ -943,6 +1023,9 @@ function fillTapeSections({ route, risk, preview }) {
       <div class="t-grid">
         <span class="k">id</span><span class="v">${esc(t.transfer_id || t.id)}</span>
         <span class="k">amount</span><span class="v">${esc(t.amountUsdg)} USDG</span>
+        ${t.payWith
+          ? `<span class="k">paid with</span><span class="v">${t.payWith.currency === "NGN" ? "₦" : ""}${esc(t.payWith.amountLocal)} ${esc(t.payWith.currency)} · modelled</span>`
+          : ""}
         <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
         <span class="k">rail</span><span class="v">${railLabel(t.recipientType)}</span>
         <span class="k">status</span><span class="v"><span class="pill ${esc(t.status)}">${esc(t.status)}</span></span>
@@ -1251,7 +1334,10 @@ async function doCallback() {
           traceId: cid,
           status: "PAID",
           reference: (current.airtime && current.airtime.reference) || `PesaRoute ${current.transfer_id || current.id}`,
-          amountKes: current.amountOutKes,
+          // the callback echoes the amount in the currency that was topped up
+          ...(current.amountOutNgn
+            ? { amountNgn: current.amountOutNgn }
+            : { amountKes: current.amountOutKes }),
         }
       : naira
         ? {
@@ -1319,12 +1405,19 @@ async function doVerify() {
 
 /* ═══ wallet rail ═══════════════════════════════════════════ */
 
-/** Corridor rate card — real quote evidence, source shown with the number. */
+/** Corridor rate card — real quote evidence, source shown with the number.
+ *  NGN leads: naira is the home currency of the hub, KES rides as secondary. */
 async function loadRate() {
   const r = await api("/v1/quote?corridor=NGN_KES&amount=1");
   const fx = r.status === 200 && r.body && r.body.evidence && r.body.evidence.fx;
-  if (fx) {
+  if (fx && fx.usdgToNgn) {
+    $("rateBig").textContent = Number(fx.usdgToNgn).toLocaleString("en-US");
+    $("rateCur").textContent = "NGN";
+    $("rateSub").textContent = `USDG → NGN · naira home rate · KES ${Number(fx.usdgToKes).toFixed(2)} secondary`;
+    $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
+  } else if (fx) {
     $("rateBig").textContent = Number(fx.usdgToKes).toFixed(2);
+    $("rateCur").textContent = "KES";
     $("rateSub").textContent = "USDG → KES · naira → shilling";
     $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
   } else {
@@ -1491,6 +1584,9 @@ function saveReceiptImage() {
   }
   head("TRANSFER");
   text(`amount     ${t.amountUsdg} USDG`, 10.5, "#1a1c22");
+  if (t.payWith) {
+    text(`paid with  ${t.payWith.currency === "NGN" ? "₦" : ""}${t.payWith.amountLocal} ${t.payWith.currency} (modelled on-ramp)`, 10.5, "#1a1c22");
+  }
   text(`recipient  ${t.recipient}`, 10.5, "#1a1c22");
   text(`rail       ${railLabel(t.recipientType)}`, 10.5, "#1a1c22");
   const stColor = t.status === "PAID" ? "#0b7a4f" : t.status === "PAYOUT_FAILED" ? "#b3271c" : "#96700c";

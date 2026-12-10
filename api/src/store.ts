@@ -60,6 +60,19 @@ export interface Transfer {
     providerReference?: string;
     resultDesc?: string;
   };
+  /**
+   * Modelled pay-with (payer side): the sender funded in NGN or KES and
+   * USDG settled under the hood at the reference rate — recorded honestly
+   * (modelled: true) until a real on-ramp lands post-submit. Absent when
+   * the payer funded in USDG (the default).
+   */
+  payWith?: {
+    currency: "NGN" | "KES";
+    amountLocal: number;
+    rate: number;
+    modelled: true;
+    note: string;
+  };
 }
 
 /** DATA_DB overrides the location (tests point it at temp files). */

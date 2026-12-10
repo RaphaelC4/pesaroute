@@ -7,11 +7,18 @@
  *   "+254712345678" | "0712345678"  →  phone (M-PESA payout via operator)
  *   "0x90F79bf6…"                    →  wallet (on-chain payout)
  *   "ng:0123456789:033"              →  naira (NGN bank payout: NUBAN:bankcode)
- *   "air:+254712345678"              →  airtime (prepaid top-up for the SIM)
+ *   "air:+254712345678"              →  airtime KES (prepaid top-up for a KE SIM)
+ *   "air:+2348031234567"             →  airtime NGN (prepaid top-up for a NG SIM —
+ *                                       the "send airtime home" spoke; the credit
+ *                                       currency FOLLOWS THE SIM prefix)
  *
  * Phone numbers are normalised to E.164 and checked against the corridor's
  * destination country — a NG→KE transfer to a +234 number is a product
- * error, caught before any payment is taken.
+ * error, caught before any payment is taken. Airtime is the exception:
+ * `air:` tops up a SIM, and a Nigerian sender sending airtime BACK HOME
+ * targets a +234 SIM — so the airtime exit accepts the corridor's
+ * destination SIM (KES credit) or a Nigerian SIM (NGN credit), and the
+ * currency follows the prefix. Anything else still fails closed.
  *
  * Phones and airtime never get chain evidence (there is no chain for an
  * MSISDN — see risk.ts phone rules); wallets keep the real chain-read path;
@@ -47,6 +54,8 @@ export interface AirtimeRecipient {
   type: "airtime";
   /** Normalised E.164 — the SIM that receives the prepaid credit. */
   msisdn: string;
+  /** Prepaid credit currency — follows the SIM: +234 → NGN, +254 → KES. */
+  currency: "KES" | "NGN";
   raw: string;
 }
 
@@ -85,6 +94,26 @@ export function normalizeKePhone(raw: string): string | null {
 }
 
 /**
+ * Normalise a Nigerian phone number to E.164.
+ * Accepts: "+234 803 123 4567", "08031234567", "2348031234567".
+ * Returns null for anything that isn't an NG mobile number.
+ */
+export function normalizeNgPhone(raw: string): string | null {
+  const digits = raw.replace(/[^\d]/g, "");
+  let national = "";
+  if (digits.startsWith("234") && digits.length === 13) {
+    national = digits;
+  } else if (digits.startsWith("0") && digits.length === 11) {
+    national = "234" + digits.slice(1);
+  } else {
+    return null;
+  }
+  // Nigerian mobile: 234 70… / 80… / 90… + 9 digits (10 national digits)
+  if (!/^234[789]\d{9}$/.test(national)) return null;
+  return `+${national}`;
+}
+
+/**
  * Detect what the recipient is. Returns null when it's neither a valid
  * wallet, a valid naira account, a valid airtime target, nor a valid
  * destination-country phone number — callers must reject with a 400 before
@@ -99,12 +128,16 @@ export function detectRecipient(raw: string, corridor: Corridor = "NGN_KES"): Re
 
   const airtime = s.match(AIRTIME_RE);
   if (airtime) {
-    // the inner number must still be a valid destination-country SIM —
-    // "air:" is a prefix, never a bypass for corridor validation
-    const msisdn = normalizeKePhone(airtime[1]);
-    if (msisdn && msisdn.startsWith(DEST_DIAL[corridor])) {
-      return { type: "airtime", msisdn, raw: s };
+    // "air:" is a prefix, never a bypass: the inner number must be a real
+    // SIM — the corridor's destination SIM (KES credit) or a Nigerian SIM
+    // (NGN credit, the send-airtime-home spoke). Currency follows the SIM.
+    const inner = airtime[1];
+    const ke = normalizeKePhone(inner);
+    if (ke && ke.startsWith(DEST_DIAL[corridor])) {
+      return { type: "airtime", msisdn: ke, currency: "KES", raw: s };
     }
+    const ng = normalizeNgPhone(inner);
+    if (ng) return { type: "airtime", msisdn: ng, currency: "NGN", raw: s };
     return null;
   }
 
@@ -118,4 +151,5 @@ export function detectRecipient(raw: string, corridor: Corridor = "NGN_KES"): Re
 /** Human-readable hint used in 400 responses. */
 export const RECIPIENT_HINT =
   "recipient must be a wallet (0x…), a Kenyan phone number (+2547… / 07…), " +
-  "a naira account (ng:0123456789:033), or an airtime top-up (air:+254712345678)";
+  "a naira account (ng:0123456789:033), or an airtime top-up " +
+  "(air:+254712345678 in KES, air:+2348031234567 in NGN)";

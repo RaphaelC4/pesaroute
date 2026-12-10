@@ -72,11 +72,18 @@ export class AirtimeError extends Error {
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 // ── Top-up request ──────────────────────────────────────────────
+/** Prepaid credit currency — follows the SIM: +254 → KES, +234 → NGN. */
+export type AirtimeCurrency = "KES" | "NGN";
+
 export interface AirtimePayout {
-  /** Normalised E.164, e.g. "+254712345678" — the SIM receiving credit. */
+  /** Normalised E.164 — the SIM receiving credit (+2547… or +2348…). */
   msisdn: string;
   /** Whole KES of prepaid credit (top-ups are integer shillings; min 10). */
-  amountKes: number;
+  amountKes?: number;
+  /** Whole NGN of prepaid credit (integer naira; min 50) — air:+234 targets. */
+  amountNgn?: number;
+  /** Defaults from the msisdn dial code: +234 → NGN, else KES. */
+  currency?: AirtimeCurrency;
   reference?: string;
 }
 
@@ -87,13 +94,37 @@ export interface AirtimeSubmitResult {
   status: "accepted";
 }
 
-/** Normalise + validate a top-up request. Throws AirtimeError on bad input. */
+/**
+ * Normalise + validate a top-up request. Throws AirtimeError on bad input.
+ * Currency follows the SIM (or an explicit override): a +234 msisdn must
+ * carry an NGN amount, a +254 msisdn a KES amount — never mixed.
+ */
 export function validateAirtime(p: AirtimePayout): {
   msisdn: string;
-  amountKes: number;
+  currency: AirtimeCurrency;
+  amountKes?: number;
+  amountNgn?: number;
   reference: string;
 } {
   const msisdn = String(p.msisdn ?? "").trim();
+  const currency: AirtimeCurrency =
+    p.currency ?? (msisdn.startsWith("+234") ? "NGN" : "KES");
+  const reference = String(p.reference ?? "").trim().slice(0, 64) || "PesaRoute top-up";
+
+  if (currency === "NGN") {
+    if (!/^\+234[789]\d{9}$/.test(msisdn)) {
+      throw new AirtimeError(
+        "Invalid msisdn — expected E.164 Nigerian mobile (+23480… / +23470… / +23490…)",
+        "config",
+      );
+    }
+    const amountNgn = Math.round(Number(p.amountNgn));
+    if (!Number.isFinite(amountNgn) || amountNgn < 50) {
+      throw new AirtimeError("Amount must be at least 50 NGN of airtime", "config");
+    }
+    return { msisdn, currency, amountNgn, reference };
+  }
+
   if (!/^\+254[17]\d{8}$/.test(msisdn)) {
     throw new AirtimeError(
       "Invalid msisdn — expected E.164 Kenyan mobile (+2547… / +2541…)",
@@ -104,8 +135,7 @@ export function validateAirtime(p: AirtimePayout): {
   if (!Number.isFinite(amountKes) || amountKes < 10) {
     throw new AirtimeError("Amount must be at least 10 KES of airtime", "config");
   }
-  const reference = String(p.reference ?? "").trim().slice(0, 64) || "PesaRoute top-up";
-  return { msisdn, amountKes, reference };
+  return { msisdn, currency, amountKes, reference };
 }
 
 /**
@@ -118,14 +148,15 @@ export async function airtimePayout(
   payment: AirtimePayout,
   fetchImpl: FetchLike = globalThis.fetch,
 ): Promise<AirtimeSubmitResult> {
-  const { msisdn, amountKes, reference } = validateAirtime(payment);
+  const { msisdn, currency, amountKes, amountNgn, reference } = validateAirtime(payment);
 
-  const body = {
-    msisdn,
-    amountKes,
-    reference,
-    callbackUrl: cfg.callbackUrl,
-  };
+  // Currency-specific body: KES top-ups keep the original shape; NGN
+  // top-ups carry amountNgn + an explicit currency so the rail can never
+  // mistake naira credit for shillings.
+  const body =
+    currency === "NGN"
+      ? { msisdn, amountNgn, currency: "NGN" as const, reference, callbackUrl: cfg.callbackUrl }
+      : { msisdn, amountKes, reference, callbackUrl: cfg.callbackUrl };
 
   let res: Response;
   try {
@@ -198,6 +229,7 @@ export interface AirtimeCallback {
   status: "PAID" | "FAILED";
   reference?: string;
   amountKes?: number;
+  amountNgn?: number;
   failureReason?: string;
 }
 
@@ -212,6 +244,7 @@ export function parseAirtimeCallback(raw: unknown): AirtimeCallback {
     status?: unknown;
     reference?: unknown;
     amountKes?: unknown;
+    amountNgn?: unknown;
     failureReason?: unknown;
   };
   const traceId = typeof r?.traceId === "string" ? r.traceId.trim() : "";
@@ -227,6 +260,7 @@ export function parseAirtimeCallback(raw: unknown): AirtimeCallback {
     status,
     ...(typeof r.reference === "string" && r.reference ? { reference: r.reference } : {}),
     ...(typeof r.amountKes === "number" ? { amountKes: r.amountKes } : {}),
+    ...(typeof r.amountNgn === "number" ? { amountNgn: r.amountNgn } : {}),
     ...(typeof r.failureReason === "string" && r.failureReason
       ? { failureReason: r.failureReason }
       : {}),

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { detectRecipient, normalizeKePhone, RECIPIENT_HINT } from "./recipients.ts";
+import { detectRecipient, normalizeKePhone, normalizeNgPhone, RECIPIENT_HINT } from "./recipients.ts";
 
 describe("detectRecipient — Opay-style: phone OR wallet", () => {
   // ── wallets ────────────────────────────────────────────────
@@ -91,6 +91,7 @@ describe("detectRecipient — airtime top-up exit", () => {
     assert.equal(r?.type, "airtime");
     if (r?.type === "airtime") {
       assert.equal(r.msisdn, "+254712345678");
+      assert.equal(r.currency, "KES", "a KE SIM tops up in shillings");
       assert.equal(r.raw, "air:+254712345678"); // stored raw — exit re-detection depends on it
     }
   });
@@ -101,12 +102,41 @@ describe("detectRecipient — airtime top-up exit", () => {
     if (r?.type === "airtime") assert.equal(r.msisdn, "+254712345678");
   });
 
-  it("air: is a prefix, never a bypass — inner number must pass corridor validation", () => {
-    assert.equal(detectRecipient("air:+2348031234567"), null); // Nigerian SIM
+  it("detects air:+234… as NGN airtime — the currency follows the SIM", () => {
+    const r = detectRecipient("air:+2348031234567");
+    assert.equal(r?.type, "airtime");
+    if (r?.type === "airtime") {
+      assert.equal(r.msisdn, "+2348031234567");
+      assert.equal(r.currency, "NGN", "a NG SIM tops up in naira — send airtime home");
+      assert.equal(r.raw, "air:+2348031234567");
+    }
+    // local formats behind the prefix work too
+    const local = detectRecipient("air:08031234567");
+    assert.equal(local?.type, "airtime");
+    if (local?.type === "airtime") {
+      assert.equal(local.msisdn, "+2348031234567");
+      assert.equal(local.currency, "NGN");
+    }
+  });
+
+  it("normalises Nigerian numbers to E.164 (or null)", () => {
+    assert.equal(normalizeNgPhone("08031234567"), "+2348031234567"); // local
+    assert.equal(normalizeNgPhone("2348031234567"), "+2348031234567"); // bare country
+    assert.equal(normalizeNgPhone("+234 803 123 4567"), "+2348031234567"); // spaced
+    assert.equal(normalizeNgPhone("07012345678"), "+2347012345678"); // 70X prefix
+    assert.equal(normalizeNgPhone("+2349061234567"), "+2349061234567"); // 90X prefix
+    assert.equal(normalizeNgPhone("+254712345678"), null); // Kenyan
+    assert.equal(normalizeNgPhone("080312345"), null); // too short
+    assert.equal(normalizeNgPhone("02341234567"), null); // not a mobile prefix
+  });
+
+  it("air: is a prefix, never a bypass — inner number must be a real SIM", () => {
     assert.equal(detectRecipient("air:+233241234567"), null); // Ghanaian SIM
     assert.equal(detectRecipient("air:garbage"), null);
     assert.equal(detectRecipient("air:12345"), null);
     assert.equal(detectRecipient("air:"), null);
+    assert.equal(detectRecipient("air:+234123"), null); // malformed NG
+    assert.equal(detectRecipient("air:+2342341234567"), null); // NG but not a mobile prefix
   });
 
   it("a bare phone stays a phone — airtime only via the prefix", () => {

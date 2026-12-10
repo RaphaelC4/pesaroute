@@ -59,8 +59,13 @@ is spokes.
 | USDG in (x402) → Shilling out (M-PESA) | ✅ built (phase 1) |
 | USDG in (x402) → USDG wallet out (on-chain) | ✅ built (phase 1) |
 | USDG in → **Naira** out (NGN off-ramp) | ✅ built (spoke #1 — mock rail, `ng:` recipient) |
-| USDG in → **airtime top-up** out | ✅ built (spoke #2 — mock rail, `air:` recipient) |
+| USDG in → **airtime top-up** out | ✅ built (spoke #2 — mock rail, `air:` recipient — KES for `+254`, **NGN for `+234`**) |
+| **Pay with NGN / KES / USDG** (modelled in-leg) | ✅ built — selector at the payment card, USDG settles under the hood, x402 fee stays USDG |
 | **Shilling in → Naira out** (reverse corridor) | 🔜 next — inbound KES rail (STK C2B) |
+
+**NGN leads the presentation:** naira is the home currency — the rate card
+shows `1 USDG = 1,650 NGN` first (KES secondary), every quote's evidence
+carries `usdgToNgn`, and quotes/receipts lead with NGN amounts.
 
 ## Phase 2 — the new spokes (spokes #1 and #2 done)
 
@@ -68,10 +73,16 @@ is spokes.
    adapter + mock rail, `ng:` recipient, quote leg, exit badge, callback →
    PAID. Behind the same `POST /v1/transfers/:id/payout`, same lifecycle.
 2. **Airtime top-up exit.** ✅ shipped: `air:` recipient (prefix, inner SIM
-   must pass corridor validation), AirtimeLine adapter + mock rail, KES-
-   denominated quote leg, SIM risk rules, callback → PAID. PMF story: the
-   recipient keeps more (float 0.03 vs 0.05).
-3. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
+   validated — `+254` tops up in KES, `+234` tops up in NGN, **currency
+   follows the SIM**), AirtimeLine adapter + mock rail, currency-aware quote
+   leg, SIM risk rules, callback → PAID. PMF story: the recipient keeps more
+   (float 0.03 vs 0.05). NGN airtime is the "send airtime home" headline.
+3. **Pay-with selector (NGN / KES / USDG).** ✅ shipped: at the x402 payment
+   card the payer picks the funding currency; the server records the modelled
+   conversion (reference rate, `modelled: true`) on the transfer **and inside
+   the signed receipt** — USDG settles under the hood, the x402 fee stays
+   USDG, honest labels everywhere. Real on-ramps land post-submit.
+4. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
    recipient gets Naira. This is what makes the deck's "corridor #2,
    architecture is corridor-agnostic" line *true* instead of a claim.
 
@@ -92,7 +103,7 @@ days — doubling integration surface against the *same* rail risks the Feb 28 d
 - ❌ Fully autonomous key-holding agent — agent proposes, **human signs**
 - ❌ KYC/compliance product — mention in deck, don't build
 - ❌ Multi-language UI — English is fine
-- ⏸️ Naira off-ramp, airtime top-up, reverse KES→NGN — *deferred, not cut: USDG hub vision above*
+- ⏸️ Reverse KES→NGN — *deferred, not cut: USDG hub vision above* (naira off-ramp + both airtime currencies now shipped)
 
 ## The 60-second stage demo
 

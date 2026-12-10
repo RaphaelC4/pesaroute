@@ -181,12 +181,15 @@ describe("router", () => {
     );
   });
 
-  it("phone and wallet quotes carry no usdgToNgn (spoke is opt-in)", () => {
-    assert.equal(getQuotes("NGN_KES", 200).evidence.fx.usdgToNgn, undefined);
-    assert.equal(
-      getQuotes("NGN_KES", 200, { payout: "wallet" }).evidence.fx.usdgToNgn,
-      undefined,
-    );
+  it("every quote carries the NGN home rate alongside KES (naira leads)", () => {
+    // NGN is the dominant currency of the hub — the home rate rides on
+    // phone / wallet / naira / airtime quotes alike, modelled + labelled.
+    for (const payout of ["phone", "wallet", "naira", "airtime"] as const) {
+      const fx = getQuotes("NGN_KES", 200, { payout }).evidence.fx;
+      assert.equal(fx.usdgToNgn, 1650, `${payout} quote must show the NGN rate`);
+      assert.equal(fx.usdgToKes, 129.4, `${payout} quote must show the corridor rate`);
+      assert.match(fx.source, /modelled/);
+    }
   });
 });
 
@@ -228,5 +231,32 @@ describe("router — airtime top-up exit", () => {
       gasCostUsdg(["robinhood", "mpesa"], 1),
       "airtime exits cost no gas",
     );
+  });
+
+  // ── NGN airtime (air:+234 — send airtime home) ───────────────
+
+  it("NGN airtime (air:+234) prices the leg in NGN with a NGN label", () => {
+    const q = getQuotes("NGN_KES", 200, { payout: "airtime", airtimeCurrency: "NGN" });
+    assert.equal(q.payout, "airtime");
+    for (const r of q.routes) {
+      assert.ok(r.path.includes("airtime"), `${r.id} must exit via airtime`);
+      assert.ok(r.label.includes("Airtime top-up (NGN)"), `${r.id} label`);
+      // NGN prepaid credit at the home rate: (200 − cost) × 1650 ≈ 327k —
+      // KES would be ≈ 25.6k, so the band proves the NGN rate was used
+      assert.ok(r.amountOutMinor > 100_000, `${r.id} must use the NGN rate`);
+      assert.ok(r.totalCostUsdg > 0, `${r.id}: airtime float applies`);
+    }
+    assert.equal(q.evidence.fx.usdgToNgn, 1650, "the NGN rate is stated as evidence");
+  });
+
+  it("NGN and KES airtime cost the same to send — only the credit currency differs", () => {
+    const kes = getQuotes("NGN_KES", 200, { payout: "airtime" });
+    const ngn = getQuotes("NGN_KES", 200, { payout: "airtime", airtimeCurrency: "NGN" });
+    for (const r of ngn.routes) {
+      const k = kes.routes.find((x) => x.id === r.id)!;
+      assert.equal(r.totalCostUsdg, k.totalCostUsdg, `${r.id}: same rail, same float`);
+      assert.ok(r.amountOutMinor > k.amountOutMinor * 10, `${r.id}: 1650 vs 129.4 rate`);
+      assert.equal(k.label.includes("(NGN)"), false, "KES label stays plain");
+    }
   });
 });

@@ -6,10 +6,14 @@
  *
  *   POST /v1/airtime   → X-Api-Key + X-Api-Secret required
  *
+ * Currency follows the msisdn: +254… tops up in KES (amountKes), +234…
+ * tops up in NGN (amountNgn) — the send-airtime-home spoke.
+ *
  * Refusal paths mirror a real aggregator so fail-closed behaviour is tested
  * against realistic shapes:
  *   missing key/secret       → 401 { error: "invalid_api_key" }
  *   Amount > 50,000 KES      → 422 { error: "AMOUNT_LIMIT", message: … }
+ *   Amount > 500,000 NGN     → 422 { error: "AMOUNT_LIMIT", message: … }
  *   msisdn 254700000000      → 200 { status: "rejected", code: "INVALID_MSISDN" }
  *                             (rail-level refusal with HTTP 200 — common
  *                              shape for async top-up APIs)
@@ -53,26 +57,62 @@ export function startMockAirtimeLine(port: number): Promise<MockAirtimeLine> {
         }
         topupRequests.push(body);
 
-        const amountKes = Number(body.amountKes);
-        if (amountKes > 50_000) {
-          return send(422, {
-            error: "AMOUNT_LIMIT",
-            message: "Amount exceeds per-transaction limit of KES 50,000",
-          });
-        }
         const msisdn = String(body.msisdn ?? "");
-        // accept both bare and E.164-with-plus forms (the API sends +254…)
-        if (msisdn === "254700000000" || msisdn === "+254700000000") {
+        // accept both bare and E.164-with-plus forms (the API sends +254… / +234…)
+        if (
+          msisdn === "254700000000" ||
+          msisdn === "+254700000000" ||
+          msisdn === "+2347000000000"
+        ) {
           return send(200, {
             status: "rejected",
             code: "INVALID_MSISDN",
             reason: "MSISDN is not reachable for top-up",
           });
         }
+
+        // ── NGN top-up (air:+234… — naira credit) ──────────────
+        if (/^\+234[789]\d{9}$/.test(msisdn)) {
+          const amountNgn = Number(body.amountNgn);
+          if (!Number.isFinite(amountNgn) || amountNgn < 50) {
+            return send(422, {
+              error: "AMOUNT_LIMIT",
+              message: "Amount below minimum of NGN 50",
+            });
+          }
+          if (amountNgn > 500_000) {
+            return send(422, {
+              error: "AMOUNT_LIMIT",
+              message: "Amount exceeds per-transaction limit of NGN 500,000",
+            });
+          }
+          counter += 1;
+          return send(200, {
+            status: "accepted",
+            traceId: `ATL-MOCK-${counter}`,
+            reference: String(body.reference ?? ""),
+            amountNgn,
+          });
+        }
+
+        // ── KES top-up (air:+254… — shilling credit) ───────────
+        const amountKes = Number(body.amountKes);
+        if (!Number.isFinite(amountKes)) {
+          return send(422, {
+            error: "AMOUNT_LIMIT",
+            message: "amountKes is required for a KES top-up",
+          });
+        }
+        if (amountKes > 50_000) {
+          return send(422, {
+            error: "AMOUNT_LIMIT",
+            message: "Amount exceeds per-transaction limit of KES 50,000",
+          });
+        }
         if (!/^\+254[17]\d{8}$/.test(msisdn)) {
           return send(422, {
             error: "INVALID_MSISDN",
-            message: "msisdn must be E.164 Kenyan mobile (+2547… / +2541…)",
+            message: "msisdn must be E.164 Kenyan (+2547… / +2541…) or Nigerian (+234…) mobile",
           });
         }
 
