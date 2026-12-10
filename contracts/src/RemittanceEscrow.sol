@@ -138,6 +138,10 @@ contract RemittanceEscrow is ReentrancyGuard, Pausable, Ownable {
     }
 
     /// @notice Release an escrowed quote to the payout operator after off-chain payout completes.
+    /// @dev Deliberately has NO expiry check: an off-chain payout completed just
+    ///      before expiry must still be releasable. {settle} and {refund} race
+    ///      first-come-first-served — refund burns the quote, so double-release
+    ///      is impossible either way. {isSettleable} is an advisory UI view.
     /// @param quoteId The quote to settle.
     function settle(bytes32 quoteId) external nonReentrant onlyOperator {
         Quote storage q = quotes[quoteId];

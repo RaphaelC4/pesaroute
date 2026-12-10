@@ -42,6 +42,19 @@ contract MemoAnchorTest is Test {
         assertFalse(anchor.isAnchored(keccak256("never-submitted")));
     }
 
+    function test_Anchor_OpenToAnyone() public {
+        // anchoring is intentionally permissionless - integrity comes from the
+        // hash itself, not from who wrote it (see contract @dev)
+        vm.prank(makeAddr("alice"));
+        anchor.anchor(HASH_A);
+
+        vm.prank(makeAddr("bob"));
+        anchor.anchor(HASH_B);
+
+        assertTrue(anchor.isAnchored(HASH_A), "alice's hash anchored");
+        assertTrue(anchor.isAnchored(HASH_B), "bob's hash anchored");
+    }
+
     function testFuzz_AnchorOnce(bytes32 h) public {
         anchor.anchor(h);
         assertTrue(anchor.isAnchored(h));

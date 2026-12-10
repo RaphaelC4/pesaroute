@@ -229,6 +229,117 @@ contract RemittanceEscrowTest is Test {
         assertEq(usdg.balanceOf(address(escrow)), 0);
     }
 
+    // -------------------------------------------------- edge cases (self-audit)
+
+    function test_Constructor_RevertsOnZeroToken() public {
+        vm.expectRevert("RemittanceEscrow: zero token");
+        new RemittanceEscrow(IERC20(address(0)), operator);
+    }
+
+    function test_Constructor_RevertsOnZeroOperator() public {
+        vm.expectRevert("RemittanceEscrow: zero operator");
+        new RemittanceEscrow(IERC20(address(usdg)), address(0));
+    }
+
+    function test_Refund_ByOwnerOnBehalfOfSender() public {
+        // owner may trigger a refund, but funds always go back to the SENDER -
+        // the owner path must never be able to intercept value
+        bytes32 id = _createQuote();
+        vm.warp(block.timestamp + 11 minutes);
+
+        escrow.refund(id); // test contract is the owner
+
+        assertEq(usdg.balanceOf(sender), 1_000e6, "funds returned to sender");
+        assertEq(usdg.balanceOf(address(this)), 0, "owner cannot intercept");
+    }
+
+    function test_Settle_WorksWhilePaused() public {
+        // documented invariant: pause stops NEW escrows only - settlement stays
+        // available so funds are never frozen by an emergency pause
+        bytes32 id = _createQuote();
+        escrow.pause();
+
+        vm.prank(operator);
+        escrow.settle(id);
+
+        assertEq(usdg.balanceOf(operator), AMOUNT_IN, "settle available while paused");
+    }
+
+    function test_Refund_WorksWhilePaused() public {
+        // documented invariant: refunds stay available while paused
+        bytes32 id = _createQuote();
+        escrow.pause();
+        vm.warp(block.timestamp + 11 minutes);
+
+        vm.prank(sender);
+        escrow.refund(id);
+
+        assertEq(usdg.balanceOf(sender), 1_000e6, "refund available while paused");
+    }
+
+    function test_Unpause_ResumesEscrowing() public {
+        escrow.pause();
+        escrow.unpause();
+
+        vm.prank(sender);
+        escrow.createQuote(recipient, AMOUNT_IN, AMOUNT_OUT, ROUTE, 10 minutes);
+
+        assertEq(usdg.balanceOf(address(escrow)), AMOUNT_IN, "escrow resumed");
+    }
+
+    function test_Settle_AllowedAfterExpiry_UntilRefunded() public {
+        // Design note: settle() deliberately has NO expiry check - an off-chain
+        // payout completed just before expiry must still be releasable.
+        // Settle and refund race first-come-first-served; refund burns the quote,
+        // so double-release is impossible either way.
+        bytes32 id = _createQuote();
+        vm.warp(block.timestamp + 11 minutes);
+
+        assertFalse(escrow.isSettleable(id), "view is advisory only");
+
+        vm.prank(operator);
+        escrow.settle(id);
+        assertEq(usdg.balanceOf(operator), AMOUNT_IN, "expired-but-unrefunded still settles");
+
+        vm.prank(sender);
+        vm.expectRevert("RemittanceEscrow: already settled");
+        escrow.refund(id);
+    }
+
+    function test_Views_UnknownQuoteIsNeither() public view {
+        bytes32 id = keccak256("nope");
+        assertFalse(escrow.isSettleable(id));
+        assertFalse(escrow.isRefundable(id));
+    }
+
+    function test_Views_ExpiryBoundary() public {
+        bytes32 id = _createQuote();
+        (,,,,, uint256 expiresAt,) = escrow.quotes(id);
+
+        vm.warp(expiresAt); // exactly at expiry
+        assertTrue(escrow.isSettleable(id), "boundary: settleable at expiresAt");
+        assertFalse(escrow.isRefundable(id), "boundary: not refundable at expiresAt");
+
+        vm.warp(expiresAt + 1);
+        assertFalse(escrow.isSettleable(id), "one second later: not settleable");
+        assertTrue(escrow.isRefundable(id), "one second later: refundable");
+    }
+
+    function testFuzz_CreateAndRefund(uint96 amountIn) public {
+        vm.assume(amountIn > 0);
+        usdg.mint(sender, amountIn);
+
+        vm.prank(sender);
+        bytes32 id = escrow.createQuote(recipient, amountIn, AMOUNT_OUT, ROUTE, 10 minutes);
+
+        vm.warp(block.timestamp + 11 minutes);
+        vm.prank(sender);
+        escrow.refund(id);
+
+        assertEq(usdg.balanceOf(sender), 1_000e6 + uint256(amountIn), "sender made whole");
+        assertEq(usdg.balanceOf(address(escrow)), 0, "escrow emptied");
+    }
+
     // ------------------------------------------------------------- helpers
 
     function _createQuote() internal returns (bytes32) {
