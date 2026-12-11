@@ -14,6 +14,7 @@
 |---|---|---|
 | `npm test` | **362 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, receipts, restart-survival, contracts | 1 min |
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
+| `http://localhost:3000/deck` | **pitch deck** — 8 slides (hook, problem, agent, architecture, USDG×Arbitrum, proof, market, ask); Ctrl+P exports a PDF | 5 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
 | `cd agent && node src/index.ts` | agent quotes → risk-checks (chain reads for wallets, SIM signals for phones) → prepares → *"user signs once"* | 10 s |
 | `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.05 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |

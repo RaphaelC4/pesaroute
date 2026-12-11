@@ -296,6 +296,17 @@ describe("api", () => {
     assert.match(html, /chat/i, "UI must have the chat pane");
   });
 
+  it("GET /deck serves the 8-slide pitch deck", async () => {
+    const r = await fetch(`${base}/deck`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("content-type") ?? "", /text\/html/);
+    const html = await r.text();
+    assert.match(html, /Send money like/);
+    assert.match(html, /USDG pivot/, "architecture slide must be in the deck");
+    const slides = html.match(/class="slide/g)?.length ?? 0;
+    assert.equal(slides, 8, "deck must have exactly 8 slides");
+  });
+
   // ── POST /v1/assess (risk pre-check, free) ────────────────
   it("POST /v1/assess phone → PASS with phone-signals evidence", async () => {
     const r = await fetch(`${base}/v1/assess`, {

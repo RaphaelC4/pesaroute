@@ -6,11 +6,15 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 201 green
+npm test                     # confirm 362 green
 anvil --silent               # terminal 1 — local chain
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
 ```
+
+Optional pre-roll: the 8-slide deck lives at `http://localhost:3000/deck`
+(Ctrl+P → PDF if you want to hand judges a copy) — walk slides 1, 4 and 6
+before you start the live demo, then close it and run the beats below.
 
 ---
 
