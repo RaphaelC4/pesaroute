@@ -1,9 +1,10 @@
 /**
  * Daraja client unit tests — mocked fetch, zero network.
  *
- * Proves: validation before any network call, token caching, 401 retry
- * exactly once, fail-closed throws on every failure shape, callback
- * parsing that can't be fooled into "paid".
+ * Proves: validation before any network call, token caching, dead-token
+ * retry exactly once (401 and Daraja's 404.001.03 form), fail-closed
+ * throws on every failure shape, callback parsing that can't be fooled
+ * into "paid".
  */
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +16,7 @@ import {
   isDarajaConfigured,
   parseDarajaCallback,
   resetDarajaTokenCache,
+  stkPush,
   validateB2C,
   type DarajaConfig,
 } from "./mpesa.ts";
@@ -254,6 +256,79 @@ describe("b2cPayment", () => {
       b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl),
       DarajaError,
     );
+  });
+
+  // ── dead token via 404.001.03 (Daraja's OTHER invalid-token signal) ──
+  // Minting a token invalidates earlier ones — a sibling process's oauth
+  // can kill ours mid-flight, and the gateway reports that as 404, not 401.
+
+  it("B2C: 404.001.03 → refreshes token and retries EXACTLY once", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok-old", expires_in: 3599 }),
+      jsonResponse({ requestId: "1", errorCode: "404.001.03", errorMessage: "Invalid Access Token" }, 404),
+      jsonResponse({ access_token: "tok-new", expires_in: 3599 }),
+      jsonResponse({
+        ResponseCode: "0",
+        ResponseDescription: "Success",
+        ConversationID: "AG-2026-3",
+      }),
+    ]);
+    const r = await b2cPayment(CFG, { msisdn: "0712345678", amountKes: 100 }, fetchImpl);
+    assert.equal(r.conversationId, "AG-2026-3");
+    assert.equal(calls.length, 4, "oauth → dead token → oauth → retry");
+    const lastAuth = (calls[3].init!.headers as Record<string, string>).Authorization;
+    assert.equal(lastAuth, "Bearer tok-new", "retry must use the fresh token");
+  });
+
+  const STK_CFG: DarajaConfig = {
+    ...CFG,
+    stkPasskey: "pk-TESTPASSKEY",
+    stkCallBackUrl: "https://example.test/stk-cb",
+  };
+
+  it("STK: 404.001.03 → refreshes token and retries EXACTLY once", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok-old", expires_in: 3599 }),
+      jsonResponse({ requestId: "1", errorCode: "404.001.03", errorMessage: "Invalid Access Token" }, 404),
+      jsonResponse({ access_token: "tok-new", expires_in: 3599 }),
+      jsonResponse({
+        ResponseCode: "0",
+        ResponseDescription: "Success. Request accepted for processing",
+        MerchantRequestID: "29115-3462056-1",
+        CheckoutRequestID: "ws_CO_1112202612130012345678901",
+      }),
+    ]);
+    const r = await stkPush(STK_CFG, { msisdn: "254708374149", amountKes: 100 }, fetchImpl);
+    assert.equal(r.checkoutRequestId, "ws_CO_1112202612130012345678901");
+    assert.equal(calls.length, 4, "oauth → dead token → oauth → retry");
+    const lastAuth = (calls[3].init!.headers as Record<string, string>).Authorization;
+    assert.equal(lastAuth, "Bearer tok-new", "retry must use the fresh token");
+  });
+
+  it("STK: double 404.001.03 → throws (no infinite retry)", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok-old", expires_in: 3599 }),
+      jsonResponse({ errorCode: "404.001.03", errorMessage: "Invalid Access Token" }, 404),
+      jsonResponse({ access_token: "tok-new", expires_in: 3599 }),
+      jsonResponse({ errorCode: "404.001.03", errorMessage: "Invalid Access Token" }, 404),
+    ]);
+    await assert.rejects(
+      stkPush(STK_CFG, { msisdn: "254708374149", amountKes: 100 }, fetchImpl),
+      /404\.001\.03/,
+    );
+    assert.equal(calls.length, 4, "oauth → 404 → oauth → 404 → stop");
+  });
+
+  it("STK: a 404 that is NOT a dead token → rejects WITHOUT burning a retry", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ access_token: "tok", expires_in: 3599 }),
+      jsonResponse({ requestId: "1", errorCode: "404.001.01", errorMessage: "Resource not found" }, 404),
+    ]);
+    await assert.rejects(
+      stkPush(STK_CFG, { msisdn: "254708374149", amountKes: 100 }, fetchImpl),
+      /HTTP 404.*404\.001\.01/,
+    );
+    assert.equal(calls.length, 2, "oauth → 404 → throw (no refresh, no retry)");
   });
 
   it("ack without ConversationID → throws (can't track what we can't match)", async () => {

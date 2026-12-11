@@ -157,6 +157,24 @@ export async function getAccessToken(
   return fetchToken(cfg, fetchImpl);
 }
 
+/**
+ * Daraja reports a dead access token two ways: a plain 401, or a 404
+ * carrying errorCode 404.001.03 ("Invalid Access Token"). The 404 form
+ * bites when someone else mints a token for the same app mid-flight —
+ * new tokens invalidate earlier ones, so a sibling instance's oauth can
+ * silently kill ours. Same answer either way: one cache-drop, one fresh
+ * token, one retry — then fail closed.
+ */
+function isDeadTokenResponse(status: number, bodyText: string): boolean {
+  if (status === 401) return true;
+  if (status !== 404) return false;
+  try {
+    return (JSON.parse(bodyText) as { errorCode?: string }).errorCode === "404.001.03";
+  } catch {
+    return false;
+  }
+}
+
 // ── B2C payment request ──────────────────────────────────────────
 export interface B2CPayment {
   /** Kenyan MSISDN — "+2547…" or "07…" (normalised to 2547…). */
@@ -192,8 +210,9 @@ export function validateB2C(p: B2CPayment): { msisdn: string; amountKes: number 
  * Submit a B2C payment. ResponseCode "0" = accepted for processing
  * (NOT yet paid — the ResultURL callback carries the real outcome).
  *
- * Retries ONCE on 401 with a fresh token (expired cache). Any other
- * failure throws — callers must fail closed.
+ * Retries ONCE when the gateway says the token is dead (401, or 404
+ * carrying 404.001.03) with a fresh token. Any other failure throws —
+ * callers must fail closed.
  */
 export async function b2cPayment(
   cfg: DarajaConfig,
@@ -235,18 +254,22 @@ export async function b2cPayment(
 
   let token = await getAccessToken(cfg, fetchImpl);
   let res: Response;
+  let resText = "";
   try {
     res = await post(token);
+    resText = await res.text();
   } catch (err) {
     throw new DarajaError(`Daraja B2C network failure: ${(err as Error).message}`, "b2c");
   }
 
-  if (res.status === 401) {
-    // token expired server-side — refresh once and retry exactly once
+  if (isDeadTokenResponse(res.status, resText)) {
+    // token dead (expired, or a sibling process minted a new one) —
+    // refresh once and retry exactly once
     tokenCache.delete(cacheKey(cfg));
     token = await fetchToken(cfg, fetchImpl);
     try {
       res = await post(token);
+      resText = await res.text();
     } catch (err) {
       throw new DarajaError(`Daraja B2C network failure: ${(err as Error).message}`, "b2c");
     }
@@ -256,18 +279,13 @@ export async function b2cPayment(
     // Surface Daraja's own errorCode/errorMessage (they carry no secrets) —
     // a bare status turned a field-level 400 into an unactionable 503.
     let detail = "";
-    try {
-      const text = await res.text();
-      if (text) {
-        try {
-          const j = JSON.parse(text) as { errorCode?: string; errorMessage?: string };
-          detail = [j.errorCode, j.errorMessage].filter(Boolean).join(" ");
-        } catch {
-          detail = text.slice(0, 200);
-        }
+    if (resText) {
+      try {
+        const j = JSON.parse(resText) as { errorCode?: string; errorMessage?: string };
+        detail = [j.errorCode, j.errorMessage].filter(Boolean).join(" ");
+      } catch {
+        detail = resText.slice(0, 200);
       }
-    } catch {
-      /* body unreadable — status alone still fails closed */
     }
     throw new DarajaError(
       `Daraja B2C rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
@@ -276,13 +294,18 @@ export async function b2cPayment(
     );
   }
 
-  const ack = (await res.json()) as {
+  let ack: {
     ResponseCode?: string;
     ResponseDescription?: string;
     ConversationID?: string;
     OriginatorConversationID?: string;
     Result?: { ResultCode?: number; ResultDesc?: string };
   };
+  try {
+    ack = JSON.parse(resText) as typeof ack;
+  } catch {
+    throw new DarajaError("Daraja B2C ack unparseable", "b2c");
+  }
 
   const code = ack.ResponseCode ?? (ack.Result ? String(ack.Result.ResultCode) : undefined);
   if (code !== "0") {
@@ -433,18 +456,22 @@ export async function stkPush(
 
   let token = await getAccessToken(cfg, fetchImpl);
   let res: Response;
+  let resText = "";
   try {
     res = await post(token);
+    resText = await res.text();
   } catch (err) {
     throw new DarajaError(`Daraja STK network failure: ${(err as Error).message}`, "b2c");
   }
 
-  if (res.status === 401) {
-    // token expired server-side — refresh once and retry exactly once
+  if (isDeadTokenResponse(res.status, resText)) {
+    // token dead (expired, or a sibling process minted a new one) —
+    // refresh once and retry exactly once
     tokenCache.delete(cacheKey(cfg));
     token = await fetchToken(cfg, fetchImpl);
     try {
       res = await post(token);
+      resText = await res.text();
     } catch (err) {
       throw new DarajaError(`Daraja STK network failure: ${(err as Error).message}`, "b2c");
     }
@@ -453,18 +480,13 @@ export async function stkPush(
   if (!res.ok) {
     // Surface Daraja's own errorCode/errorMessage (they carry no secrets).
     let detail = "";
-    try {
-      const text = await res.text();
-      if (text) {
-        try {
-          const j = JSON.parse(text) as { errorCode?: string; errorMessage?: string };
-          detail = [j.errorCode, j.errorMessage].filter(Boolean).join(" ");
-        } catch {
-          detail = text.slice(0, 200);
-        }
+    if (resText) {
+      try {
+        const j = JSON.parse(resText) as { errorCode?: string; errorMessage?: string };
+        detail = [j.errorCode, j.errorMessage].filter(Boolean).join(" ");
+      } catch {
+        detail = resText.slice(0, 200);
       }
-    } catch {
-      /* body unreadable — status alone still fails closed */
     }
     throw new DarajaError(
       `Daraja STK rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
@@ -473,13 +495,18 @@ export async function stkPush(
     );
   }
 
-  const ack = (await res.json()) as {
+  let ack: {
     ResponseCode?: string;
     ResponseDescription?: string;
     MerchantRequestID?: string;
     CheckoutRequestID?: string;
     Result?: { ResultCode?: number; ResultDesc?: string };
   };
+  try {
+    ack = JSON.parse(resText) as typeof ack;
+  } catch {
+    throw new DarajaError("Daraja STK ack unparseable", "b2c");
+  }
 
   const code = ack.ResponseCode ?? (ack.Result ? String(ack.Result.ResultCode) : undefined);
   if (code !== "0") {
