@@ -62,6 +62,22 @@ export function isDarajaConfigured(env: Record<string, string | undefined> = pro
   );
 }
 
+/**
+ * The STK result arrives on a DIFFERENT path than the B2C ResultURL:
+ * different payload shape, different parser. Falling back to the B2C URL
+ * silently mis-routes it — parseDarajaCallback throws on an STK payload
+ * (there is no top-level ConversationID), the endpoint answers 400, and the
+ * transfer would sit in AWAITING_FUNDS forever with no error anyone sees.
+ * Derive the STK path from the result URL instead; "" means we couldn't
+ * recognise the layout and DARAJA_STK_CALLBACK_URL must be set explicitly.
+ */
+export function deriveStkCallbackUrl(resultUrl: string): string {
+  const marker = "/api/daraja/callback";
+  const i = resultUrl.lastIndexOf(marker);
+  if (i === -1) return "";
+  return `${resultUrl.slice(0, i)}/api/stk/callback`;
+}
+
 /** Build config from env, or null when not fully configured. */
 export function darajaConfigFromEnv(
   env: Record<string, string | undefined> = process.env,
@@ -77,7 +93,8 @@ export function darajaConfigFromEnv(
     resultUrl: env.DARAJA_RESULT_URL ?? "",
     queueTimeoutUrl: env.DARAJA_QUEUE_TIMEOUT_URL ?? env.DARAJA_RESULT_URL ?? "",
     ...(env.DARAJA_STK_PASSKEY ? { stkPasskey: env.DARAJA_STK_PASSKEY } : {}),
-    stkCallBackUrl: env.DARAJA_STK_CALLBACK_URL ?? env.DARAJA_RESULT_URL ?? "",
+    stkCallBackUrl:
+      env.DARAJA_STK_CALLBACK_URL ?? deriveStkCallbackUrl(env.DARAJA_RESULT_URL ?? ""),
     baseUrl: env.DARAJA_BASE_URL?.replace(/\/$/, "") || SANDBOX_BASE,
   };
 }
@@ -419,6 +436,14 @@ export async function stkPush(
 ): Promise<StkPushResult> {
   if (!cfg.stkPasskey) {
     throw new DarajaError("DARAJA_STK_PASSKEY not configured (STK Push needs the portal passkey)", "config");
+  }
+  if (!cfg.stkCallBackUrl) {
+    // Refuse rather than post the CallBackURL somewhere it can't be parsed —
+    // a push accepted with a bad callback URL is a transfer that never funds.
+    throw new DarajaError(
+      "STK callback URL not configured — set DARAJA_STK_CALLBACK_URL (STK results do not arrive on the B2C ResultURL)",
+      "config",
+    );
   }
   const msisdn = normalizeKePhone(String(request.msisdn ?? ""));
   if (!msisdn) {

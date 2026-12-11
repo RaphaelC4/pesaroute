@@ -12,6 +12,7 @@ import {
   b2cPayment,
   darajaConfigFromEnv,
   DarajaError,
+  deriveStkCallbackUrl,
   getAccessToken,
   isDarajaConfigured,
   parseDarajaCallback,
@@ -89,6 +90,33 @@ describe("config", () => {
     const cfg = darajaConfigFromEnv({ ...FULL_ENV, DARAJA_PARTY_A: "600984" })!;
     assert.equal(cfg.partyA, "600984");
     assert.equal(cfg.shortcode, "174379", "shortcode must stay the paybill");
+  });
+
+  // The B2C ResultURL and the STK callback are different endpoints with
+  // different payload shapes. Inheriting the B2C path made every STK result
+  // land on a parser that throws on it (no top-level ConversationID), so the
+  // endpoint 400'd and the transfer sat in AWAITING_FUNDS forever.
+  it("STK callback is DERIVED from the result URL, never the B2C path", () => {
+    const env = { ...FULL_ENV, DARAJA_RESULT_URL: "https://x.test/api/daraja/callback" };
+    assert.equal(
+      darajaConfigFromEnv(env)!.stkCallBackUrl,
+      "https://x.test/api/stk/callback",
+    );
+    assert.equal(deriveStkCallbackUrl("https://h.test/a/b/api/daraja/callback"), "https://h.test/a/b/api/stk/callback");
+  });
+
+  it("explicit DARAJA_STK_CALLBACK_URL beats the derivation", () => {
+    const env = {
+      ...FULL_ENV,
+      DARAJA_RESULT_URL: "https://x.test/api/daraja/callback",
+      DARAJA_STK_CALLBACK_URL: "https://y.test/custom/stk",
+    };
+    assert.equal(darajaConfigFromEnv(env)!.stkCallBackUrl, "https://y.test/custom/stk");
+  });
+
+  it("unrecognisable result URL → empty STK callback (refused at push time)", () => {
+    assert.equal(deriveStkCallbackUrl("https://x.test/somewhere/else"), "");
+    assert.equal(deriveStkCallbackUrl(""), "");
   });
 });
 
@@ -285,6 +313,19 @@ describe("b2cPayment", () => {
     stkPasskey: "pk-TESTPASSKEY",
     stkCallBackUrl: "https://example.test/stk-cb",
   };
+
+  it("STK: no callback URL → refuses BEFORE any network call", async () => {
+    // A push accepted with an unparseable callback URL is a transfer that
+    // never funds — so refuse up front instead of firing it at Daraja.
+    const { fetchImpl, calls } = recorder([]);
+    const noCallback = { ...STK_CFG } as DarajaConfig;
+    delete (noCallback as { stkCallBackUrl?: string }).stkCallBackUrl;
+    await assert.rejects(
+      stkPush(noCallback, { msisdn: "254708374149", amountKes: 100 }, fetchImpl),
+      /callback URL/,
+    );
+    assert.equal(calls.length, 0, "must fail before oauth is even attempted");
+  });
 
   it("STK: 404.001.03 → refreshes token and retries EXACTLY once", async () => {
     const { fetchImpl, calls } = recorder([
