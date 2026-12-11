@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 371 green
+npm test                     # confirm 372 green
 anvil --silent               # terminal 1 — local chain
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
@@ -90,17 +90,22 @@ curl -s localhost:3000/v1/transfers/<transfer-id> | head -20   # PAID + M-PESA t
 
 ## Beat 3c — the console (15s)
 
-Open `http://localhost:3000` — wallet rail left (live rate card, quick
-actions, recent activity), chat centre, receipt tape right. Click the
-**new SIM · $2000 · review** chip and let it run:
+Open `http://localhost:3000` — sidebar on the left (balance card with
+today's rate, Deposit / Send, Home · Send · Activity · Receipt, wallet +
+theme toggle pinned at the bottom), the page area on the right. You land
+on **Home**: greeting, four tiles, today's rate, recent activity. Click
+**Send money**, then run the **new SIM · $1900 · review** chip:
 
 - three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
-- the x402 card asks for 0.05 USDG → **pay · demo nonce** → `202`
-- the tape prints: verdict REVIEW (45/100), route, payout timeline
-- click **human approve (level-B)** → **submit M-PESA payout** →
-  **simulate ResultURL callback** → tape flips to **PAID**, M-PESA tx id shows
-- the activity rail updates itself: the row reads **Delivered** (plain
-  language, live status) — click any row to reopen its receipt
+- the x402 card asks for 0.05 USDG → **pay 0.05 USDG · demo nonce** → `202`
+- the tape (beside the chat) prints: verdict REVIEW (45/100), route, payout timeline
+- click **✓ human approve (level-B)** → **submit M-PESA payout** → the real
+  Daraja ResultURL callback flips the tape to **PAID**, M-PESA tx id shows
+  (**simulate ResultURL callback → PAID** sits there for the moment before
+  the callback lands — accepted ≠ paid, it never marks itself done)
+- back on **Home**, the Recent activity row reads **Delivered** (plain
+  language, live status) — click any row to reopen its receipt on the
+  **Receipt** page
 
 > "Same loop the API does, but you can watch every decision print as a
 > receipt. One human signature in the middle — the agent never holds a key."
@@ -110,12 +115,12 @@ actions, recent activity), chat centre, receipt tape right. Click the
 Click the **$200 · KES in → ₦ out (reverse)** chip — nothing else changes,
 everything flips:
 
-- header chip flips to **KE → NG · reverse**, the rate card re-quotes to
-  **129.40 KES** ("sender pays Shilling · recipient gets ₦1,650"), the tape
-  footer prints `ke → ng · reverse corridor`
+- header chip flips to **KE → NG · reverse**, the sidebar balance card and
+  the Home rate panel re-quote to **129.40 KES** ("sender pays Shilling,
+  recipient gets ₦1,650"), the tape footer prints `ke → ng · reverse corridor`
 - route locked: **Naira bank payout — recipient gets 327,772.5 NGN** — the
   same rails, the direction is the only thing that changed
-- with the **KES · STK** fund pill: sender pays **25,886.47 KES** (fee
+- with the **M-PESA STK · KES** fund pill: sender pays **25,886.47 KES** (fee
   embedded) → `AWAITING_FUNDS` → **send STK push** → Daraja accepts
   (`HTTP 200`, real `CheckoutRequestID`) — accepted ≠ funded, status holds →
   **simulate funding callback → QUEUED** (posts the real id to the real

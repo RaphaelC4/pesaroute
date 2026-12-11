@@ -5,35 +5,90 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PesaRoute — NG→KE autonomous remittance</title>
 <style>
+  /* ═══ theme ═══ light is the default (10kobo-style warm paper);
+     html[data-theme="dark"] swaps the tokens below, nothing else.
+     Accents shift per theme so text keeps its contrast: the gold reads
+     as #a8700b on paper, #f0b429 on ink. */
   :root{
+    --bg:#f4f3ef;
+    --panel:#ffffff;
+    --panel2:#faf9f6;
+    --line:#e6e3dc;
+    --line2:#d5d1c8;
+    --ink:#15161a;
+    --ink-soft:#3b3d43;
+    --muted:#6a675f;
+    --dim:#96918a;
+    --amber:#a8700b;
+    --amber-hi:#8c5c06;
+    --amber-dim:rgba(168,112,11,.10);
+    --on-amber:#ffffff;
+    --green:#0b7a4f;
+    --green-dim:rgba(11,122,79,.10);
+    --red:#c0392b;
+    --red-dim:rgba(192,57,43,.10);
+    --blue:#2b64c8;
+    --blue-dim:rgba(43,100,200,.10);
+    --hover:#efece5;
+    --nav-on:#e7e3da;
+    --topbar-bg:rgba(244,243,239,.88);
+    --composer-bg:rgba(255,255,255,.74);
+    --grad-card:linear-gradient(180deg,#ffffff,#fbfaf8);
+    --grad-card2:linear-gradient(180deg,#ffffff,#faf9f7);
+    --grad-receipt:linear-gradient(180deg,rgba(255,255,255,.55),rgba(244,243,239,.25));
+    --shadow-card:0 10px 26px rgba(30,28,24,.07);
+    --tape-shadow:0 22px 48px rgba(35,32,26,.16), 0 2px 0 rgba(255,255,255,.7);
+    --ring:rgba(168,112,11,.16);
+    --grain:.03;
+    --bg-image:
+      radial-gradient(1100px 520px at 14% -12%, rgba(168,112,11,.07), transparent 62%),
+      radial-gradient(900px 460px at 92% 112%, rgba(11,122,79,.05), transparent 60%),
+      repeating-linear-gradient(0deg, rgba(0,0,0,.022) 0 1px, transparent 1px 52px),
+      repeating-linear-gradient(90deg, rgba(0,0,0,.022) 0 1px, transparent 1px 52px);
+    --mono:"Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  }
+  html[data-theme="dark"]{
     --bg:#0a0b0f;
     --panel:#101319;
     --panel2:#0d1015;
     --line:#1e232d;
     --line2:#2a3140;
     --ink:#e9e6df;
+    --ink-soft:#d7d4cd;
     --muted:#8b93a3;
     --dim:#6b7484;
     --amber:#f0b429;
+    --amber-hi:#ffc84a;
     --amber-dim:rgba(240,180,41,.14);
+    --on-amber:#0a0b0f;
     --green:#3ddc97;
     --green-dim:rgba(61,220,151,.12);
     --red:#ff6154;
     --red-dim:rgba(255,97,84,.12);
     --blue:#6aa8ff;
     --blue-dim:rgba(106,168,255,.12);
-    --mono:"Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-    --sans:"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+    --hover:#141821;
+    --nav-on:rgba(255,255,255,.07);
+    --topbar-bg:rgba(10,11,15,.82);
+    --composer-bg:rgba(13,16,21,.7);
+    --grad-card:linear-gradient(180deg,#141821,#101319);
+    --grad-card2:linear-gradient(180deg,#12161e,#0e1117);
+    --grad-receipt:linear-gradient(180deg,rgba(16,19,25,.4),rgba(10,11,15,.2));
+    --shadow-card:0 10px 30px rgba(0,0,0,.35);
+    --tape-shadow:0 24px 60px rgba(0,0,0,.55), 0 2px 0 rgba(255,255,255,.06);
+    --ring:rgba(240,180,41,.14);
+    --grain:.05;
+    --bg-image:
+      radial-gradient(1100px 520px at 14% -12%, rgba(240,180,41,.09), transparent 62%),
+      radial-gradient(900px 460px at 92% 112%, rgba(61,220,151,.05), transparent 60%),
+      repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
+      repeating-linear-gradient(90deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px);
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
   body{
-    background:
-      radial-gradient(1100px 520px at 14% -12%, rgba(240,180,41,.09), transparent 62%),
-      radial-gradient(900px 460px at 92% 112%, rgba(61,220,151,.05), transparent 60%),
-      repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
-      repeating-linear-gradient(90deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
-      var(--bg);
+    background:var(--bg-image), var(--bg);
     color:var(--ink);
     font-family:var(--sans);
     font-size:15px;
@@ -41,17 +96,22 @@
     overflow:hidden;
   }
   body::after{ /* film grain */
-    content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;z-index:9;
+    content:"";position:fixed;inset:0;pointer-events:none;opacity:var(--grain);z-index:9;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctades='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E");
   }
-  ::selection{background:var(--amber);color:#0a0b0f}
+  ::selection{background:var(--amber);color:var(--on-amber)}
 
-  /* ── top bar ─────────────────────────────────────────── */
+  /* ── app shell: sidebar | main ─────────────────────────── */
+  .shell{
+    display:grid;grid-template-columns:264px minmax(0,1fr);
+    height:100vh;height:100dvh;
+  }
+  .main{display:flex;flex-direction:column;min-height:0;min-width:0}
   .topbar{
-    height:56px;display:flex;align-items:center;gap:14px;padding:0 20px;
+    height:54px;display:flex;align-items:center;gap:12px;padding:0 20px;
     border-bottom:1px solid var(--line);
-    background:rgba(10,11,15,.82);backdrop-filter:blur(6px);
-    position:relative;z-index:5;
+    background:var(--topbar-bg);backdrop-filter:blur(6px);
+    flex:none;position:relative;z-index:5;
   }
   .mark{display:flex;align-items:center;gap:10px}
   .mark svg{display:block}
@@ -68,77 +128,243 @@
   .grow{flex:1}
   .chip{
     font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
-    border:1px solid var(--line2);color:var(--muted);padding:5px 11px;border-radius:6px;
-    white-space:nowrap;
+    border:1px solid var(--line2);color:var(--muted);padding:5px 11px;border-radius:8px;
+    white-space:nowrap;background:var(--panel);
   }
-  .chip.usdg{color:var(--amber);border-color:rgba(240,180,41,.35);background:var(--amber-dim)}
+  .chip.usdg{color:var(--amber);border-color:rgba(168,112,11,.35);background:var(--amber-dim)}
+  html[data-theme="dark"] .chip.usdg{border-color:rgba(240,180,41,.35)}
   .health{display:flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;
     font-weight:600;letter-spacing:.02em;color:var(--muted)}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block}
-  .dot.ok{background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.7)}
-  .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(255,97,84,.7)}
+  .dot.ok{background:var(--green);box-shadow:0 0 8px rgba(11,122,79,.55)}
+  .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(192,57,43,.5)}
+  html[data-theme="dark"] .dot.ok{box-shadow:0 0 8px rgba(61,220,151,.7)}
+  html[data-theme="dark"] .dot.bad{box-shadow:0 0 8px rgba(255,97,84,.7)}
 
-  /* ── layout: wallet rail | chat | receipt ────────────── */
-  .layout{
-    display:grid;
-    grid-template-columns:270px minmax(0,1.25fr) minmax(340px,.9fr);
-    grid-template-areas:"rail chat receipt";
-    height:calc(100vh - 56px);
+  /* ── sidebar ──────────────────────────────────────────── */
+  .sidebar{
+    display:flex;flex-direction:column;gap:14px;
+    padding:16px 14px 14px;min-height:0;min-width:0;
+    border-right:1px solid var(--line);background:var(--bg);
+    overflow-y:auto;overflow-x:hidden;
+  }
+  .sidebar::-webkit-scrollbar{width:8px}
+  .sidebar::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+  .sidebar::-webkit-scrollbar-track{background:transparent}
+
+  .brand{display:flex;align-items:center;gap:10px;flex:none}
+  .brand .logo{
+    width:32px;height:32px;border-radius:9px;background:var(--ink);color:var(--bg);
+    display:grid;place-items:center;flex:none;
+  }
+  [hidden]{display:none!important}
+  .brand .wordmark{font-size:13.5px;letter-spacing:.16em}
+
+  /* balance card — your dollars, the naira it is worth, today's rate */
+  .balcard{
+    flex:none;border:1px solid var(--line);border-radius:16px;
+    background:var(--panel);padding:15px 16px 13px;box-shadow:var(--shadow-card);
+  }
+  .bal-lab{font-family:var(--sans);font-size:13px;color:var(--muted)}
+  #balUsd{
+    display:block;font-family:var(--mono);font-size:30px;font-weight:700;
+    letter-spacing:-.03em;color:var(--ink);margin-top:3px;line-height:1.15;
+  }
+  #balNgn{display:block;font-family:var(--sans);font-size:13.5px;color:var(--muted);margin-top:3px}
+  .bal-rule{border-top:1px solid var(--line);margin:12px 0 10px}
+  .bal-rate{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+  .bal-rate .k{font-family:var(--sans);font-size:13px;color:var(--muted);flex:none}
+  .bal-rate .v{font-family:var(--mono);font-size:14.5px;font-weight:700;color:var(--ink);text-align:right}
+  #rateBig{font-weight:700;letter-spacing:-.01em}
+  #rateCur{color:var(--muted);font-size:12px;font-weight:600;margin-left:3px}
+
+  .sb-cta{display:grid;grid-template-columns:1fr 1fr;gap:9px;flex:none}
+  .sb-cta button{
+    padding:11px 8px;border-radius:11px;font-size:13.5px;font-weight:600;
+    background:var(--panel);border:1px solid var(--line2);color:var(--ink);
+  }
+  .sb-cta button.solid{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:700}
+  .sb-cta button.solid:hover:not(:disabled){background:var(--amber);border-color:var(--amber);color:var(--on-amber)}
+  .sb-cta button:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
+
+  /* nav */
+  .nav{display:flex;flex-direction:column;gap:3px;flex:none}
+  .nav-h{
+    font-family:var(--sans);font-size:11px;font-weight:700;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--dim);padding:4px 12px 6px;
+  }
+  .nav button{
+    display:flex;align-items:center;gap:11px;width:100%;text-align:left;
+    padding:10px 12px;border-radius:11px;border:none;background:none;
+    font-family:var(--sans);font-size:14px;font-weight:600;color:var(--muted);
+    transition:.14s;
+  }
+  .nav button svg{
+    width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round;flex:none;
+  }
+  .nav button:hover{background:var(--hover);color:var(--ink);transform:none;border:none}
+  .nav button.on{background:var(--nav-on);color:var(--ink);font-weight:700}
+
+  .sb-foot{
+    margin-top:auto;flex:none;display:flex;flex-direction:column;gap:9px;
+    border-top:1px solid var(--line);padding-top:11px;
+  }
+  .walletrow{display:flex;align-items:center;gap:8px;font-family:var(--sans);font-size:12.5px;color:var(--muted)}
+  .walletrow .wl{flex:none}
+  .walletrow .wv{
+    flex:1;min-width:0;text-align:right;font-family:var(--mono);font-size:12px;
+    color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .walletrow .wv.idle{color:var(--dim);font-family:var(--sans)}
+  .walletrow button{
+    font-family:var(--sans);font-size:12px;font-weight:700;padding:5px 11px;
+    border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--ink);
+    flex:none;
+  }
+  .walletrow button:hover:not(:disabled){border-color:var(--amber);color:var(--amber)}
+  .iconbtn{
+    border:none;background:none;padding:5px;border-radius:8px;color:var(--muted);
+    cursor:pointer;display:grid;place-items:center;flex:none;
+  }
+  .iconbtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .iconbtn:hover{background:var(--hover);color:var(--ink);transform:none;border:none}
+  .userrow{display:flex;align-items:center;gap:9px;font-family:var(--sans);font-size:13px;color:var(--ink)}
+  .avatar{
+    width:27px;height:27px;border-radius:50%;background:var(--ink);color:var(--bg);
+    display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;
+  }
+  .userrow .un{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12.5px}
+
+  /* ── pages ────────────────────────────────────────────── */
+  .pages{flex:1;min-height:0;min-width:0;position:relative}
+  .page{display:none;height:100%;overflow-y:auto;min-height:0;min-width:0}
+  .page.on{display:block}
+  .page::-webkit-scrollbar{width:11px}
+  .page::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
+  .page::-webkit-scrollbar-track{background:transparent}
+  .pagein{max-width:940px;margin:0 auto;padding:40px 32px 64px}
+  .eyebrow{
+    font-family:var(--sans);font-size:11.5px;font-weight:700;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--dim);
+  }
+  .pagein h1{
+    font-family:var(--sans);font-size:34px;line-height:1.16;letter-spacing:-.022em;
+    font-weight:700;color:var(--ink);margin-top:11px;
+  }
+  .pagein .lede{
+    font-family:var(--sans);font-size:15.5px;line-height:1.62;color:var(--muted);
+    margin-top:11px;max-width:62ch;
+  }
+  .pagein h1 + .lede{margin-top:12px}
+
+  /* quick tiles — the 10kobo action row */
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-top:28px}
+  .tile{
+    display:flex;flex-direction:column;align-items:flex-start;gap:9px;
+    padding:16px 16px 15px;border:1px solid var(--line);border-radius:15px;
+    background:var(--panel);cursor:pointer;text-align:left;
+    box-shadow:var(--shadow-card);transition:.15s;
+  }
+  .tile:hover:not(:disabled){border-color:var(--amber);transform:translateY(-2px);color:var(--ink)}
+  .tile:active:not(:disabled){transform:none}
+  .tile:disabled{opacity:.45;cursor:not-allowed}
+  .tile .ti{
+    width:34px;height:34px;border-radius:11px;background:var(--panel2);
+    border:1px solid var(--line);display:grid;place-items:center;
+  }
+  .tile .ti svg{width:17px;height:17px;fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tile:hover:not(:disabled) .ti svg{stroke:var(--amber)}
+  .tile .tn{font-family:var(--sans);font-size:14.5px;font-weight:700;color:var(--ink);letter-spacing:-.01em}
+  .tile .td{font-family:var(--sans);font-size:12.5px;line-height:1.45;color:var(--muted)}
+
+  .panel{
+    border:1px solid var(--line);border-radius:16px;background:var(--panel);
+    padding:20px 22px 22px;margin-top:24px;box-shadow:var(--shadow-card);
+  }
+  .panel-h{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    margin-bottom:15px;
+  }
+  .panel-h h2{
+    font-family:var(--sans);font-size:15.5px;font-weight:700;color:var(--ink);letter-spacing:-.01em;
+  }
+  .panel-h .sub{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:2px}
+  .panel-h button{
+    border:none;background:none;color:var(--dim);font-size:16px;padding:2px 8px;letter-spacing:0;
+  }
+  .panel-h button:hover{color:var(--amber);transform:none;border:none}
+  .ph-tools{display:flex;align-items:center;gap:3px;flex:none}
+  .ph-tools button{
+    font-family:var(--sans);font-size:12.5px;font-weight:600;letter-spacing:.01em;
+    color:var(--muted);padding:5px 10px;border-radius:9px;border:none;background:none;
+  }
+  .ph-tools button:hover{background:var(--hover);color:var(--ink);transform:none;border:none}
+  .topbar .tagline:first-child{border-left:none;padding-left:0;margin-left:0}
+  .src-line{
+    font-family:var(--sans);font-size:12.5px;color:var(--muted);line-height:1.65;
+    word-break:break-word;
+  }
+  .src-line + .src-line{margin-top:7px}
+  .src-line b{color:var(--ink);font-weight:700}
+
+  /* ── activity page: filters + search ───────────────────── */
+  .filters{display:flex;gap:11px;flex-wrap:wrap;align-items:center;margin-top:26px}
+  .seg{
+    display:flex;gap:2px;padding:3px;border:1px solid var(--line);
+    border-radius:12px;background:var(--panel);flex:none;
+  }
+  .seg button{
+    border:none;background:none;padding:8px 17px;border-radius:9px;
+    font-family:var(--sans);font-size:13.5px;font-weight:600;color:var(--muted);
+  }
+  .seg button:hover{color:var(--ink);transform:none;border:none;background:none}
+  .seg button.on{background:var(--ink);color:var(--bg);font-weight:700}
+  .search{
+    flex:1;min-width:210px;font-family:var(--sans);font-size:14px;
+    background:var(--panel);border:1px solid var(--line2);color:var(--ink);
+    padding:11px 14px;border-radius:12px;outline:none;transition:.15s;
+  }
+  .search::placeholder{color:var(--dim)}
+  .search:focus{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
+
+  /* empty states — one voice, whether the list or the receipt is blank */
+  .empty{
+    border:1px dashed var(--line2);border-radius:16px;padding:46px 26px 44px;
+    text-align:center;background:var(--panel);margin-top:24px;
+  }
+  .empty .ei{
+    width:46px;height:46px;border-radius:14px;background:var(--panel2);
+    border:1px solid var(--line);display:grid;place-items:center;margin:0 auto 17px;
+  }
+  .empty .ei svg{width:22px;height:22px;fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .empty h3{font-family:var(--sans);font-size:20px;font-weight:700;color:var(--ink);letter-spacing:-.015em}
+  .empty p{
+    font-family:var(--sans);font-size:14.5px;line-height:1.62;color:var(--muted);
+    margin-top:9px;max-width:54ch;margin-inline:auto;
+  }
+  .empty .ex{
+    display:inline-block;margin-top:17px;font-family:var(--sans);font-size:13.5px;
+    background:var(--panel2);border:1px solid var(--line);border-radius:11px;
+    padding:10px 15px;color:var(--muted);
   }
 
-  /* ── wallet rail ─────────────────────────────────────── */
-  .rail{
-    grid-area:rail;display:flex;flex-direction:column;gap:14px;
-    border-right:1px solid var(--line);padding:16px 14px 16px;
-    overflow-y:auto;min-height:0;background:rgba(13,16,21,.45);
+  /* ── send page: chat | receipt tape ────────────────────── */
+  .sendgrid{
+    flex:1;min-height:0;display:grid;
+    grid-template-columns:minmax(0,1.3fr) minmax(330px,.85fr);
   }
-  .rail::-webkit-scrollbar{width:8px}
-  .rail::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
-  .rail::-webkit-scrollbar-track{background:transparent}
+  #sendTapeSlot{
+    min-height:0;overflow-y:auto;padding:24px 22px 32px;
+    background:var(--grad-receipt);
+  }
+  #sendTapeSlot::-webkit-scrollbar{width:11px}
+  #sendTapeSlot::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
+  #sendTapeSlot::-webkit-scrollbar-track{background:transparent}
+  #receiptSlot{max-width:780px;margin:0 auto;padding:38px 30px 60px}
+  #page-send.on{display:flex;flex-direction:column;overflow:hidden}
 
-  .rate-card{
-    position:relative;overflow:hidden;flex:none;
-    border:1px solid var(--line2);border-radius:10px;padding:14px 14px 12px;
-    background:linear-gradient(180deg,#141821,#101319);
-    box-shadow:0 10px 30px rgba(0,0,0,.35);
-  }
-  .rate-card::after{
-    content:"";position:absolute;inset:0;pointer-events:none;
-    background:radial-gradient(140px 70px at 100% 0, rgba(240,180,41,.12), transparent 70%);
-  }
-  .rc-label{font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-  .rc-big{display:flex;align-items:baseline;gap:7px;margin-top:6px}
-  #rateBig{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:-.02em;color:var(--amber)}
-  .rc-cur{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--muted)}
-  .rc-sub{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:6px}
-  .rc-src{
-    font-family:var(--sans);font-size:11px;color:var(--dim);margin-top:9px;
-    border-top:1px dashed var(--line);padding-top:8px;line-height:1.6;word-break:break-word;
-  }
-
-  .actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;flex:none}
-  .act{
-    display:flex;flex-direction:column;align-items:center;gap:6px;
-    padding:10px 2px 8px;border:1px solid var(--line);border-radius:12px;
-    background:var(--panel);white-space:nowrap;
-    font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.01em;
-    color:var(--muted);transition:.15s;
-  }
-  .act svg{width:17px;height:17px;fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-  .act:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
-  .act:hover:not(:disabled) svg{stroke:var(--amber)}
-  .act:active:not(:disabled){transform:none}
-  .act:disabled{opacity:.4;cursor:not-allowed}
-
-  .rail-sec{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1}
-  .rail-h{
-    display:flex;justify-content:space-between;align-items:center;
-    font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
-  }
-  .rail-h button{
-    border:none;background:none;color:var(--dim);font-size:13px;padding:1px 6px;letter-spacing:0;
-  }
-  .rail-h button:hover{color:var(--amber);transform:none;border:none}
+  /* recent activity rows — shared by the Home card and the Activity page */
 
   .activity{display:flex;flex-direction:column;gap:6px;min-height:0}
   .arow{
@@ -146,7 +372,7 @@
     border:1px solid var(--line);border-radius:9px;background:var(--panel);
     padding:9px 10px;cursor:pointer;transition:.15s;
   }
-  .arow:hover{border-color:var(--line2);background:#141821;transform:none;color:var(--ink)}
+  .arow:hover{border-color:var(--line2);background:var(--hover);transform:none;color:var(--ink)}
   .arow.on{border-color:rgba(240,180,41,.55);background:var(--amber-dim)}
   .arow-ic{
     width:26px;height:26px;border-radius:50%;flex:none;display:grid;place-items:center;
@@ -164,10 +390,8 @@
     line-height:1.7;
   }
   .act-empty span{display:block;font-size:11.5px;color:var(--dim);letter-spacing:.01em;margin-top:5px}
-  .rail-foot{display:flex;gap:6px;flex-wrap:wrap;flex:none}
-
   /* ── chat pane ───────────────────────────────────────── */
-  .chat{grid-area:chat;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+  .chat{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
   .stream{
     flex:1;overflow-y:auto;padding:26px 26px 12px;
     display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth;
@@ -183,17 +407,18 @@
     color:var(--muted);margin-bottom:6px;
   }
   .msg .body{
-    padding:12px 16px;border:1px solid var(--line);border-radius:9px;
-    background:var(--panel);font-size:14.5px;color:#d7d4cd;
+    padding:12px 16px;border:1px solid var(--line);border-radius:11px;
+    background:var(--panel);font-size:14.5px;color:var(--ink-soft);
+    box-shadow:var(--shadow-card);
   }
   .msg .body b{color:var(--ink)}
   .msg .body code{font-family:var(--mono);font-size:12.5px;background:var(--panel2);
-    border:1px solid var(--line);padding:1px 5px;border-radius:3px;color:var(--amber)}
+    border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:var(--amber)}
   .msg.bot .body{border-left:2px solid var(--amber)}
   .msg.me{align-self:flex-end}
   .msg.me .who{text-align:right}
-  .msg.me .body{background:#141821;border-color:var(--line2);text-align:left}
-  .msg.err .body{border-color:rgba(255,97,84,.4);background:var(--red-dim)}
+  .msg.me .body{background:var(--hover);border-color:var(--line2);text-align:left}
+  .msg.err .body{border-color:var(--red);background:var(--red-dim)}
   .msg.err .who{color:var(--red)}
 
   /* tool-call card — Demo view only (Simple hides machine detail) */
@@ -206,6 +431,8 @@
   body.view-demo .tool{display:block}
   /* Simple view drops raw machine numbers (risk score etc); Demo shows all */
   body:not(.view-demo) .demo-only{display:none}
+  /* Demo view drops the plain-language variants */
+  body.view-demo .simple-only{display:none}
 
   /* keyboard a11y — amber ring on everything focusable */
   button:focus-visible,.arow:focus-visible,.act:focus-visible{
@@ -222,7 +449,7 @@
     border:none;background:none;color:var(--muted);padding:4px 12px;border-radius:6px;
   }
   .viewtog button:hover{color:var(--amber);transform:none;border:none}
-  .viewtog button.on{background:var(--amber);color:#0a0b0f;font-weight:700}
+  .viewtog button.on{background:var(--amber);color:var(--on-amber);font-weight:700}
   .tool .row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12px}
   .tool .row+.row{border-top:1px dashed var(--line)}
   .tool .m{color:var(--blue);font-weight:700;width:44px;flex:none}
@@ -238,8 +465,8 @@
 
   /* action cards (x402, payout…) */
   .card{
-    align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:10px;
-    background:linear-gradient(180deg,#12161e,#0e1117);padding:16px 18px;
+    align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:14px;
+    background:var(--grad-card2);padding:17px 19px;box-shadow:var(--shadow-card);
     animation:rise .26s cubic-bezier(.2,.7,.3,1) both;
   }
   .card h4{
@@ -251,22 +478,22 @@
     font-family:var(--mono);font-size:12.5px;margin-bottom:12px;
   }
   .card .kv dt{font-family:var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11.5px;font-weight:600;padding-top:3px}
-  .card .kv dd{color:#cfd3db;word-break:break-all}
+  .card .kv dd{color:var(--ink-soft);word-break:break-all}
   .card .kv dd.amber{color:var(--amber)}
   .btnrow{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 
   button{
     font-family:var(--sans);font-size:13.5px;font-weight:600;letter-spacing:.01em;cursor:pointer;
     border:1px solid var(--line2);background:transparent;color:var(--ink);
-    padding:9px 15px;border-radius:7px;transition:.15s;
+    padding:9px 15px;border-radius:9px;transition:.15s;
   }
   button:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
   button:active:not(:disabled){transform:none}
   button:disabled{opacity:.4;cursor:not-allowed}
-  button.primary{background:var(--amber);border-color:var(--amber);color:#0a0b0f;font-weight:700}
-  button.primary:hover:not(:disabled){background:#ffc84a;color:#0a0b0f}
-  button.green{background:var(--green-dim);border-color:rgba(61,220,151,.45);color:var(--green)}
-  button.green:hover:not(:disabled){border-color:var(--green);color:var(--green);background:rgba(61,220,151,.2)}
+  button.primary{background:var(--amber);border-color:var(--amber);color:var(--on-amber);font-weight:700}
+  button.primary:hover:not(:disabled){background:var(--amber-hi);border-color:var(--amber-hi);color:var(--on-amber)}
+  button.green{background:var(--green-dim);border-color:var(--green);color:var(--green)}
+  button.green:hover:not(:disabled){border-color:var(--green);color:var(--green);background:var(--green-dim)}
   .hashform{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
   .hashform input{
     flex:1;min-width:220px;font-family:var(--mono);font-size:12.5px;
@@ -275,6 +502,10 @@
   }
   .hashform input:focus{border-color:var(--amber)}
   .hint{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:9px;line-height:1.6}
+  .linkbtn{
+    border:none;background:none;padding:0;font:inherit;font-weight:700;cursor:pointer;
+    color:var(--amber);text-decoration:underline;text-underline-offset:2px;
+  }
 
   /* pay-with selector — modelled in-leg: NGN/KES → USDG settles under the hood */
   .paywith{margin-top:11px}
@@ -284,26 +515,31 @@
     font-family:var(--sans);font-size:12.5px;font-weight:600;padding:7px 13px;border-radius:16px;
     border:1px solid var(--line);color:var(--muted);background:var(--panel);cursor:pointer;
   }
-  .pw-opts button:hover:not(:disabled){color:var(--amber);border-color:rgba(240,180,41,.5)}
-  .pw-opts button.on{color:var(--amber);border-color:rgba(240,180,41,.65);background:rgba(240,180,41,.09)}
+  .pw-opts button:hover:not(:disabled){color:var(--amber);border-color:var(--amber)}
+  .pw-opts button.on{color:var(--amber);border-color:var(--amber);background:var(--amber-dim)}
   .fund-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:11px}
   .fund-row .pw-lab{display:inline-block;margin-bottom:0}
+  .fund-row.flash .pw-opts{animation:flashrow 1.1s ease-out}
+  @keyframes flashrow{0%,60%{box-shadow:0 0 0 4px var(--ring)}100%{box-shadow:none}}
 
   /* composer */
-  .composer{border-top:1px solid var(--line);background:rgba(13,16,21,.7);padding:12px 18px 16px}
+  .composer{
+    border-top:1px solid var(--line);background:var(--composer-bg);
+    padding:13px 20px 17px;backdrop-filter:blur(6px);
+  }
   .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:11px}
   .chips button{
     font-size:12.5px;padding:7px 13px;border-radius:16px;border-color:var(--line);
     color:var(--muted);background:var(--panel);
   }
-  .chips button:hover{color:var(--amber);border-color:rgba(240,180,41,.5);transform:none}
+  .chips button:hover{color:var(--amber);border-color:var(--amber);transform:none}
   .inputs{display:flex;gap:9px}
   .inputs input{
-    font-family:var(--mono);font-size:13.5px;background:var(--panel2);
+    font-family:var(--mono);font-size:13.5px;background:var(--panel);
     border:1px solid var(--line2);color:var(--ink);padding:11px 13px;
-    border-radius:7px;outline:none;transition:.15s;
+    border-radius:9px;outline:none;transition:.15s;
   }
-  .inputs input:focus{border-color:var(--amber);box-shadow:0 0 0 3px rgba(240,180,41,.12)}
+  .inputs input:focus{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
   #amount{width:100px;flex:none}
   #recipient{flex:1;min-width:0}
   .inputs button{padding:11px 18px}
@@ -312,22 +548,16 @@
     letter-spacing:.01em;text-align:center;
   }
 
-  /* ── receipt pane ────────────────────────────────────── */
-  .receipt{
-    grid-area:receipt;
-    min-height:0;overflow-y:auto;padding:26px 24px 30px;
-    background:linear-gradient(180deg,rgba(16,19,25,.4),rgba(10,11,15,.2));
-  }
-  .receipt::-webkit-scrollbar{width:10px}
-  .receipt::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
+  /* ── receipt tape — one node, home to the Send and Receipt pages ── */
+  .tape-col{min-width:0}
   .pane-label{
     font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
-    color:var(--muted);margin-bottom:14px;display:flex;justify-content:space-between;
+    color:var(--muted);margin-bottom:14px;display:flex;justify-content:space-between;gap:10px;
   }
   .tape{
-    position:relative;background:#f4f1ea;color:#1a1c22;border-radius:2px;
+    position:relative;background:#f4f1ea;color:#1a1c22;border-radius:3px;
     padding:22px 20px 26px;font-family:var(--mono);
-    box-shadow:0 24px 60px rgba(0,0,0,.55), 0 2px 0 rgba(255,255,255,.06);
+    box-shadow:var(--tape-shadow);
     animation:tapereveal .4s cubic-bezier(.2,.7,.3,1) both;
   }
   @keyframes tapereveal{from{opacity:0;transform:translateY(-14px) rotate(-.4deg)}to{opacity:1;transform:none}}
@@ -406,9 +636,9 @@
   .verify-out b.bad{color:var(--red)}
 
   .empty-tape{
-    border:1px dashed var(--line2);border-radius:10px;padding:46px 22px;text-align:center;
+    border:1px dashed var(--line2);border-radius:14px;padding:46px 22px;text-align:center;
     font-family:var(--sans);font-size:13px;font-weight:600;letter-spacing:.03em;color:var(--muted);
-    background:rgba(16,19,25,.35);
+    background:var(--panel);box-shadow:var(--shadow-card);
     animation:rise .3s both;
   }
   .empty-tape span{display:block;margin-top:8px;font-size:11.5px;color:var(--dim);font-weight:400;letter-spacing:.01em}
@@ -418,142 +648,316 @@
 
   /* ── breakpoints ─────────────────────────────────────── */
   @media (max-width:1180px){
-    .layout{
-      grid-template-columns:minmax(0,1.25fr) minmax(320px,.9fr);
-      grid-template-areas:"rail rail" "chat receipt";
-      grid-template-rows:auto minmax(0,1fr);
-    }
-    .rail{
-      flex-direction:row;flex-wrap:wrap;align-items:stretch;gap:10px;
-      border-right:none;border-bottom:1px solid var(--line);
-      padding:10px 14px;overflow:visible;
-    }
-    .rate-card{flex:1 1 220px}
-    .actions{flex:0 0 auto;grid-template-columns:repeat(4,76px);align-content:center}
-    .rail-sec{flex:1 1 280px}
-    .activity{max-height:120px;overflow-y:auto;padding-right:2px}
-    .rail-foot{display:none}
     .tagline{display:none}
+    .tiles{grid-template-columns:repeat(2,1fr)}
+    #receiptSlot{padding:32px 24px 56px}
+    .pagein{padding:34px 26px 56px}
   }
   @media (max-width:980px){
     body{overflow:auto}
-    .layout{
-      grid-template-columns:1fr;
-      grid-template-areas:"rail" "chat" "receipt";
-      grid-template-rows:auto auto auto;
-      height:auto;
+    /* ONE balanced header row (brand | nav | wallet+theme), the controls
+       row beneath it, then the page. The sidebar dissolves into the grid. */
+    .shell{
+      display:grid;
+      grid-template-columns:auto minmax(0,1fr) auto;
+      grid-template-rows:56px auto auto;
+      grid-template-areas:
+        "brand nav  foot"
+        "top  top  top"
+        "pages pages pages";
+      height:auto;min-height:100vh;
     }
-    .rail{flex-direction:column;overflow:visible}
-    /* column direction: flex-basis is HEIGHT — let the card size to content */
-    .rate-card{flex:0 0 auto}
-    .actions{grid-template-columns:repeat(4,1fr)}
-    .activity{max-height:210px}
-    .chat{border-right:none}
-    .stream{max-height:64vh}
-    .receipt{border-left:none!important;border-top:1px solid var(--line)}
-    .tagline{display:none}
+    .sidebar,.main{display:contents}
+    .brand{
+      grid-area:brand;padding-left:14px;position:sticky;top:0;z-index:31;
+      background:var(--topbar-bg);backdrop-filter:blur(10px);
+    }
+    .brand .wordmark{display:none}
+    .nav{
+      grid-area:nav;position:sticky;top:0;z-index:31;
+      background:var(--topbar-bg);backdrop-filter:blur(10px);
+      flex-direction:row;align-items:center;justify-content:flex-start;
+      gap:4px;min-width:0;padding:0 4px;
+      overflow-x:auto;overflow-y:hidden;
+    }
+    .nav::-webkit-scrollbar{height:0}
+    .nav-h{display:none}
+    .nav button{width:auto;padding:8px 11px;white-space:nowrap;font-size:13.5px;gap:8px}
+    .nav button svg{width:15px;height:15px}
+    .sb-foot{
+      grid-area:foot;position:sticky;top:0;z-index:31;
+      background:var(--topbar-bg);backdrop-filter:blur(10px);
+      margin-top:0;border-top:none;padding-top:0;padding-right:14px;
+      flex-direction:row;align-items:center;gap:8px;
+    }
+    .walletrow .wl,.walletrow .wv.idle,.userrow .un{display:none}
+    .balcard,.sb-cta{display:none}
+    .topbar{
+      grid-area:top;position:sticky;top:56px;z-index:30;
+      border-top:1px solid var(--line);
+    }
+    .pages{grid-area:pages;min-height:0}
+    .page{height:auto;overflow:visible}
+    #page-send.on{overflow:visible}
+    .pagein{padding:28px 20px 48px}
+    .pagein h1{font-size:28px}
+    .sendgrid{display:flex;flex-direction:column;min-height:0}
+    .chat{border-right:none;border-bottom:1px solid var(--line)}
+    .stream{max-height:58vh}
+    #sendTapeSlot{overflow:visible;padding:20px 18px 30px}
     .chip.usdg{display:none}
-    .wordmark{letter-spacing:.12em}
   }
   @media (max-width:640px){
-    .topbar{gap:9px;padding:0 12px}
+    .shell{grid-template-rows:52px auto auto}
+    .topbar{top:52px;gap:8px;padding:0 10px}
     .viewtog button{padding:4px 9px}
+    .corridorChip,.health span{font-size:11.5px}
+    .nav button{padding:8px 9px;font-size:13px;gap:0}
+    .nav button span{display:none}
+    .pagein{padding:24px 16px 44px}
+    .pagein h1{font-size:26px}
+    .tiles{grid-template-columns:1fr}
+    .filters{gap:9px}
+    .seg{width:100%}
+    .seg button{flex:1;padding:9px 6px}
+    .search{min-width:100%}
     .inputs{flex-wrap:wrap}
     #amount{width:100%;flex:auto}
     .inputs button{width:100%}
     .stream{padding:18px 14px 12px}
-    .receipt{padding:20px 14px 26px}
+    #sendTapeSlot{padding:18px 14px 28px}
+    #receiptSlot{padding:24px 14px 48px}
     .composer{padding:12px 14px 16px}
+    .panel{padding:17px 16px 19px}
+    .tile{padding:14px 15px 13px}
   }
 </style>
+<script>
+/* theme before first paint — light is the default, dark on request */
+try {
+  document.documentElement.setAttribute("data-theme",
+    localStorage.getItem("pesaroute.theme") === "dark" ? "dark" : "light");
+} catch (e) {
+  document.documentElement.setAttribute("data-theme", "light");
+}
+</script>
 </head>
 <body>
 
-<header class="topbar">
-  <div class="mark">
-    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-      <circle cx="5" cy="20" r="3.2" stroke="#f0b429" stroke-width="1.8"/>
-      <circle cx="21" cy="6" r="3.2" stroke="#3ddc97" stroke-width="1.8"/>
-      <path d="M7.6 17.8 C 12 14, 14 12, 18.4 8.2" stroke="#e9e6df" stroke-width="1.6" stroke-dasharray="3 2.6"/>
-      <path d="M14.5 6.5 h6 v6" stroke="#f0b429" stroke-width="1.4" opacity=".55"/>
-    </svg>
-    <span class="wordmark">PESA<b>ROUTE</b></span>
-  </div>
-  <span class="tagline">autonomous remittance &middot; naira &rarr; shilling</span>
-  <div class="grow"></div>
-  <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
-  <span class="chip" id="corridorChip">NG &rarr; KE only</span>
-  <div class="viewtog" role="group" aria-label="View mode">
-    <button type="button" id="viewSimple" class="on" aria-pressed="true">Simple</button>
-    <button type="button" id="viewDemo" aria-pressed="false">Demo</button>
-  </div>
-  <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
-</header>
+<div class="shell">
 
-<main class="layout">
-
-  <!-- ══ wallet rail ══ -->
-  <aside class="rail" id="rail" aria-label="Wallet">
-    <div class="rate-card" title="Corridor reference rate from the quote engine — evidence shown with its source">
-      <div class="rc-label">1 USDG buys</div>
-      <div class="rc-big"><span id="rateBig">&mdash;</span><span class="rc-cur" id="rateCur">NGN</span></div>
-      <div class="rc-sub" id="rateSub">loading corridor rate&hellip;</div>
-      <div class="rc-src" id="rateSrc"></div>
+  <!-- ══ sidebar ══ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">
+        <svg width="19" height="19" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+          <circle cx="5" cy="20" r="3.2" stroke="#f0b429" stroke-width="2.2"/>
+          <circle cx="21" cy="6" r="3.2" stroke="#3ddc97" stroke-width="2.2"/>
+          <path d="M7.6 17.8 C 12 14, 14 12, 18.4 8.2" stroke="currentColor" stroke-width="1.9" stroke-dasharray="3 2.6"/>
+        </svg>
+      </span>
+      <span class="wordmark">PESA<b>ROUTE</b></span>
     </div>
 
-    <div class="actions">
-      <button type="button" class="act" id="railSend" title="Jump to the send composer">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>Send</button>
-      <button type="button" class="act" id="railActivity" title="Recent transfers">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Activity</button>
-      <button type="button" class="act" id="railVerify" title="Re-hash the receipt server-side and compare">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Verify</button>
-      <button type="button" class="act" id="railSave" title="Save the current receipt as an image">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></svg>Save</button>
-    </div>
-
-    <div class="rail-sec">
-      <div class="rail-h"><span>recent activity</span><button type="button" id="railReload" title="Reload rate + activity">&#8635;</button></div>
-      <div class="activity" id="activityList">
-        <div class="act-empty">loading&hellip;</div>
+    <div class="balcard">
+      <span class="bal-lab">Your dollars</span>
+      <b id="balUsd">&mdash;</b>
+      <span id="balNgn">connect a wallet to see it in naira</span>
+      <div class="bal-rule"></div>
+      <div class="bal-rate">
+        <span class="k">Today's rate</span>
+        <span class="v"><span id="rateBig">&mdash;</span><span id="rateCur">NGN</span></span>
       </div>
     </div>
 
-    <div class="rail-foot"><span class="chip">level-B &middot; human signs once</span></div>
+    <div class="sb-cta">
+      <button type="button" id="sbDeposit">Deposit</button>
+      <button type="button" id="sbSend" class="solid">Send</button>
+    </div>
+
+    <nav class="nav" aria-label="Pages">
+      <div class="nav-h">Menu</div>
+      <button type="button" data-page="home" class="on" aria-current="page" title="Home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.6 12 4l8 6.6V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg><span>Home</span>
+      </button>
+      <button type="button" data-page="send" title="Send">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4 3 11.2l7.2 2.6L12.8 21z"/><path d="M10.2 13.8 21 4"/></svg><span>Send</span>
+      </button>
+      <button type="button" data-page="activity" title="Activity">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.6-6.5L13.6 18 16 12h5"/></svg><span>Activity</span>
+      </button>
+      <button type="button" data-page="receipt" title="Receipt">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12.5h5"/></svg><span>Receipt</span>
+      </button>
+    </nav>
+
+    <div class="sb-foot">
+      <div class="walletrow" id="walletRow">
+        <span class="wl">Wallet</span>
+        <span class="wv idle" id="walletAddr" title="Not connected">not connected</span>
+        <button type="button" id="walletBtn">Connect</button>
+        <button type="button" class="iconbtn" id="walletCopy" hidden title="Copy address" aria-label="Copy wallet address">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+        </button>
+      </div>
+      <div class="userrow">
+        <span class="avatar">P</span>
+        <span class="un">pesaroute &middot; demo</span>
+        <button type="button" class="iconbtn" id="themeBtn" title="Switch to dark theme" aria-label="Switch theme">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg>
+        </button>
+      </div>
+    </div>
   </aside>
 
-  <!-- ══ chat ══ -->
-  <section class="chat">
-    <div class="stream" id="stream"></div>
-    <div class="composer">
-      <div class="chips" id="chips"></div>
-      <div class="fund-row" id="fundRow">
-        <span class="pw-lab">fund with</span>
-        <div class="pw-opts" id="fundOpts">
-          <button type="button" data-fund="USDG" class="on">USDG &middot; x402</button>
-          <button type="button" data-fund="NGN">&#8358; NGN bank</button>
-          <button type="button" data-fund="KES">M-PESA STK &middot; KES</button>
+  <div class="main">
+
+    <header class="topbar">
+      <span class="tagline">send naira &rarr; shilling &middot; ~40 seconds</span>
+      <div class="grow"></div>
+      <span class="chip usdg demo-only">x402 &middot; 0.05 USDG / call</span>
+      <span class="chip" id="corridorChip">NG &rarr; KE only</span>
+      <div class="viewtog" role="group" aria-label="View mode">
+        <button type="button" id="viewSimple" class="on" aria-pressed="true">Simple</button>
+        <button type="button" id="viewDemo" aria-pressed="false">Demo</button>
+      </div>
+      <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
+    </header>
+
+    <div class="pages">
+
+      <!-- ══ Home ══ -->
+      <section class="page on" id="page-home" aria-label="Home">
+        <div class="pagein">
+          <div class="eyebrow" id="greetWhen">TODAY</div>
+          <h1 id="greetName">Welcome &#128075;</h1>
+          <p class="lede">Send naira to Kenya in about 40 seconds. You approve once &mdash;
+            the agent finds the cheapest safe route and does the rest.</p>
+
+          <div class="tiles">
+            <button type="button" class="tile" id="railSend">
+              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></span>
+              <span class="tn">Send money</span>
+              <span class="td">Naira in, shillings out &mdash; about 40 seconds.</span>
+            </button>
+            <button type="button" class="tile" id="tileDeposit">
+              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></svg></span>
+              <span class="tn">Deposit</span>
+              <span class="td">Fund a transfer with &#8358; bank transfer or M-PESA.</span>
+            </button>
+            <button type="button" class="tile" id="railActivity">
+              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
+              <span class="tn">Activity</span>
+              <span class="td">Every transfer, with its live status.</span>
+            </button>
+            <button type="button" class="tile" id="tileReceipt">
+              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12.5h5"/></svg></span>
+              <span class="tn">Receipt</span>
+              <span class="td">Open the last receipt, verify it, save it.</span>
+            </button>
+          </div>
+
+          <div class="panel">
+            <div class="panel-h">
+              <div>
+                <h2>Today's rate</h2>
+                <div class="sub">from the quote engine, source shown</div>
+              </div>
+            </div>
+            <div class="src-line" id="rateSub">loading corridor rate&hellip;</div>
+            <div class="src-line" id="rateSrc"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-h">
+              <div>
+                <h2>Recent activity</h2>
+                <div class="sub">live status, straight from the store</div>
+              </div>
+              <div class="ph-tools">
+                <button type="button" id="railVerify" title="Re-hash the receipt server-side and compare">verify</button>
+                <button type="button" id="railSave" title="Save the current receipt as an image">save</button>
+                <button type="button" id="railReload" title="Reload rate + activity">&#8635;</button>
+              </div>
+            </div>
+            <div class="activity" id="activityList" data-activity data-empty="home">
+              <div class="act-empty">loading&hellip;</div>
+            </div>
+          </div>
         </div>
-      </div>
-      <form class="inputs" id="composer" autocomplete="off">
-        <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
-        <input id="recipient" type="text" placeholder="recipient: +2547… · 0x… · ng:0123456789:033 · air:+2547…/air:+2348…" aria-label="Recipient">
-        <button type="submit" id="sendBtn">SEND &rarr;</button>
-      </form>
-      <div class="composer-note">exit: <b id="exitPick">phone or wallet</b> &middot; nothing moves until you check the details and approve once</div>
-    </div>
-  </section>
+      </section>
 
-  <!-- ══ receipt ══ -->
-  <aside class="receipt" id="receiptPane">
-    <div class="pane-label"><span>receipt / decision tape</span><span id="tapeStamp"></span></div>
-    <div id="tapeHost">
-      <div class="empty-tape">no transfer yet<span>run a flow from the chat &mdash; the tape prints here</span></div>
-    </div>
-    <div class="tape-actions" id="tapeActions" hidden></div>
-    <div id="verifyOut"></div>
-  </aside>
-</main>
+      <!-- ══ Send ══ -->
+      <section class="page" id="page-send" aria-label="Send">
+        <div class="sendgrid" id="sendGrid">
+          <section class="chat">
+            <div class="stream" id="stream"></div>
+            <div class="composer">
+              <div class="chips" id="chips"></div>
+              <div class="fund-row" id="fundRow">
+                <span class="pw-lab">pay with</span>
+                <div class="pw-opts" id="fundOpts">
+                  <button type="button" data-fund="USDG" class="on">USDG &middot; x402</button>
+                  <button type="button" data-fund="NGN">&#8358; NGN bank</button>
+                  <button type="button" data-fund="KES">M-PESA STK &middot; KES</button>
+                </div>
+              </div>
+              <form class="inputs" id="composer" autocomplete="off">
+                <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
+                <input id="recipient" type="text" placeholder="phone number &mdash; e.g. +254708374149" aria-label="Recipient">
+                <button type="submit" id="sendBtn">SEND &rarr;</button>
+              </form>
+              <div class="composer-note"><span id="exitLine" hidden>recipient gets <b id="exitPick">M-PESA in Kenya</b> &middot; </span>you approve once before anything moves</div>
+            </div>
+          </section>
+          <div id="sendTapeSlot">
+            <!-- the tape is one node: it lives here while you send, and
+                 moves to the Receipt page when a receipt is opened -->
+            <div class="tape-col" id="receiptPane">
+              <div class="pane-label">
+                <span><span class="simple-only">receipt</span><span class="demo-only">receipt / decision tape</span></span>
+                <span id="tapeStamp"></span>
+              </div>
+              <div id="tapeHost">
+                <div class="empty-tape">no transfer yet<span>send money &mdash; the receipt prints here</span></div>
+              </div>
+              <div class="tape-actions" id="tapeActions" hidden></div>
+              <div id="verifyOut"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ Activity ══ -->
+      <section class="page" id="page-activity" aria-label="Activity">
+        <div class="pagein">
+          <div class="eyebrow">YOUR PAYMENT RECORD</div>
+          <h1>Activity</h1>
+          <p class="lede">Follow your money, open a receipt, and check it was not altered.</p>
+
+          <div class="filters">
+            <div class="seg" id="actSeg" role="group" aria-label="Filter transfers">
+              <button type="button" data-filter="all" class="on">All</button>
+              <button type="button" data-filter="open">In progress</button>
+              <button type="button" data-filter="done">Delivered</button>
+            </div>
+            <input class="search" id="actSearch" type="search" placeholder="Search by phone number or transfer id" aria-label="Search activity">
+          </div>
+
+          <div class="activity" id="activityList2" data-activity data-empty="page" data-limit="30">
+            <div class="act-empty">loading&hellip;</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ Receipt ══ -->
+      <section class="page" id="page-receipt" aria-label="Receipt">
+        <div id="receiptSlot"></div>
+      </section>
+
+    </div><!-- /pages -->
+  </div><!-- /main -->
+</div><!-- /shell -->
 
 <script>
 "use strict";
@@ -689,10 +1093,18 @@ function post(path, payload, headers) {
 }
 
 /* ── flow specs (chips) ───────────────────────────────────── */
+/* M-PESA B2C recipients must be REGISTERED sandbox MSISDNs — Safaricom
+   answers ResultCode 2040 ("Credit Party customer type … can't be
+   supported") for anything else (docs/TESTNET.md). Two are registered:
+   +254708374149 (small payouts) and +254720999999 (fresh balance for the
+   big one). The sandbox also caps a single payout at ~250,000 KES
+   (ResultCode 3), which is why the review chip sends 1,900 USDG and not
+   2,000 — 258,800 KES gets declined. Risk still comes from the spec:
+   phoneAgeDays: 2 keeps the "new SIM" chip on the REVIEW path. */
 const CHIPS = [
   {
     label: "$200 · phone → M-PESA",
-    spec: { amountUsdg: 200, recipient: "+254712345678", phoneAgeDays: 800 },
+    spec: { amountUsdg: 200, recipient: "+254708374149", phoneAgeDays: 800 },
   },
   {
     label: "$200 · wallet → on-chain",
@@ -707,8 +1119,8 @@ const CHIPS = [
     spec: { amountUsdg: 200, recipient: "DROP TABLE recipients;" },
   },
   {
-    label: "new SIM · $2000 · review",
-    spec: { amountUsdg: 2000, recipient: "+254700011122", phoneAgeDays: 2 },
+    label: "new SIM · $1900 · review",
+    spec: { amountUsdg: 1900, recipient: "+254720999999", phoneAgeDays: 2 },
   },
   {
     label: "$200 · USDG → Naira",
@@ -745,20 +1157,22 @@ function recipientTypeOf(r) {
 /** Live exit readout — the recipient format IS the exit selector (single source of truth). */
 function updateExitPick() {
   const el = $("exitPick");
+  const line = $("exitLine");
   if (!el) return;
   const r = $("recipient").value.trim();
-  if (!r) { el.textContent = "phone or wallet"; return; }
+  if (!r) { if (line) line.hidden = true; return; }
+  if (line) line.hidden = false;
   const t = recipientTypeOf(r);
   el.textContent =
     t === "naira"
-      ? "Naira bank (NGN)"
+      ? "Naira in their bank account"
       : t === "airtime"
         ? /^air:\+234/.test(r)
-          ? "Airtime top-up (NGN)"
-          : "Airtime top-up (KES)"
+          ? "airtime top-up in Nigeria"
+          : "airtime top-up in Kenya"
         : t === "wallet"
-          ? "on-chain USDG"
-          : "M-PESA (KES)";
+          ? "USDG in their wallet"
+          : "M-PESA in Kenya";
 }
 function specFromInputs() {
   const amountUsdg = Number($("amount").value);
@@ -823,8 +1237,8 @@ async function runFlow(spec) {
     lastFx = (q.body && q.body.evidence && q.body.evidence.fx) || null;
     renderRoute(route);
     say("bot",
-      `Route locked: **${route.label}** — ${route.totalCostUsdg} USDG all-in, ` +
-      `~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.`);
+      `Best route found: **${route.label}** — costs ${route.totalCostUsdg} USDG, ` +
+      `arrives in ~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.`);
 
     // 2 ── free risk pre-check (know before you pay)
     const ap = "/v1/assess";
@@ -833,10 +1247,10 @@ async function runFlow(spec) {
       tool("POST", ap, a.status, a.ms, a.body && (a.body.error || a.body.reason));
       if (a.status === 400 && a.body.error === "invalid_recipient") {
         say("bot",
-          "Recipient rejected **before any payment** — `400 invalid_recipient`. " +
-          "A malformed recipient can never burn a tx hash. Hint: " + (a.body.hint || ""));
+          "That recipient doesn't look valid — **nothing was charged**. " +
+          "Hint: " + (a.body.hint || ""));
       } else if (a.status === 503) {
-        say("err", `Assessment refused, fail-closed: **${a.body.reason}** — the scorer never guesses.`);
+        say("err", `Safety check unavailable: **${a.body.reason}** — we never guess, so the transfer stays stopped.`);
       } else {
         say("err", `Assessment failed (${a.status}).`);
       }
@@ -848,16 +1262,16 @@ async function runFlow(spec) {
 
     if (verdict === "BLOCK") {
       say("bot",
-        `**Scorer veto: ${verdict}.** ${a.body.reasons.join("; ")}. ` +
-        "The server would answer `403 blocked_by_risk_scorer` — we don't burn a payment on a doomed transfer.");
+        `**We can't send this one** — ${a.body.reasons.join("; ")}. ` +
+        "Nothing was charged.");
       return;
     }
     if (verdict === "REVIEW") {
       say("bot",
-        `**Verdict: REVIEW** (${a.body.reasons.join("; ")}). Level-B autonomy: ` +
-        "the agent proceeds to the payment gate, but payout stays locked until a human signs once.");
+        `**Needs your approval** — ${a.body.reasons.join("; ")}. ` +
+        "Everything else is ready; the payout waits for your one signature.");
     } else {
-      say("bot", `**Verdict: ${verdict}** — ${a.body.action}. Evidence: \`${a.body.evidenceSource}\`.`);
+      say("bot", `**Safety check passed** — ${a.body.action}`);
     }
 
     // 3 ── execute: x402 gate (402 → pay → retry)
@@ -884,25 +1298,25 @@ async function execute(spec, paymentHeader, route) {
       // fiat pay-in: no x402 was charged — the transfer waits for the
       // sender's NGN/KES credit before the payout machinery may open
       say("bot",
-        `Transfer **created** (\`AWAITING_FUNDS\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` — anchored to the ledger. ` +
-        `Sender pays **${r.body.payWith.currency === "NGN" ? "₦" : ""}${r.body.payWith.amountLocal} ${r.body.payWith.currency}** in fiat — ${r.body.payWith.note}. ` +
-        "Next: **collect the funds** — accepted ≠ funded; the transfer moves only when the rail confirms the exact credit.");
+        `Transfer **created** — waiting for the sender's payment of **${r.body.payWith.currency === "NGN" ? "₦" : ""}${r.body.payWith.amountLocal} ${r.body.payWith.currency}**. ` +
+        `${r.body.payWith.note}. ` +
+        `Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` recorded. ` +
+        "Next: **collect the funds** — the transfer moves only once the payment is confirmed.");
       renderFundCard(r.body);
       return;
     }
     say("bot",
-      `Transfer **created** (\`${current.status}\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` ` +
-      "— anchored to the ledger, verifiable on the tape. " +
+      `Transfer **created** — receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` recorded. ` +
       (r.body.payWith
-        ? `Funded **${r.body.payWith.currency === "NGN" ? "₦" : ""}${r.body.payWith.amountLocal} ${r.body.payWith.currency}** (modelled on-ramp) — ${r.body.payWith.note}. `
+        ? `Paid **${r.body.payWith.currency === "NGN" ? "₦" : ""}${r.body.payWith.amountLocal} ${r.body.payWith.currency}** (modelled on-ramp) — ${r.body.payWith.note}. `
         : "") +
       (r.body.recipientType === "phone"
-        ? "Next: the M-PESA payout is one click away."
+        ? "Next: **send the M-PESA payout** — one click."
         : r.body.recipientType === "naira"
-          ? "Next: the **Naira off-ramp** payout is one click away (USDG → NGN)."
+          ? "Next: **send the Naira payout** — one click."
           : r.body.recipientType === "airtime"
-            ? `Next: the **airtime top-up** payout is one click away (USDG → prepaid credit${/^air:\+234/.test(String(r.body.recipient || "")) ? ", NGN-denominated" : ", KES-denominated"}).`
-            : "Next: this exit settles **on-chain USDG** through the escrow."));
+            ? "Next: **send the airtime top-up** — one click."
+            : "Next: **settle on-chain** through the escrow — one click."));
     return;
   }
 
@@ -920,17 +1334,17 @@ async function execute(spec, paymentHeader, route) {
 
   if (r.status === 400) {
     tool("POST", pp, 400, r.ms, r.body && r.body.error);
-    say("err", `Refused before payment: **${r.body.error}**${r.body.hint ? " — " + r.body.hint : ""}`);
+    say("err", `Stopped before any charge: **${r.body.error}**${r.body.hint ? " — " + r.body.hint : ""}`);
     return;
   }
   if (r.status === 403) {
     tool("POST", pp, 403, r.ms, "blocked_by_risk_scorer");
-    say("err", "Server-side scorer veto: `403 blocked_by_risk_scorer` — double-check after the free pre-assess.");
+    say("err", "Blocked by the safety check — nothing was charged. Try a different recipient.");
     return;
   }
   if (r.status === 503) {
     tool("POST", pp, 503, r.ms, r.body && r.body.reason);
-    say("err", `Transfer refused, fail-closed: **${r.body.reason}**`);
+    say("err", `Transfer stopped: **${r.body.reason}** — nothing was charged.`);
     return;
   }
   tool("POST", pp, r.status, r.ms, r.body && r.body.error);
@@ -1108,7 +1522,7 @@ async function doFund(msisdn) {
       current.payIn = { ...(current.payIn || {}), instrument: r.body.collection.instrument };
       await refreshTape();
       say("bot", r.body.collection.instrument === "stk_push"
-        ? `**STK push sent** to \`${r.body.collection.msisdn}\` — approve on the handset. Accepted ≠ funded: the debit must come back via the STK callback.`
+        ? `**M-PESA prompt sent** to \`${r.body.collection.msisdn}\` — approve it on the phone. The transfer waits until the payment is confirmed.`
         : `**Virtual account \`${r.body.collection.accountNumber}\`** (${r.body.collection.bankName}) issued — send exactly **₦${Number(r.body.collection.amountLocal).toLocaleString("en-US")} NGN** with reference \`${String(r.body.collection.reference).slice(0, 8)}…\`.`);
       renderFundedCard(r.body.collection);
     } else if (r.status === 503) {
@@ -1168,10 +1582,10 @@ async function doFundCallback() {
       await refreshTape();
       void loadActivity();
       say("bot",
-        `**Funds confirmed** — the exact ${kes ? "KES" : "NGN"} credit arrived via the rail callback, status → \`${next}\`. ` +
+        `**Payment confirmed** — the ${kes ? "KES" : "NGN"} credit arrived, status → \`${next}\`. ` +
         (next === "REVIEW"
-          ? "The stored verdict was **REVIEW** — level-B: payout stays locked until a human signs once."
-          : "Accepted ≠ funded is over — the payout leg is now open."));
+          ? "It still needs **your approval** before the payout."
+          : "The payout can go out now."));
     } else if (r.status === 200) {
       say("err", `Callback processed but not funded: **${r.body.note || "no credit"}** — the transfer stays \`AWAITING_FUNDS\`.`);
       await refreshTape();
@@ -1287,22 +1701,22 @@ function fillTapeSections({ route, risk, preview }) {
   const parts = [];
 
   if (risk) {
-    parts.push(`<div class="t-sec"><div class="t-lab">risk verdict</div>
+    parts.push(`<div class="t-sec"><div class="t-lab"><span class="simple-only">safety check</span><span class="demo-only">risk verdict</span></div>
       <div class="t-grid">
         <span class="k">verdict</span><span class="v"><span class="pill ${esc(risk.verdict)}">${esc(risk.verdict)}</span></span>
         <span class="k demo-only">score</span><span class="v demo-only">${esc(risk.riskScore)} / 100</span>
-        <span class="k">evidence</span><span class="v">${esc(risk.evidenceSource)}</span>
+        <span class="k"><span class="simple-only">checked</span><span class="demo-only">evidence</span></span><span class="v">${esc(risk.evidenceSource)}</span>
         ${(risk.reasons || []).map((r) => `<span class="k">why</span><span class="v" style="font-weight:400">${esc(r)}</span>`).join("")}
       </div></div>`);
   }
 
   if (route) {
-    parts.push(`<div class="t-sec"><div class="t-lab">route · cheapest selected</div>
+    parts.push(`<div class="t-sec"><div class="t-lab"><span class="simple-only">how it gets there</span><span class="demo-only">route · cheapest selected</span></div>
       <div class="t-grid">
         <span class="k">provider</span><span class="v">${esc(route.label)}</span>
-        <span class="k">all-in cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
+        <span class="k"><span class="simple-only">total cost</span><span class="demo-only">all-in cost</span></span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
         <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} ${outCurrency(route, current)}</span>
-        <span class="k">eta</span><span class="v">~${esc(route.etaSeconds)}s</span>
+        <span class="k"><span class="simple-only">arrives in</span><span class="demo-only">eta</span></span><span class="v">~${esc(route.etaSeconds)}s</span>
       </div></div>`);
   }
 
@@ -1560,7 +1974,7 @@ async function doApprove() {
     const r = await post(`/v1/transfers/${id}/approve`, {}, { "X-Approver": "human@pesaroute" });
     tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/approve`, r.status, r.ms, r.body && (r.body.note || r.body.error));
     if (r.status === 200) {
-      say("bot", `**Human signed once** (level-B) — approved by \`${r.body.approvedBy}\`, payout leg unblocked.`);
+      say("bot", `**Approved** — signed by \`${r.body.approvedBy}\`. The payout can go out now.`);
       await refreshTape();
       void loadActivity();
     } else {
@@ -1596,13 +2010,13 @@ async function doPayout() {
       void loadActivity();
       say("bot",
         (airtime
-          ? `AirtimeLine **accepted** — \`PAYOUT_SUBMITTED\`, trace \`${ackId}\`. `
+          ? `**Payout submitted** — AirtimeLine reference \`${ackId}\`. `
           : naira
-            ? `NairaLine **accepted** — \`PAYOUT_SUBMITTED\`, trace \`${ackId}\`. `
-            : `Daraja **accepted** — \`PAYOUT_SUBMITTED\`, conversation \`${ackId}\`. `) +
+            ? `**Payout submitted** — NairaLine reference \`${ackId}\`. `
+            : `**Payout submitted** — M-PESA conversation \`${ackId}\`. `) +
         (railOff
-          ? "**Accepted ≠ paid**: the real outcome arrives via the rail callback. "
-          : "**Accepted ≠ paid**: the real outcome arrives via the ResultURL callback. ") +
+          ? "Not done yet: it completes when the provider confirms delivery. "
+          : "Not done yet: it completes when the provider confirms delivery. ") +
         (r.body.note || ""));
     } else if (r.status === 503) {
       say("err",
@@ -1669,10 +2083,10 @@ async function doCallback() {
       await refreshTape();
       void loadActivity();
       say("bot", airtime
-        ? "**PAID** — the rail callback confirmed airtime credit delivered to the SIM. This is the only path to `PAID`: no callback, no PAID."
+        ? "**Delivered** — the provider confirmed the airtime reached the SIM. Nothing is ever marked delivered without that confirmation."
         : naira
-          ? "**PAID** — the rail callback confirmed settlement to the NUBAN. This is the only path to `PAID`: no callback, no PAID."
-          : "**PAID** — ResultURL callback confirmed delivery. This is the only path to `PAID`: no callback, no PAID.");
+          ? "**Delivered** — the provider confirmed the Naira reached the bank account. Nothing is ever marked delivered without that confirmation."
+          : "**Delivered** — the provider confirmed the money reached M-PESA. Nothing is ever marked delivered without that confirmation.");
     } else {
       say("err", `Callback rejected (${r.status}): ${r.body && r.body.error}`);
     }
@@ -1687,7 +2101,12 @@ async function doRefresh() {
 
 /* ── receipt verify (integrity) ───────────────────────────── */
 async function doVerify() {
-  if (!current) { say("err", "No transfer yet — run a flow, then verify its receipt."); return; }
+  if (!current) {
+    // said on the tape too — the stream may be on another page
+    verifyOut.innerHTML = `<div class="verify-out">No transfer yet — send money first, then verify its receipt.</div>`;
+    say("err", "No transfer yet — send money first, then verify its receipt.");
+    return;
+  }
   setBusy(true);
   try {
     const id = current.transfer_id || current.id;
@@ -1720,26 +2139,41 @@ async function loadRate() {
   const rev = activeCorridor === "KES_NGN";
   const r = await api(`/v1/quote?corridor=${activeCorridor}&amount=1`);
   const fx = r.status === 200 && r.body && r.body.evidence && r.body.evidence.fx;
+  if (fx && fx.usdgToNgn) ngnRate = Number(fx.usdgToNgn);
+  const src = fx
+    ? `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`
+    : "";
   if (rev && fx && fx.usdgToKes) {
-    $("rateBig").textContent = Number(fx.usdgToKes).toFixed(2);
+    const kes = Number(fx.usdgToKes).toFixed(2);
+    const ngn = Number(fx.usdgToNgn).toLocaleString("en-US");
+    $("rateBig").textContent = kes;
     $("rateCur").textContent = "KES";
-    $("rateSub").textContent = `USDG → KES · sender pays Shilling · recipient gets ₦${Number(fx.usdgToNgn).toLocaleString("en-US")}`;
-    $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
+    $("rateSub").textContent =
+      `${kes} KES per $1 · sender pays Shilling, recipient gets ₦${ngn}`;
+    $("rateSrc").textContent = src;
   } else if (fx && fx.usdgToNgn) {
-    $("rateBig").textContent = Number(fx.usdgToNgn).toLocaleString("en-US");
+    const ngn = Number(fx.usdgToNgn).toLocaleString("en-US");
+    const kes = Number(fx.usdgToKes).toFixed(2);
+    $("rateBig").textContent = ngn;
     $("rateCur").textContent = "NGN";
-    $("rateSub").textContent = `USDG → NGN · naira home rate · KES ${Number(fx.usdgToKes).toFixed(2)} secondary`;
-    $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
+    $("rateSub").textContent =
+      `₦${ngn} per $1 · ${kes} KES per $1 — naira is the home rate on this corridor`;
+    $("rateSrc").textContent = src;
   } else if (fx) {
-    $("rateBig").textContent = Number(fx.usdgToKes).toFixed(2);
+    const kes = Number(fx.usdgToKes).toFixed(2);
+    $("rateBig").textContent = kes;
     $("rateCur").textContent = "KES";
-    $("rateSub").textContent = "USDG → KES · naira → shilling";
-    $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
+    $("rateSub").textContent = `${kes} KES per $1`;
+    $("rateSrc").textContent = src;
   } else {
     $("rateBig").textContent = "—";
-    $("rateSub").textContent = r.net ? "api offline" : "rate unavailable";
+    $("rateCur").textContent = "";
+    $("rateSub").textContent = r.net
+      ? "API not reachable — the rate appears as soon as it is back"
+      : "rate unavailable right now";
     $("rateSrc").textContent = "";
   }
+  void readBalance(); // the naira line under the balance follows the rate
 }
 
 function shortRecip(v) {
@@ -1753,59 +2187,94 @@ function whenLabel(ms) {
   return today ? time : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
 }
 
-/** Activity list: append-only ledger receipts, status merged live from the store. */
+/* ── activity: one fetch, painted into every list on the page ─ */
+/** Ledger receipts (append-only) merged with live status from the store.
+ *  Home shows the latest few; the Activity page shows them all, filterable. */
+let actRows = null;      // null = not loaded / unavailable
+let actFilter = "all";   // all | open | done
+let actQuery = "";
+
 async function loadActivity() {
-  const host = $("activityList");
   const r = await api("/api/ledger");
   if (r.status !== 200) {
-    host.innerHTML = `<div class="act-empty">activity unavailable<span>API not reachable — retry with ↻</span></div>`;
+    actRows = null;
+    paintActivity("activity unavailable", "API not reachable — retry with ↻");
     return;
   }
   const rows = (r.body.receipts || [])
     .slice()
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-    .slice(0, 6);
-  if (!rows.length) {
-    host.innerHTML = `<div class="act-empty">nothing yet<span>run a scenario in the chat — transfers print here</span></div>`;
-    return;
-  }
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   // one round-trip for every live status — per-row probes would 404 on
   // ledger receipts whose transfers are gone (test leftovers), spamming
-  // the console; rows missing from the store fall back to the receipt's
-  // frozen status
+  // the console; rows missing from the store keep the receipt's status
   const list = await api("/v1/transfers");
   const live = new Map();
   if (list.status === 200 && list.body && list.body.transfers) {
     for (const t of list.body.transfers) live.set(String(t.id), t);
   }
+  actRows = rows.map((x) => ({ ...x, liveStatus: (live.get(String(x.id)) || {}).status || x.status }));
+  paintActivity();
+}
 
-  host.innerHTML = rows.map((x) => {
-    const st = (live.get(String(x.id)) || {}).status || x.status;
-    const active = current && String(current.transfer_id || current.id) === String(x.id);
-    const rail =
-      x.recipientType === "phone"
-        ? "M-PESA"
-        : x.recipientType === "naira"
-          ? "Naira"
-          : x.recipientType === "airtime"
-            ? "Airtime"
-            : "on-chain";
-    const icon =
-      x.recipientType === "phone" ? "☎" : x.recipientType === "naira" ? "₦" : x.recipientType === "airtime" ? "⚡" : "◇";
-    const stateLine = st
-      ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, x.recipientType, st))} · ${esc(whenLabel(x.createdAt))}`
-      : `${esc(whenLabel(x.createdAt))} · ${esc(x.risk ? x.risk.verdict : "")}`;
-    return `<button type="button" class="arow${active ? " on" : ""}" data-id="${esc(x.id)}"
-      title="${esc(x.route ? x.route.label : "")} · ${esc(x.risk ? x.risk.verdict : "")} · ${esc(x.id)}">
-      <span class="arow-ic">${icon}</span>
-      <span class="arow-main">
-        <span class="arow-t">${esc(shortRecip(x.recipient))} · ${rail}</span>
-        <span class="arow-s">${stateLine}</span>
-      </span>
-      <span class="arow-amt">${esc(x.amountUsdg)}<span>USDG</span></span>
-    </button>`;
-  }).join("");
-  host.querySelectorAll(".arow").forEach((b) => { b.onclick = () => loadTransfer(b.dataset.id); });
+function activityRowHtml(x) {
+  const st = x.liveStatus;
+  const active = current && String(current.transfer_id || current.id) === String(x.id);
+  const rail =
+    x.recipientType === "phone"
+      ? "M-PESA"
+      : x.recipientType === "naira"
+        ? "Naira"
+        : x.recipientType === "airtime"
+          ? "Airtime"
+          : "on-chain";
+  const icon =
+    x.recipientType === "phone" ? "☎" : x.recipientType === "naira" ? "₦" : x.recipientType === "airtime" ? "⚡" : "◇";
+  const stateLine = st
+    ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, x.recipientType, st))} · ${esc(whenLabel(x.createdAt))}`
+    : `${esc(whenLabel(x.createdAt))} · ${esc(x.risk ? x.risk.verdict : "")}`;
+  return `<button type="button" class="arow${active ? " on" : ""}" data-id="${esc(x.id)}"
+    title="${esc(x.route ? x.route.label : "")} · ${esc(x.risk ? x.risk.verdict : "")} · ${esc(x.id)}">
+    <span class="arow-ic">${icon}</span>
+    <span class="arow-main">
+      <span class="arow-t">${esc(shortRecip(x.recipient))} · ${rail}</span>
+      <span class="arow-s">${stateLine}</span>
+    </span>
+    <span class="arow-amt">${esc(x.amountUsdg)}<span>USDG</span></span>
+  </button>`;
+}
+
+function paintActivity(errTitle, errSub) {
+  document.querySelectorAll("[data-activity]").forEach((host) => {
+    if (errTitle) {
+      host.innerHTML = `<div class="act-empty">${esc(errTitle)}<span>${esc(errSub || "")}</span></div>`;
+      return;
+    }
+    let rows = actRows || [];
+    if (actFilter === "open") {
+      rows = rows.filter((x) => x.liveStatus && x.liveStatus !== "PAID" && x.liveStatus !== "PAYOUT_FAILED");
+    } else if (actFilter === "done") {
+      rows = rows.filter((x) => x.liveStatus === "PAID");
+    }
+    const q = actQuery.trim().toLowerCase();
+    if (q) {
+      rows = rows.filter((x) =>
+        String(x.recipient || "").toLowerCase().includes(q) ||
+        String(x.id || "").toLowerCase().includes(q));
+    }
+    const limit = Number(host.dataset.limit || 6);
+    const shown = rows.slice(0, limit);
+    if (!shown.length) {
+      const page = host.dataset.empty === "page";
+      host.innerHTML = `<div class="act-empty">${page ? "nothing yet" : "no transfers yet"}<span>${
+        page
+          ? "your transfers show here the moment you send one"
+          : "start a send — they'll appear here"
+      }</span></div>`;
+      return;
+    }
+    host.innerHTML = shown.map(activityRowHtml).join("");
+    host.querySelectorAll(".arow").forEach((b) => { b.onclick = () => loadTransfer(b.dataset.id); });
+  });
 }
 
 /**
@@ -1838,15 +2307,20 @@ async function loadTransfer(id) {
   };
   lastReceiptHash = current.receiptHash;
   if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
+  // opening a receipt takes you to the Receipt page — the tape rides along
+  go("receipt");
   renderTape();
   document.querySelectorAll(".arow").forEach((r) =>
     r.classList.toggle("on", String(r.dataset.id) === String(current.transfer_id)));
-  if (window.innerWidth <= 980) $("receiptPane").scrollIntoView({ behavior: "smooth" });
 }
 
 /* ── receipt as a shareable image (canvas, no deps) ──────── */
 function saveReceiptImage() {
-  if (!current) { say("err", "No receipt yet — run a transfer first, then save it."); return; }
+  if (!current) {
+    verifyOut.innerHTML = `<div class="verify-out">No receipt yet — run a transfer first, then save it.</div>`;
+    say("err", "No receipt yet — run a transfer first, then save it.");
+    return;
+  }
   const t = current;
   const W = 420, PAD = 24, INNER = W - PAD * 2;
   const F = (s, w) => `${w || 400} ${s}px "Cascadia Mono", ui-monospace, Menlo, Consolas, monospace`;
@@ -1975,6 +2449,208 @@ function saveReceiptImage() {
   }, "image/png");
 }
 
+/* ═══ shell: pages, theme, greeting ═══════════════════════════ */
+const PAGES = ["home", "send", "activity", "receipt"];
+
+/** Sidebar navigation. The receipt tape is ONE node: it rides along to
+ *  the Receipt page (full width) and back to the Send page (beside the
+ *  chat), so a receipt is never rendered twice and never lost. */
+function go(page) {
+  if (PAGES.indexOf(page) < 0) page = "home";
+  PAGES.forEach((p) => {
+    const el = $("page-" + p);
+    if (!el) return;
+    const on = p === page;
+    const was = el.classList.contains("on");
+    el.classList.toggle("on", on);
+    if (on && !was) el.scrollTop = 0;
+  });
+  document.querySelectorAll(".nav button").forEach((b) => {
+    const on = b.dataset.page === page;
+    b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  document.body.dataset.page = page;
+  if (page === "send") {
+    $("sendTapeSlot").appendChild($("receiptPane"));
+    scrollDown();
+  } else if (page === "receipt") {
+    $("receiptSlot").appendChild($("receiptPane"));
+  }
+}
+
+/* ── theme: light by default, dark on request ─────────────── */
+function setTheme(t) {
+  const dark = t === "dark";
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  const btn = $("themeBtn");
+  if (btn) {
+    const label = dark ? "Switch to light theme" : "Switch to dark theme";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.innerHTML = dark
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.1M12 19.1v2.1M4.4 12H2.3M21.7 12h-2.1M6.4 6.4 4.9 4.9M19.1 19.1l-1.5-1.5M17.6 6.4l1.5-1.5M4.9 19.1l1.5-1.5"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg>';
+  }
+  try { localStorage.setItem("pesaroute.theme", dark ? "dark" : "light"); } catch { /* private mode */ }
+}
+
+/* ── greeting: time of day + date, the 10kobo way ─────────── */
+function greet() {
+  const now = new Date();
+  const h = now.getHours();
+  const part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  const w = $("greetWhen"), n = $("greetName");
+  if (w) w.textContent = now.toLocaleDateString(undefined,
+    { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  if (n) n.textContent = part;
+}
+
+/* ═══ wallet — raw EIP-1193, zero dependencies ═══════════════ */
+/** Testnet chains PesaRoute settles on (public constants, docs/TESTNET.md). */
+const CHAINS = {
+  "0x66eee": {
+    name: "Arbitrum Sepolia",
+    rpc: "https://sepolia-rollup.arbitrum.io/rpc",
+    token: "0xFFC95faa3d63Cde504a05B567C600B78C0b41892",
+    decimals: 6,
+  },
+  "0xb616": {
+    name: "Robinhood Testnet",
+    rpc: "https://rpc.testnet.chain.robinhood.com",
+    token: "0x7E955252E15c84f5768B83c41a71F9eba181802F",
+    decimals: 6,
+  },
+};
+const DEFAULT_CHAIN = "0x66eee";
+/** Connected account, null until the user says yes. */
+let walletAddr = null;
+/** USDG → NGN from the last quote — the naira line under the balance. */
+let ngnRate = null;
+
+function shortAddr(a) { return a.slice(0, 6) + "…" + a.slice(-4); }
+
+function paintWallet() {
+  const v = $("walletAddr"), btn = $("walletBtn"), cp = $("walletCopy");
+  const usd = $("balUsd"), ngn = $("balNgn");
+  if (!v) return;
+  if (!walletAddr) {
+    v.textContent = "not connected";
+    v.className = "wv idle";
+    v.title = "Not connected";
+    if (btn) btn.hidden = false;
+    if (cp) cp.hidden = true;
+    if (usd) usd.textContent = "—";
+    if (ngn) ngn.textContent = "connect a wallet to see it in naira";
+    return;
+  }
+  v.textContent = shortAddr(walletAddr);
+  v.className = "wv";
+  v.title = walletAddr + " — click the icon to copy";
+  if (btn) btn.hidden = true;
+  if (cp) cp.hidden = false;
+}
+
+function rpc(method, params) {
+  return window.ethereum.request({ method, params });
+}
+
+async function switchChain(id) {
+  const c = CHAINS[id];
+  if (!c) return;
+  try {
+    await rpc("wallet_switchEthereumChain", [{ chainId: id }]);
+  } catch (err) {
+    if (err && err.code === 4902) {
+      try {
+        await rpc("wallet_addEthereumChain", [{
+          chainId: id,
+          chainName: c.name,
+          nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+          rpcUrls: [c.rpc],
+        }]);
+      } catch { /* declined */ }
+    }
+    /* declined — leave the balance alone */
+  }
+  void readBalance();
+}
+
+/** Real USDG balance, read straight off the chain the wallet is on. */
+async function readBalance() {
+  const usd = $("balUsd"), ngn = $("balNgn");
+  if (!walletAddr || !usd || !window.ethereum) return;
+  let chainId;
+  try { chainId = String(await rpc("eth_chainId")).toLowerCase(); } catch { return; }
+  const c = CHAINS[chainId];
+  if (!c) {
+    usd.textContent = "—";
+    if (ngn) {
+      ngn.innerHTML = 'on the wrong network — <button type="button" class="linkbtn" id="netSwitch">switch network</button>';
+      const b = $("netSwitch");
+      if (b) b.onclick = () => void switchChain(DEFAULT_CHAIN);
+    }
+    return;
+  }
+  try {
+    const data = "0x70a08231" + walletAddr.slice(2).toLowerCase().padStart(64, "0");
+    const res = await rpc("eth_call", [{ to: c.token, data }, "latest"]);
+    const bal = Number(BigInt(res || "0x0")) / Math.pow(10, c.decimals);
+    usd.textContent = "$" + bal.toLocaleString("en-US",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (ngn) {
+      ngn.textContent = ngnRate
+        ? "In naira: ₦" + Math.round(bal * ngnRate).toLocaleString("en-US")
+        : "In naira: rate loading…";
+    }
+  } catch {
+    usd.textContent = "—";
+    if (ngn) ngn.textContent = "balance unreadable on this network";
+  }
+}
+
+async function connectWallet() {
+  const btn = $("walletBtn");
+  if (!window.ethereum) {
+    const v = $("walletAddr");
+    if (v) {
+      v.textContent = "no wallet detected";
+      v.className = "wv idle";
+      v.title = "Install a browser wallet (MetaMask, Rabby) to connect";
+    }
+    if (btn) btn.textContent = "Get wallet";
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = "…"; }
+  try {
+    const accounts = await rpc("eth_requestAccounts");
+    walletAddr = accounts && accounts[0] ? accounts[0] : null;
+    paintWallet();
+    void readBalance();
+    if (window.ethereum.on && !connectWallet._bound) {
+      connectWallet._bound = true;
+      window.ethereum.on("accountsChanged", (a) => {
+        walletAddr = a && a[0] ? a[0] : null;
+        paintWallet();
+        void readBalance();
+      });
+      window.ethereum.on("chainChanged", () => void readBalance());
+    }
+  } catch { /* the user declined — stay disconnected */ }
+  if (btn) { btn.disabled = false; btn.textContent = "Connect"; }
+}
+
+function copyWallet() {
+  if (!walletAddr || !navigator.clipboard) return;
+  navigator.clipboard.writeText(walletAddr).then(() => {
+    const v = $("walletAddr");
+    if (!v) return;
+    v.textContent = "copied";
+    setTimeout(() => { if (walletAddr) v.textContent = shortAddr(walletAddr); }, 1100);
+  }).catch(() => { /* clipboard blocked */ });
+}
+
 /* ── boot ─────────────────────────────────────────────────── */
 function boot() {
   // chips
@@ -2033,17 +2709,63 @@ function boot() {
     runFlow(spec);
   };
 
-  // wallet rail actions
-  $("railSend").onclick = () => { const el = $("amount"); el.focus(); el.select(); };
+  /* ── sidebar: pages, quick actions, theme, wallet ──────── */
+  const openSend = (focusFund) => {
+    go("send");
+    if (focusFund) {
+      const row = $("fundRow");
+      if (row) { row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
+      const first = $("fundOpts").querySelector("button");
+      if (first) first.focus();
+    } else {
+      const el = $("amount");
+      el.focus();
+      el.select();
+    }
+  };
+  document.querySelectorAll(".nav button").forEach((b) => { b.onclick = () => go(b.dataset.page); });
+  $("railSend").onclick = () => openSend(false);
+  $("sbSend").onclick = () => openSend(false);
+  $("tileDeposit").onclick = () => openSend(true);
+  $("sbDeposit").onclick = () => openSend(true);
   $("railActivity").onclick = () => {
-    const host = $("activityList");
-    host.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    const first = host.querySelector(".arow");
+    go("activity");
+    const host = $("activityList2");
+    const first = host && host.querySelector(".arow");
     if (first) first.focus();
   };
-  $("railVerify").onclick = () => { void doVerify(); };
-  $("railSave").onclick = () => saveReceiptImage();
+  $("tileReceipt").onclick = () => go("receipt");
+  $("railVerify").onclick = () => { go("receipt"); void doVerify(); };
+  $("railSave").onclick = () => { go("receipt"); saveReceiptImage(); };
   $("railReload").onclick = () => { void loadRate(); void loadActivity(); };
+
+  // theme — light is the default, the moon/sun in the sidebar flips it
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem("pesaroute.theme"); } catch { /* private mode */ }
+  setTheme(savedTheme === "dark" ? "dark" : "light");
+  $("themeBtn").onclick = () => {
+    const now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    setTheme(now);
+  };
+
+  // wallet — connect, copy, and read the real balance off-chain
+  $("walletBtn").onclick = () => void connectWallet();
+  $("walletCopy").onclick = copyWallet;
+  paintWallet();
+
+  // Activity page: status filter + search (both plain client-side)
+  document.querySelectorAll("#actSeg button").forEach((b) => {
+    b.onclick = () => {
+      actFilter = b.dataset.filter;
+      document.querySelectorAll("#actSeg button").forEach((o) => o.classList.toggle("on", o === b));
+      paintActivity();
+    };
+  });
+  $("actSearch").oninput = () => { actQuery = $("actSearch").value; paintActivity(); };
+
+  // landing page
+  greet();
+  go("home");
 
   // health poll
   const dot = $("healthDot"), htext = $("healthText");
@@ -2073,22 +2795,23 @@ function boot() {
   // live carrier elapsed timer
   setInterval(tickTimer, 1000);
 
-  // greeting
+  // greeting — plain language first; the protocol deep-dive only greets
+  // the Demo view (judges), where the tool cards back it up
   say("bot",
-    "**PesaRoute** — an autonomous agent that moves naira to shillings in ~40 seconds. " +
-    "It picks the cheapest route, scores the recipient for fraud, and only then asks for its 0.05 USDG (x402). " +
-    "The right-hand tape prints every decision as a receipt.");
+    "**PesaRoute** — send money from Nigeria to Kenya in about 40 seconds. " +
+    "You approve once; the agent picks the cheapest safe route and does the rest.");
   say("bot",
-    "Try a scenario below — or type your own: amount + recipient (phone or wallet). " +
-    "Watch the flow: `quote` → `assess` → `execute`.");
-  say("bot",
-    "**Fund selector** (under the chips): pay in **₦ NGN** via virtual account or **KES** via M-PESA STK push — " +
-    "the agent converts to USDG internally, the transfer waits in `AWAITING_FUNDS`, " +
-    "and only the rail's callback with the exact credit opens the payout.");
-  say("bot",
-    "**Reverse corridor** — the `KES in → ₦ out` chip flips the direction: the sender pays Shilling " +
-    "(M-PESA STK collection), the recipient gets Naira. Same pipeline, corridor-agnostic — " +
-    "the rate card and tape footer follow the active corridor.");
+    "Enter an amount and the recipient's phone number below — or tap an example to watch it run.");
+  if (document.body.classList.contains("view-demo")) {
+    say("bot",
+      "**Fund selector** (under the chips): pay in **₦ NGN** via virtual account or **KES** via M-PESA STK push — " +
+      "the agent converts to USDG internally, the transfer waits in `AWAITING_FUNDS`, " +
+      "and only the rail's callback with the exact credit opens the payout.");
+    say("bot",
+      "**Reverse corridor** — the `KES in → ₦ out` chip flips the direction: the sender pays Shilling " +
+      "(M-PESA STK collection), the recipient gets Naira. Same pipeline, corridor-agnostic — " +
+      "the rate card and tape footer follow the active corridor.");
+  }
 }
 boot();
 </script>
