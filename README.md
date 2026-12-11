@@ -99,7 +99,11 @@ POST /v1/transfers   recipient = "+2547…" | "ng:0123…" | "air:+234…" | "0x
 Judging criteria → our answer:
 
 - **Smart contract quality** — `RemittanceEscrow` (quote → settle/refund, OZ guards, NatSpec) + `MemoAnchor` (tamper-evident receipts); 32 tests incl. fuzz
-- **Product-market fit** — $50B+ African remittance market, 7–10% fee pain; send to a **phone number or wallet** (how people actually receive money); API-first so any app can build on us
+- **Product-market fit** — $50B+ remittance market into sub-Saharan Africa
+  ([World Bank data](https://data.worldbank.org/indicator/BX.TRF.PWKR.CD.DT?locations=ZG)),
+  7–10% fee pain — average cost to SSA was **8.46%** in Q3 2025
+  ([World Bank Remittance Prices Worldwide](https://remittanceprices.worldbank.org/));
+  send to a **phone number or wallet** (how people actually receive money); API-first so any app can build on us
 - **Innovation & creativity** — autonomous agent + x402 machine-payable API + cheapest-route selection + on-chain decision receipts
 - **Real problem solving** — NG→KE corridor families actually use, priced for real people, fraud-scored before payout
 - **Corridor-agnostic, proven** — NG→KE *and* KE→NG run the same pipeline; corridor #2 is a config value, not a rewrite
@@ -174,6 +178,7 @@ createQuote → settle) **passed on both chains**: [docs/TESTNET.md](docs/TESTNE
 airtime KES/NGN · wallet), fiat pay-in (₦ virtual account + M-PESA STK),
 reverse corridor KES→NGN, x402 verification, receipts/anchoring, break-it
 suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
+**pitch deck** (8 slides at `GET /deck`, print-to-PDF),
 **durable state** (SQLite — restart-proof transfers + replay protection) —
 **362 tests green**.
 ✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
@@ -181,6 +186,6 @@ suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
 2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service
 ([docs/TESTNET.md](docs/TESTNET.md)). ⏳ KES STK pay-in still needs
 `DARAJA_STK_PASSKEY` from the portal (fails closed 503 until then).
-⏭ Next: pitch deck + judging-gap pass, demo film on request
+⏭ Next: demo film + rehearsal on request
 ([docs/DEMO.md](docs/DEMO.md)), then GitHub push.
 See [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the week-by-week plan.
