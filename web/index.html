@@ -449,7 +449,7 @@
   <span class="tagline">autonomous remittance &middot; naira &rarr; shilling</span>
   <div class="grow"></div>
   <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
-  <span class="chip">NG &rarr; KE only</span>
+  <span class="chip" id="corridorChip">NG &rarr; KE only</span>
   <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
 </header>
 
@@ -545,6 +545,22 @@ let lastFx = null;
 /** Sender's funding choice — USDG pays x402 up front; NGN/KES run the
  *  pay-in leg: fiat is collected first, the fee rides the conversion. */
 let fundCur = "USDG";
+/** Active corridor — scenario chips switch it; quote/assess/create follow
+ *  it. NGN_KES is phase 1, KES_NGN is the reverse corridor (spoke #5). */
+let activeCorridor = "NGN_KES";
+
+function setCorridor(c) {
+  activeCorridor = c;
+  const chip = $("corridorChip");
+  if (chip) chip.textContent = c === "KES_NGN" ? "KE → NG · reverse" : "NG → KE only";
+  void loadRate(); // the rate card shows the SENDER's leg for this corridor
+}
+/** Shared by the fund-selector pills and scenario chips. */
+function setFund(f) {
+  fundCur = f;
+  document.querySelectorAll("#fundOpts button").forEach((x) =>
+    x.classList.toggle("on", x.dataset.fund === f));
+}
 
 /** Plain-language status — every state a human should be able to read at a glance. */
 const STATUS_TEXT = {
@@ -666,6 +682,18 @@ const CHIPS = [
     label: "$50 · USDG → Airtime KES",
     spec: { amountUsdg: 50, recipient: "air:+254712345678", phoneAgeDays: 800 },
   },
+  {
+    // reverse corridor (spoke #5): sender pays Shilling, recipient gets
+    // Naira — the same pipeline with the direction flipped
+    label: "$200 · KES in → ₦ out (reverse)",
+    spec: { amountUsdg: 200, recipient: "ng:0123456789:033", corridor: "KES_NGN" },
+    fund: "KES",
+  },
+  {
+    label: "$25 · KES in → NGN airtime (reverse)",
+    spec: { amountUsdg: 25, recipient: "air:+2348031234567", corridor: "KES_NGN", phoneAgeDays: 800 },
+    fund: "KES",
+  },
 ];
 
 function recipientTypeOf(r) {
@@ -697,7 +725,7 @@ function specFromInputs() {
   const recipient = $("recipient").value.trim();
   if (!Number.isFinite(amountUsdg) || amountUsdg <= 0) return null;
   if (!recipient) return null;
-  return { amountUsdg, recipient };
+  return { amountUsdg, recipient, corridor: activeCorridor };
 }
 function fillInputs(spec) {
   $("amount").value = spec.amountUsdg;
@@ -734,7 +762,7 @@ async function runFlow(spec) {
     // 1 ── quote: cheapest route, with gas evidence
     // recipient rides along so the server prices airtime in the SIM's
     // currency (air:+234 → NGN, air:+254 → KES)
-    const qp = `/v1/quote?corridor=NGN_KES&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}&recipient=${encodeURIComponent(spec.recipient)}`;
+    const qp = `/v1/quote?corridor=${encodeURIComponent(spec.corridor || "NGN_KES")}&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}&recipient=${encodeURIComponent(spec.recipient)}`;
     const q = await api(qp);
     if (q.net) { tool("GET", qp, 0, q.ms, "network unreachable"); say("err", "API unreachable — is `npm run dev:api` running on :3000?"); return; }
     if (q.status !== 200) {
@@ -1156,8 +1184,15 @@ function tapeSkeleton() {
   return `<div class="tape" id="tape">
     <div class="t-head"><span class="t-title">PESAROUTE · DECISION TAPE</span><span class="t-id">pre-transfer</span></div>
     <div id="tapeBody"></div>
-    <div class="t-foot">ng &rarr; ke &middot; corridor locked &middot; pesaroute</div>
+    <div class="t-foot">${corridorFootHtml()}</div>
   </div>`;
+}
+
+/** Tape footer — the corridor that actually ran (transfer's own field wins). */
+function corridorFootHtml(c) {
+  return (c || activeCorridor) === "KES_NGN"
+    ? "ke &rarr; ng &middot; reverse corridor &middot; pesaroute"
+    : "ng &rarr; ke &middot; corridor locked &middot; pesaroute";
 }
 
 /** Recipient-currency amount — fresh quotes carry amountOutMinor, transfers carry amountOutKes / amountOutNgn. */
@@ -1466,6 +1501,8 @@ function renderTape() {
   if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
   const tid = tapeHost.querySelector(".t-id");
   if (tid) tid.textContent = String(current.transfer_id || current.id || "").slice(0, 8) + "…";
+  const foot = tapeHost.querySelector(".t-foot");
+  if (foot) foot.innerHTML = corridorFootHtml(current.corridor);
   $("tapeStamp").textContent = new Date().toLocaleTimeString();
   fillTapeSections({ route: current.route, risk: current.risk, preview: false });
   renderActions();
@@ -1634,11 +1671,19 @@ async function doVerify() {
 /* ═══ wallet rail ═══════════════════════════════════════════ */
 
 /** Corridor rate card — real quote evidence, source shown with the number.
- *  NGN leads: naira is the home currency of the hub, KES rides as secondary. */
+ *  NGN leads on the forward corridor (naira is the home currency of the
+ *  hub); the reverse corridor shows the SENDER's KES leg, since that is
+ *  the money being collected. */
 async function loadRate() {
-  const r = await api("/v1/quote?corridor=NGN_KES&amount=1");
+  const rev = activeCorridor === "KES_NGN";
+  const r = await api(`/v1/quote?corridor=${activeCorridor}&amount=1`);
   const fx = r.status === 200 && r.body && r.body.evidence && r.body.evidence.fx;
-  if (fx && fx.usdgToNgn) {
+  if (rev && fx && fx.usdgToKes) {
+    $("rateBig").textContent = Number(fx.usdgToKes).toFixed(2);
+    $("rateCur").textContent = "KES";
+    $("rateSub").textContent = `USDG → KES · sender pays Shilling · recipient gets ₦${Number(fx.usdgToNgn).toLocaleString("en-US")}`;
+    $("rateSrc").textContent = `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`;
+  } else if (fx && fx.usdgToNgn) {
     $("rateBig").textContent = Number(fx.usdgToNgn).toLocaleString("en-US");
     $("rateCur").textContent = "NGN";
     $("rateSub").textContent = `USDG → NGN · naira home rate · KES ${Number(fx.usdgToKes).toFixed(2)} secondary`;
@@ -1898,8 +1943,12 @@ function boot() {
     b.textContent = c.label;
     b.onclick = () => {
       if (busy) return;
+      setCorridor(c.spec.corridor || "NGN_KES");
+      if (c.fund) setFund(c.fund);
       fillInputs(c.spec);
-      say("me", `send ${c.spec.amountUsdg} USDG → ${c.spec.recipient}`);
+      say("me",
+        `send ${c.spec.amountUsdg} USDG → ${c.spec.recipient}` +
+        (c.spec.corridor === "KES_NGN" ? " · corridor KES_NGN (reverse)" : ""));
       runFlow({ ...c.spec });
     };
     chipsHost.appendChild(b);
@@ -1909,9 +1958,7 @@ function boot() {
   document.querySelectorAll("#fundOpts button").forEach((b) => {
     b.onclick = () => {
       if (busy) return;
-      document.querySelectorAll("#fundOpts button").forEach((x) => x.classList.remove("on"));
-      b.classList.add("on");
-      fundCur = b.dataset.fund;
+      setFund(b.dataset.fund);
     };
   });
 
@@ -1979,6 +2026,10 @@ function boot() {
     "**Fund selector** (under the chips): pay in **₦ NGN** via virtual account or **KES** via M-PESA STK push — " +
     "the agent converts to USDG internally, the transfer waits in `AWAITING_FUNDS`, " +
     "and only the rail's callback with the exact credit opens the payout.");
+  say("bot",
+    "**Reverse corridor** — the `KES in → ₦ out` chip flips the direction: the sender pays Shilling " +
+    "(M-PESA STK collection), the recipient gets Naira. Same pipeline, corridor-agnostic — " +
+    "the rate card and tape footer follow the active corridor.");
 }
 boot();
 </script>

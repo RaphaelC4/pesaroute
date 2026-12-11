@@ -97,6 +97,26 @@ actions, recent activity), chat centre, receipt tape right. Click the
 > "Same loop the API does, but you can watch every decision print as a
 > receipt. One human signature in the middle — the agent never holds a key."
 
+## Beat 3d — the corridor flips (15s)
+
+Click the **$200 · KES in → ₦ out (reverse)** chip — nothing else changes,
+everything flips:
+
+- header chip flips to **KE → NG · reverse**, the rate card re-quotes to
+  **129.40 KES** ("sender pays Shilling · recipient gets ₦1,650"), the tape
+  footer prints `ke → ng · reverse corridor`
+- route locked: **Naira bank payout — recipient gets 327,772.5 NGN** — the
+  same rails, the direction is the only thing that changed
+- with the **KES · STK** fund pill: sender pays **25,886.47 KES** (fee
+  embedded) → `AWAITING_FUNDS` → STK push fails closed until the portal
+  passkey lands (honest 503, transfer never moves)
+- switch the fund pill to **USDG · x402** → send again → **pay · demo nonce**
+  → `202 QUEUED` → **submit Naira payout** → NairaLine accepts
+  (`NLR-MOCK-*`, accepted ≠ paid) → **simulate callback → PAID**
+
+> "One pipeline, two directions — corridor #2 is a config value, not a
+> rewrite. The architecture is corridor-agnostic, and you just watched it."
+
 ## Beat 4 — Break it (20s)
 
 ```bash

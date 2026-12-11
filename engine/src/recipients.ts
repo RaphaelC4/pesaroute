@@ -65,6 +65,12 @@ export type Recipient = PhoneRecipient | WalletRecipient | NairaRecipient | Airt
 const DEST_DIAL: Record<Corridor, string> = {
   NGN_KES: "+254",
   GHS_KES: "+254", // Ghana is corridor #2 (source); destination stays KE
+  // Reverse corridor destination is Nigeria — but Nigeria has no phone
+  // payout rail here: normalizeKePhone only ever yields +254, so a +254
+  // phone fails this prefix and a +234 phone never normalises. Plain
+  // phones are rejected by construction; the reverse exits are exactly
+  // ng: (bank), air:+234 (NGN airtime) and 0x wallets.
+  KES_NGN: "+234",
 };
 
 const WALLET_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -153,3 +159,16 @@ export const RECIPIENT_HINT =
   "recipient must be a wallet (0x…), a Kenyan phone number (+2547… / 07…), " +
   "a naira account (ng:0123456789:033), or an airtime top-up " +
   "(air:+254712345678 in KES, air:+2348031234567 in NGN)";
+
+/** Same hint, corridor-aware: the reverse corridor pays out in Nigeria,
+ *  where this product has no phone rail — steer to bank / airtime / wallet. */
+export function recipientHint(corridor: Corridor): string {
+  if (corridor === "KES_NGN") {
+    return (
+      "recipient must be a wallet (0x…), a naira account (ng:0123456789:033), " +
+      "or NGN airtime (air:+2348031234567) — the KES→NGN corridor pays out in Nigeria " +
+      "(Kenyan phones belong to the NGN_KES corridor)"
+    );
+  }
+  return RECIPIENT_HINT;
+}

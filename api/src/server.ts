@@ -16,10 +16,10 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { getQuotes, getQuotesAsync, USDG_TO_NGN, FX } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
-import { detectRecipient, RECIPIENT_HINT, type Recipient } from "../../engine/src/recipients.ts";
+import { detectRecipient, recipientHint, type Recipient } from "../../engine/src/recipients.ts";
 import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
-import type { RiskInput } from "../../engine/src/types.ts";
+import { CORRIDORS, type RiskInput, type Corridor } from "../../engine/src/types.ts";
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
@@ -132,7 +132,16 @@ async function handle(
 
   // ── Quote (free, no payment needed) ───────────────────────
   if (req.method === "GET" && url.pathname === "/v1/quote") {
-    const corridor = (url.searchParams.get("corridor") ?? "NGN_KES") as "NGN_KES";
+    // Unknown corridors are refused before any maths: FX[unknown] would
+    // be undefined and every downstream number NaN.
+    const corridorRaw = url.searchParams.get("corridor") ?? "NGN_KES";
+    if (!(CORRIDORS as readonly string[]).includes(corridorRaw)) {
+      return json(res, 400, {
+        error: `unknown corridor '${corridorRaw}'`,
+        hint: `corridor must be one of: ${CORRIDORS.join(", ")}`,
+      });
+    }
+    const corridor = corridorRaw as Corridor;
     const amount = Number(url.searchParams.get("amount"));
     const payoutRaw = url.searchParams.get("payout");
     if (
@@ -160,7 +169,7 @@ async function handle(
     // recipient the quote defaults to KES (the corridor's destination SIM).
     let airtimeCurrency: "KES" | "NGN" | undefined;
     if (payout === "airtime") {
-      const rec = detectRecipient(url.searchParams.get("recipient") ?? "");
+      const rec = detectRecipient(url.searchParams.get("recipient") ?? "", corridor);
       if (rec?.type === "airtime") airtimeCurrency = rec.currency;
     }
     try {
@@ -206,9 +215,19 @@ async function handle(
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
       return json(res, 400, { error: "amountUsdg must be a positive number" });
     }
-    const rec = detectRecipient(String(recipient));
+    // corridor-aware: a free pre-check must refuse what create would refuse
+    // (a reverse recipient judged by forward rules would pass then 400 later)
+    const assessCorridorRaw = String(body.corridor ?? "NGN_KES");
+    if (!(CORRIDORS as readonly string[]).includes(assessCorridorRaw)) {
+      return json(res, 400, {
+        error: `unknown corridor '${assessCorridorRaw}'`,
+        hint: `corridor must be one of: ${CORRIDORS.join(", ")}`,
+      });
+    }
+    const assessCorridor = assessCorridorRaw as Corridor;
+    const rec = detectRecipient(String(recipient), assessCorridor);
     if (!rec) {
-      return json(res, 400, { error: "invalid_recipient", hint: RECIPIENT_HINT });
+      return json(res, 400, { error: "invalid_recipient", hint: recipientHint(assessCorridor) });
     }
 
     const riskInput: RiskInput = {
@@ -284,7 +303,14 @@ async function handle(
 
     // Validate BEFORE charging — a malformed or unroutable request must
     // never burn a payment (and must never throw: the handler is crash-proof).
-    const { corridor = "NGN_KES", amountUsdg, recipient, payWith, payIn } = body ?? {};
+    const { corridor: corridorRaw = "NGN_KES", amountUsdg, recipient, payWith, payIn } = body ?? {};
+    if (!(CORRIDORS as readonly string[]).includes(String(corridorRaw))) {
+      return json(res, 400, {
+        error: `unknown corridor '${String(corridorRaw)}'`,
+        hint: `corridor must be one of: ${CORRIDORS.join(", ")}`,
+      });
+    }
+    const corridor = corridorRaw as Corridor;
     if (!amountUsdg || !recipient) {
       return json(res, 400, { error: "amountUsdg and recipient are required" });
     }
@@ -297,7 +323,7 @@ async function handle(
     // Detected and validated BEFORE any payment is taken.
     const rec = detectRecipient(String(recipient), corridor);
     if (!rec) {
-      return json(res, 400, { error: "invalid_recipient", hint: RECIPIENT_HINT });
+      return json(res, 400, { error: "invalid_recipient", hint: recipientHint(corridor) });
     }
 
     // Pay-with: modelled in-leg — the payer funds in NGN or KES and USDG

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { getQuotes, getQuotesAsync, bestRoute, gasCostUsdg, GAS_PER_HOP } from "./router.ts";
+import { getQuotes, getQuotesAsync, bestRoute, gasCostUsdg, GAS_PER_HOP, FX } from "./router.ts";
 import { createRpc } from "./chain.ts";
 
 describe("router", () => {
@@ -257,6 +257,37 @@ describe("router — airtime top-up exit", () => {
       assert.equal(r.totalCostUsdg, k.totalCostUsdg, `${r.id}: same rail, same float`);
       assert.ok(r.amountOutMinor > k.amountOutMinor * 10, `${r.id}: 1650 vs 129.4 rate`);
       assert.equal(k.label.includes("(NGN)"), false, "KES label stays plain");
+    }
+  });
+});
+
+describe("router — reverse corridor (KES_NGN)", () => {
+  it("quotes the naira exit in NGN at the home rate", () => {
+    const q = getQuotes("KES_NGN", 200, { payout: "naira" });
+    assert.equal(q.corridor, "KES_NGN");
+    for (const r of q.routes) {
+      assert.ok(r.path.includes("ngn"), `${r.id} must exit via the naira rail`);
+      assert.ok(r.label.includes("Naira bank payout"), `${r.id} label`);
+      // (200 − cost) × 1650 ≈ 327k NGN — the KES rate would give ≈ 25.6k
+      assert.ok(r.amountOutMinor > 100_000, `${r.id} must use the NGN rate`);
+    }
+  });
+
+  it("evidence carries both legs: sender's KES + recipient's NGN", () => {
+    const q = getQuotes("KES_NGN", 200, { payout: "naira" });
+    assert.equal(q.evidence.fx.usdgToKes, 129.4, "the sender pays KES at the corridor reference");
+    assert.equal(q.evidence.fx.usdgToNgn, 1650, "the recipient gets NGN at the home rate");
+    assert.equal(FX.KES_NGN, 129.4, "FX is the KES-per-USDG reference, never the destination rate");
+  });
+
+  it("same rails, same cost as forward — only the direction is new", () => {
+    const fwd = getQuotes("NGN_KES", 200, { payout: "naira" });
+    const rev = getQuotes("KES_NGN", 200, { payout: "naira" });
+    assert.equal(rev.routes.length, fwd.routes.length, "identical venue set");
+    for (const r of rev.routes) {
+      const f = fwd.routes.find((x) => x.id === r.id)!;
+      assert.equal(r.totalCostUsdg, f.totalCostUsdg, `${r.id}: same rails, same float`);
+      assert.equal(r.amountOutMinor, f.amountOutMinor, `${r.id}: naira exit prices identically`);
     }
   });
 });

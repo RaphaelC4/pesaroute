@@ -3,8 +3,14 @@
  */
 import type { ChainEvidence } from "./chain.ts";
 
-/** Supported corridors. NG→KE ships first; GHS is pitch-deck-only for now. */
-export type Corridor = "NGN_KES" | "GHS_KES";
+/** Supported corridors. NG→KE ships first; GHS is pitch-deck-only for now;
+ *  KES_NGN is the reverse corridor (phase-2 spoke #5): sender pays Shilling,
+ *  recipient gets Naira — USDG pivots in the middle either way. */
+export type Corridor = "NGN_KES" | "GHS_KES" | "KES_NGN";
+
+/** Runtime list — validation must never trust a client-supplied corridor
+ *  string (an unknown key would NaN the FX maths downstream). */
+export const CORRIDORS = ["NGN_KES", "GHS_KES", "KES_NGN"] as const satisfies readonly Corridor[];
 
 /** Risk verdicts produced by the fraud scorer. */
 export type RiskVerdict = "PASS" | "REVIEW" | "BLOCK";

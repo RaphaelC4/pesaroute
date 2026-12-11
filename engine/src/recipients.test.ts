@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { detectRecipient, normalizeKePhone, normalizeNgPhone, RECIPIENT_HINT } from "./recipients.ts";
+import { detectRecipient, normalizeKePhone, normalizeNgPhone, RECIPIENT_HINT, recipientHint } from "./recipients.ts";
 
 describe("detectRecipient — Opay-style: phone OR wallet", () => {
   // ── wallets ────────────────────────────────────────────────
@@ -146,5 +146,42 @@ describe("detectRecipient — airtime top-up exit", () => {
 
   it("hint advertises the airtime format", () => {
     assert.match(RECIPIENT_HINT, /air:/);
+  });
+});
+
+describe("detectRecipient — reverse corridor (KES_NGN)", () => {
+  it("accepts the reverse exits: naira bank, NGN airtime, wallet", () => {
+    assert.equal(detectRecipient("ng:0123456789:033", "KES_NGN")?.type, "naira");
+    assert.equal(detectRecipient("0x2222222222222222222222222222222222222222", "KES_NGN")?.type, "wallet");
+    const air = detectRecipient("air:+2348031234567", "KES_NGN");
+    assert.equal(air?.type, "airtime");
+    if (air?.type === "airtime") assert.equal(air.currency, "NGN", "currency follows the SIM, not the corridor");
+  });
+
+  it("rejects plain phones — Nigeria has no phone payout rail here", () => {
+    // +254 normalises fine but fails the destination prefix (+234)
+    assert.equal(detectRecipient("+254712345678", "KES_NGN"), null);
+    assert.equal(detectRecipient("0712345678", "KES_NGN"), null);
+    // +234 never normalises as a KE number — bank/airtime/wallet only
+    assert.equal(detectRecipient("+2348031234567", "KES_NGN"), null);
+  });
+
+  it("rejects KE airtime — value flows to the NG side in this corridor", () => {
+    assert.equal(detectRecipient("air:+254712345678", "KES_NGN"), null);
+  });
+
+  it("the forward corridor is untouched", () => {
+    assert.equal(detectRecipient("+254712345678", "NGN_KES")?.type, "phone");
+    assert.equal(detectRecipient("0712345678", "NGN_KES")?.type, "phone");
+    assert.equal(detectRecipient("air:+254712345678", "NGN_KES")?.type, "airtime");
+    assert.equal(detectRecipient("+2348031234567", "NGN_KES"), null, "wrong-country phone still refused");
+  });
+
+  it("hint steers reverse senders to bank / airtime / wallet", () => {
+    const h = recipientHint("KES_NGN");
+    assert.match(h, /ng:/);
+    assert.match(h, /air:\+234/);
+    assert.ok(!/\+2547/.test(h), "no Kenyan phone in the reverse hint");
+    assert.equal(recipientHint("NGN_KES"), RECIPIENT_HINT, "forward hint byte-identical");
   });
 });

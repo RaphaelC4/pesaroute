@@ -17,6 +17,10 @@ import { getGasPriceWei, type RpcClient } from "./chain.ts";
 export const FX: Record<Corridor, number> = {
   NGN_KES: 129.4,
   GHS_KES: 9.8, // placeholder — Ghana ships post-buildathon
+  // Reverse corridor: the SENDER's leg is KES (same KES-per-USDG
+  // reference); the recipient's NGN comes from USDG_TO_NGN on every
+  // NGN exit — FX is always the KES rate, never the destination rate.
+  KES_NGN: 129.4,
 };
 
 /**

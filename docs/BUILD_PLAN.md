@@ -62,7 +62,7 @@ is spokes.
 | USDG in → **airtime top-up** out | ✅ built (spoke #2 — mock rail, `air:` recipient — KES for `+254`, **NGN for `+234`**) |
 | **Pay with NGN / KES / USDG** (modelled in-leg) | ✅ built — selector at the payment card, USDG settles under the hood, x402 fee stays USDG |
 | **Fiat pay-in: ₦ NGN bank / M-PESA STK KES → USDG pivot → out** | ✅ built (spoke #3 — **real collection**: `payIn`, `AWAITING_FUNDS`, x402 skipped, fee embedded in the conversion; only the rail's callback with the exact credit opens payout — NGN on mock rail, KES STK live-verify pending) |
-| **Shilling in → Naira out** (reverse corridor) | 🔜 next — inbound KES rail (STK C2B) |
+| **Shilling in → Naira out** (reverse corridor) | ✅ built (spoke #5 — `corridor=KES_NGN`: KES STK pay-in + NairaLine NGN payout, USDG pivots in the middle; plain phones refused by construction on both sides) |
 
 **NGN leads the presentation:** naira is the home currency — the rate card
 shows `1 USDG = 1,650 NGN` first (KES secondary), every quote's evidence
@@ -89,8 +89,14 @@ carries `usdgToNgn`, and quotes/receipts lead with NGN amounts.
    conversion) → the rail's callback with the **exact** amount opens the
    normal payout machinery (`nextStatus` QUEUED or REVIEW). Amount mismatch
    never funds, replays are idempotent, unconfigured rails fail closed 503.
-5. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
-   recipient gets Naira. This is what makes the deck's "corridor #2,
+5. **Reverse corridor: KES → NGN.** ✅ shipped — same pipeline flipped: the sender
+   pays Shilling (M-PESA STK pay-in), the recipient gets Naira (NairaLine
+   off-ramp), USDG pivots in the middle either way. `corridor=KES_NGN` flows
+   through quote/assess/create with its own FX (the sender's KES leg at 129.4,
+   the recipient's NGN from the home rate) and its own recipient matrix — no
+   plain phones on either side: the reverse exits are exactly `ng:` (bank),
+   `air:+234` (NGN airtime) and wallets, refused by construction. Unknown
+   corridors 400 before any maths. This is what makes the deck's "corridor #2,
    architecture is corridor-agnostic" line *true* instead of a claim.
 
 **Why phase 1 stays NG→KE only:** one locked Safaricom credential has cost us 7
@@ -110,7 +116,8 @@ days — doubling integration surface against the *same* rail risks the Feb 28 d
 - ❌ Fully autonomous key-holding agent — agent proposes, **human signs**
 - ❌ KYC/compliance product — mention in deck, don't build
 - ❌ Multi-language UI — English is fine
-- ⏸️ Reverse KES→NGN — *deferred, not cut: USDG hub vision above* (naira off-ramp + both airtime currencies now shipped)
+
+*(Reverse KES→NGN shipped as spoke #5 — no longer deferred.)*
 
 ## The 60-second stage demo
 
