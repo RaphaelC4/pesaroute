@@ -121,6 +121,12 @@ everything flips:
   → `202 QUEUED` → **submit Naira payout** → NairaLine accepts
   (`NLR-MOCK-*`, accepted ≠ paid) → **simulate callback → PAID**
 
+The KES-funded transfer continues through exactly the same payout beats —
+`QUEUED` → **submit Naira payout** → `PAYOUT_SUBMITTED` (`NLR-MOCK-*`) →
+**simulate callback → PAID** → **verify receipt integrity** (`INTEGRITY OK`).
+Live-proven Dec 11, 2026 on transfer `172b839d`, full chain
+`AWAITING_FUNDS → QUEUED → PAYOUT_SUBMITTED → PAID`.
+
 > "One pipeline, two directions — corridor #2 is a config value, not a
 > rewrite. The architecture is corridor-agnostic, and you just watched it."
 
