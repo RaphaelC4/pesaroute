@@ -16,7 +16,7 @@
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + receipt tape with payout timeline | — |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
 | `cd agent && node src/index.ts` | agent quotes → risk-checks (chain reads for wallets, SIM signals for phones) → prepares → *"user signs once"* | 10 s |
-| `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.5 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
+| `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.05 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
 | Read [docs/BREAK_IT.md](docs/BREAK_IT.md) | every attack we tried, the defence that stops it, and our honest limitations | 3 min |
 | Read [docs/JUDGING.md](docs/JUDGING.md) | rubric mapping + prize/milestone mechanics | 2 min |
 
@@ -68,7 +68,7 @@ sister receiving shilling for rent.
 
 ```
 POST /v1/transfers   recipient = "+2547…" (M-PESA) or "0x…" (wallet)
-→ 402 { payTo, asset: "USDG", amount: 500000 }        ← exact x402 terms
+→ 402 { payTo, asset: "USDG", amount: 50000 }        ← exact x402 terms
 → client pays on-chain, retries with X-Payment-Signature: <tx hash>
 → server verifies the receipt on-chain (Transfer log, right token,
   right treasury, ≥ price, status 0x1, single-use)      ← real verification

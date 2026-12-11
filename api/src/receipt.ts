@@ -23,15 +23,17 @@ export interface TransferReceipt {
   evidenceSource: "chain" | "client-supplied";
   status: string;
   /**
-   * Modelled pay-with — present only when the payer funded in NGN/KES
-   * (USDG settles under the hood at the reference rate). Default-USDG
-   * receipts carry no such field, so their digests are unchanged.
+   * Pay-with — present only when the payer funded in NGN/KES instead of
+   * USDG. `modelled: true` = reference-rate demo conversion; `modelled:
+   * false` = real fiat collection (pay-in, fee embedded in amountLocal).
+   * Default-USDG receipts carry no such field, so their digests are
+   * unchanged.
    */
   payWith?: {
     currency: "NGN" | "KES";
     amountLocal: number;
     rate: number;
-    modelled: true;
+    modelled: boolean;
     note: string;
   };
   createdAt: number;

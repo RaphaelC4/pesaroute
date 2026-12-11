@@ -61,6 +61,7 @@ is spokes.
 | USDG in → **Naira** out (NGN off-ramp) | ✅ built (spoke #1 — mock rail, `ng:` recipient) |
 | USDG in → **airtime top-up** out | ✅ built (spoke #2 — mock rail, `air:` recipient — KES for `+254`, **NGN for `+234`**) |
 | **Pay with NGN / KES / USDG** (modelled in-leg) | ✅ built — selector at the payment card, USDG settles under the hood, x402 fee stays USDG |
+| **Fiat pay-in: ₦ NGN bank / M-PESA STK KES → USDG pivot → out** | ✅ built (spoke #3 — **real collection**: `payIn`, `AWAITING_FUNDS`, x402 skipped, fee embedded in the conversion; only the rail's callback with the exact credit opens payout — NGN on mock rail, KES STK live-verify pending) |
 | **Shilling in → Naira out** (reverse corridor) | 🔜 next — inbound KES rail (STK C2B) |
 
 **NGN leads the presentation:** naira is the home currency — the rate card
@@ -82,7 +83,13 @@ carries `usdgToNgn`, and quotes/receipts lead with NGN amounts.
    conversion (reference rate, `modelled: true`) on the transfer **and inside
    the signed receipt** — USDG settles under the hood, the x402 fee stays
    USDG, honest labels everywhere. Real on-ramps land post-submit.
-4. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
+4. **Fiat pay-in (real in-leg).** ✅ shipped: sender pays ₦ NGN into a virtual
+   account or approves a M-PESA STK push in KES → transfer parks in
+   `AWAITING_FUNDS` (x402 skipped, `API_PRICE_USDG` fee embedded in the
+   conversion) → the rail's callback with the **exact** amount opens the
+   normal payout machinery (`nextStatus` QUEUED or REVIEW). Amount mismatch
+   never funds, replays are idempotent, unconfigured rails fail closed 503.
+5. **Reverse corridor: KES → NGN.** Same pipeline flipped — sender pays Shilling,
    recipient gets Naira. This is what makes the deck's "corridor #2,
    architecture is corridor-agnostic" line *true* instead of a claim.
 

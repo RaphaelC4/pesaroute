@@ -1,15 +1,18 @@
 /**
  * Mock Daraja sandbox — TEST SUPPORT ONLY (never used in production).
  *
- * Emulates exactly the two endpoints the payout leg calls:
+ * Emulates exactly the endpoints the legs call:
  *   GET  /oauth/v1/generate?grant_type=client_credentials → Basic auth required
  *   POST /mpesa/b2c/v3/paymentrequest                      → Bearer auth required
+ *   POST /mpesa/stkpush/v1/processrequest                  → Bearer auth required
+ *                                                            (pay-in in-leg)
  *
  * Refusal paths mirror the real API so fail-closed behaviour is tested
  * against realistic shapes:
  *   Amount 666            → ResponseCode 1001 "Invalid Amount"
  *   bad MSISDN            → ResponseCode 1002 "Invalid MSISDN"
  *   missing auth          → 401 (exercises the token-refresh retry)
+ *   bad STK password      → 400 (must decode to shortcode+passkey+timestamp)
  *
  * Run standalone: node src/mocks/daraja.ts <port>
  */
@@ -20,11 +23,15 @@ export interface MockDaraja {
   close: () => Promise<void>;
   /** Every B2C request received (for assertions on body shape). */
   b2cRequests: unknown[];
+  /** Every STK Push request received (for assertions on body shape). */
+  stkRequests: unknown[];
 }
 
 export function startMockDaraja(port: number): Promise<MockDaraja> {
   let counter = 0;
+  let stkCounter = 0;
   const b2cRequests: unknown[] = [];
+  const stkRequests: unknown[] = [];
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
@@ -83,6 +90,69 @@ export function startMockDaraja(port: number): Promise<MockDaraja> {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/mpesa/stkpush/v1/processrequest") {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const auth = req.headers.authorization ?? "";
+        if (!auth.startsWith("Bearer ")) return send(401, { error: "invalid_token" });
+        let body: Record<string, unknown> = {};
+        try {
+          body = JSON.parse(raw || "{}");
+        } catch {
+          return send(400, { error: "bad json" });
+        }
+        stkRequests.push(body);
+        // The real sandbox rejects an STK Push whose Password/Timestamp are
+        // absent (HTTP 400) — and the Password must decode to
+        // shortcode+passkey+timestamp, so a client that skips the portal's
+        // base64 rule fails here too.
+        const password = String(body.Password ?? "");
+        const timestamp = String(body.Timestamp ?? "");
+        if (!password || !timestamp) {
+          return send(400, {
+            requestId: "mock-0002",
+            errorCode: "400.002.19",
+            errorMessage: "Bad Request - Invalid Password or Timestamp",
+          });
+        }
+        let decoded = "";
+        try {
+          decoded = Buffer.from(password, "base64").toString("utf8");
+        } catch {
+          decoded = "";
+        }
+        const shortcode = String(body.BusinessShortCode ?? "");
+        if (!decoded.startsWith(shortcode) || !decoded.endsWith(timestamp)) {
+          return send(400, {
+            requestId: "mock-0003",
+            errorCode: "400.002.19",
+            errorMessage: "Bad Request - Invalid Password",
+          });
+        }
+        if (body.Amount === 666) {
+          return send(200, { ResponseCode: "1001", ResponseDescription: "Invalid Amount" });
+        }
+        if (!/^254[17]\d{8}$/.test(String(body.PhoneNumber ?? ""))) {
+          return send(200, { ResponseCode: "1002", ResponseDescription: "Invalid MSISDN" });
+        }
+        stkCounter += 1;
+        return send(200, {
+          ResponseCode: "0",
+          ResponseDescription: "Success. Request accepted for processing",
+          MerchantRequestID: `MCK-STK-${stkCounter}`,
+          CheckoutRequestID: `ws_CO_STK_${Date.now()}_${stkCounter}`,
+        });
+      });
+      return;
+    }
+
+    // Test-support introspection: every B2C/STK request received (used by
+    // payin-rail.test.ts to assert the portal's STK password rule).
+    if (req.method === "GET" && url.pathname === "/__requests") {
+      return send(200, { b2cRequests, stkRequests });
+    }
+
     send(404, { error: "not found" });
   });
 
@@ -90,6 +160,7 @@ export function startMockDaraja(port: number): Promise<MockDaraja> {
     server.listen(port, "127.0.0.1", () => {
       resolve({
         b2cRequests,
+        stkRequests,
         close: () => new Promise<void>((r) => server.close(() => r())),
       });
     });

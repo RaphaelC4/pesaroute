@@ -21,7 +21,7 @@ full picture.
 | 2 | Forge a payment header (not a tx hash) | Format check before any RPC call | `402 malformed` |
 | 3 | Reference a tx that doesn't exist | `eth_getTransactionReceipt` → null | `402 not found on-chain` |
 | 4 | Replay one payment across requests | Single-use: tx hash consumed on success | `402 already used (replay)` |
-| 5 | Underpay (amount < price) | Transfer log amount ≥ 0.5 USDG (`payments.test.ts`) | `402` |
+| 5 | Underpay (amount < price) | Transfer log amount ≥ API price, 0.05 USDG (`payments.test.ts`) | `402` |
 | 6 | Pay the wrong treasury / wrong token | topics[2] == payTo, log.address == USDG (`payments.test.ts`) | `402` |
 | 7 | Failed on-chain tx (status 0x0) | Receipt status must be `0x1` (`payments.test.ts`) | `402` |
 | 8 | Kill the payment chain mid-flight | `failClosed()` → refusal, never a blind accept | `503 failClosed` |

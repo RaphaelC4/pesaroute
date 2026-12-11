@@ -23,13 +23,14 @@ import type { RiskInput } from "../../engine/src/types.ts";
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
-import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback } from "./mpesa.ts";
+import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStkCallback } from "./mpesa.ts";
 import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
+import { createVirtualAccount, payinConfigFromEnv, parsePayinCallback } from "./payin.ts";
 import { getStateStore, type Transfer } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
-const API_PRICE_USDG = 0.5; // price per transfer call, paid in USDG via x402
+const API_PRICE_USDG = 0.05; // price per transfer call, paid in USDG via x402
 const API_PRICE_UNITS = BigInt(Math.round(API_PRICE_USDG * 1e6)); // USDG = 6 decimals
 const PAY_TO = process.env.PAY_TO_ADDRESS ?? "0xYourTreasuryAddress";
 /** When set, risk decisions use real chain reads and fail closed if the RPC dies. */
@@ -283,7 +284,7 @@ async function handle(
 
     // Validate BEFORE charging — a malformed or unroutable request must
     // never burn a payment (and must never throw: the handler is crash-proof).
-    const { corridor = "NGN_KES", amountUsdg, recipient, payWith } = body ?? {};
+    const { corridor = "NGN_KES", amountUsdg, recipient, payWith, payIn } = body ?? {};
     if (!amountUsdg || !recipient) {
       return json(res, 400, { error: "amountUsdg and recipient are required" });
     }
@@ -308,6 +309,21 @@ async function handle(
       return json(res, 400, { error: "payWith must be 'USDG', 'NGN' or 'KES'" });
     }
 
+    // Pay-in: REAL fiat collection — the transfer waits in AWAITING_FUNDS
+    // until a rail callback confirms the credit, then the normal payout
+    // machinery runs. The x402 gate is skipped: the collected fiat IS the
+    // payment (the API_PRICE_USDG fee is embedded in the conversion below).
+    const payInCur = payIn === undefined || payIn === null ? null : String(payIn);
+    if (payInCur !== null && payInCur !== "NGN" && payInCur !== "KES") {
+      return json(res, 400, { error: "payIn must be 'NGN' or 'KES'" });
+    }
+    if (payInCur && payCur !== "USDG") {
+      return json(res, 400, {
+        error: "payWith and payIn are mutually exclusive",
+        hint: "payWith = modelled conversion at creation, payIn = real fiat collection after creation",
+      });
+    }
+
     let best;
     try {
       best = getQuotes(corridor, amountNum, {
@@ -320,90 +336,110 @@ async function handle(
       return json(res, 400, { error: (err as Error).message });
     }
 
-    // Modelled pay-with record — honest about what is happening: the local
-    // amount is a reference-rate conversion, USDG is what actually settles.
+    // Pay-with record — honest about what is happening. The modelled
+    // flavour is a reference-rate conversion (USDG settles under the hood);
+    // the pay-in flavour is REAL collection (the fee rides inside it).
+    const payCur2 = payInCur ?? payCur;
     const payWithInfo =
-      payCur === "USDG"
+      payCur2 === "USDG"
         ? undefined
         : {
-            currency: payCur as "NGN" | "KES",
+            currency: payCur2 as "NGN" | "KES",
             amountLocal:
-              Math.round(amountNum * (payCur === "NGN" ? USDG_TO_NGN : FX[corridor]) * 100) / 100,
-            rate: payCur === "NGN" ? USDG_TO_NGN : FX[corridor],
-            modelled: true as const,
-            note:
-              payCur === "NGN"
+              Math.round(
+                (amountNum + (payInCur ? API_PRICE_USDG : 0)) *
+                  (payCur2 === "NGN" ? USDG_TO_NGN : FX[corridor]) *
+                  100,
+              ) / 100,
+            rate: payCur2 === "NGN" ? USDG_TO_NGN : FX[corridor],
+            modelled: !payInCur,
+            note: payInCur
+              ? payInCur === "NGN"
+                ? `NGN collected via virtual account — ${API_PRICE_USDG} USDG x402 fee embedded in this conversion`
+                : `KES collected via M-PESA STK push — ${API_PRICE_USDG} USDG x402 fee embedded in this conversion`
+              : payCur === "NGN"
                 ? "modelled NGN on-ramp — USDG settles under the hood (reference rate, modelled for demo)"
                 : "modelled KES on-ramp — USDG settles under the hood (reference rate, modelled for demo)",
           };
 
     // Payment gate: x402 — if no valid payment presented, ask for it.
-    const paymentHeader = req.headers["x-payment-signature"];
-    if (!paymentHeader) {
-      return json(res, 402, {
-        x402: {
-          accepts: [
-            {
-              scheme: "exact",
-              network: PAY_RPC ? "robinhood-testnet" : "arbitrum-sepolia",
-              asset: "USDG",
-              payTo: PAY_TO,
-              maxAmountRequired: String(API_PRICE_UNITS), // USDG = 6 decimals
-              resource: "/v1/transfers",
-              description: "PesaRoute transfer creation",
-              maxTimeoutSeconds: 60,
-            },
-          ],
-          error: `Payment required: pay ${API_PRICE_USDG} USDG then retry with X-Payment-Signature: <payment tx hash>`,
-        },
-      });
-    }
-
-    const paymentNonce = String(paymentHeader);
+    // Skipped for pay-in: the collected fiat IS the payment (the fee is
+    // embedded in the conversion above), so a pay-in transfer is
+    // created without any payment header — the x402 fee stays on every
+    // USDG flow, it is never charged twice.
     let paymentProof: Record<string, unknown>;
-
-    // On-chain verification mode (PAY_RPC set): the header carries the
-    // payment tx hash and must be proven against the chain — fail closed
-    // if the chain is unreachable, reject if the proof is weak.
-    if (PAY_RPC) {
-      const guard = await failClosed("x402 payment verification", () =>
-        verifyPayment(
-          {
-            rpc: createRpc(PAY_RPC),
-            payTo: PAY_TO,
-            ...(USDG_TOKEN ? { token: USDG_TOKEN } : {}),
-            minAmount: API_PRICE_UNITS,
-          },
-          paymentNonce,
-        ),
-      );
-      if (!guard.ok || !guard.value) {
-        return json(res, 503, {
-          error: "payment_verification_unavailable",
-          failClosed: true,
-          reason: guard.reason,
-          message: "Transfer refused: payment could not be verified on-chain",
-        });
-      }
-      const verdict = guard.value;
-      if (!verdict.ok) {
-        return json(res, 402, {
-          x402: { error: `Payment rejected: ${verdict.reason}` },
-          hint: "pay the quoted amount, then send the tx hash in X-Payment-Signature",
-        });
-      }
-      // Check-and-mark in ONE durable INSERT: the nonce is rejected on the
-      // second attempt even if the process restarted in between.
-      if (!getStateStore().consumePayment(paymentNonce.toLowerCase())) {
-        return json(res, 402, {
-          x402: { error: "Payment rejected: tx hash already used (replay)" },
-          hint: "each payment tx authorises exactly one request",
-        });
-      }
-      paymentProof = { ...verdict.details, verified: "on-chain" as const };
+    if (payInCur) {
+      paymentProof = {
+        verified: "pay-in",
+        fee: `${API_PRICE_USDG} USDG embedded in the ${payInCur} conversion`,
+      };
     } else {
-      // Demo mode (local only): header presence = paid. Never for production.
-      paymentProof = { nonce: paymentNonce, verified: "demo" as const };
+      const paymentHeader = req.headers["x-payment-signature"];
+      if (!paymentHeader) {
+        return json(res, 402, {
+          x402: {
+            accepts: [
+              {
+                scheme: "exact",
+                network: PAY_RPC ? "robinhood-testnet" : "arbitrum-sepolia",
+                asset: "USDG",
+                payTo: PAY_TO,
+                maxAmountRequired: String(API_PRICE_UNITS), // USDG = 6 decimals
+                resource: "/v1/transfers",
+                description: "PesaRoute transfer creation",
+                maxTimeoutSeconds: 60,
+              },
+            ],
+            error: `Payment required: pay ${API_PRICE_USDG} USDG then retry with X-Payment-Signature: <payment tx hash>`,
+          },
+        });
+      }
+
+      const paymentNonce = String(paymentHeader);
+
+      // On-chain verification mode (PAY_RPC set): the header carries the
+      // payment tx hash and must be proven against the chain — fail closed
+      // if the chain is unreachable, reject if the proof is weak.
+      if (PAY_RPC) {
+        const guard = await failClosed("x402 payment verification", () =>
+          verifyPayment(
+            {
+              rpc: createRpc(PAY_RPC),
+              payTo: PAY_TO,
+              ...(USDG_TOKEN ? { token: USDG_TOKEN } : {}),
+              minAmount: API_PRICE_UNITS,
+            },
+            paymentNonce,
+          ),
+        );
+        if (!guard.ok || !guard.value) {
+          return json(res, 503, {
+            error: "payment_verification_unavailable",
+            failClosed: true,
+            reason: guard.reason,
+            message: "Transfer refused: payment could not be verified on-chain",
+          });
+        }
+        const verdict = guard.value;
+        if (!verdict.ok) {
+          return json(res, 402, {
+            x402: { error: `Payment rejected: ${verdict.reason}` },
+            hint: "pay the quoted amount, then send the tx hash in X-Payment-Signature",
+          });
+        }
+        // Check-and-mark in ONE durable INSERT: the nonce is rejected on the
+        // second attempt even if the process restarted in between.
+        if (!getStateStore().consumePayment(paymentNonce.toLowerCase())) {
+          return json(res, 402, {
+            x402: { error: "Payment rejected: tx hash already used (replay)" },
+            hint: "each payment tx authorises exactly one request",
+          });
+        }
+        paymentProof = { ...verdict.details, verified: "on-chain" as const };
+      } else {
+        // Demo mode (local only): header presence = paid. Never for production.
+        paymentProof = { nonce: paymentNonce, verified: "demo" as const };
+      }
     }
 
     // Pre-flight risk check — the fraud scorer has veto power.
@@ -461,9 +497,17 @@ async function handle(
     }
 
     const id = randomUUID();
+    // Pay-in transfers wait for the rail's credit before they can be
+    // queued; a REVIEW verdict is remembered as nextStatus and applied
+    // by the funding callback — the level-B gate is never bypassed.
+    const status = payInCur
+      ? "AWAITING_FUNDS"
+      : risk.verdict === "REVIEW"
+        ? "REVIEW"
+        : "QUEUED";
     putTransfer({
       id,
-      status: risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED",
+      status,
       corridor,
       recipient: recValue(rec),
       recipientType: rec.type,
@@ -474,10 +518,18 @@ async function handle(
         ? { amountOutNgn: best.amountOutMinor }
         : { amountOutKes: best.amountOutMinor }),
       ...(payWithInfo ? { payWith: payWithInfo } : {}),
+      ...(payInCur
+        ? {
+            payIn: {
+              feeUsdg: API_PRICE_USDG,
+              nextStatus: (risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED") as
+                | "QUEUED"
+                | "REVIEW",
+            },
+          }
+        : {}),
       createdAt: Date.now(),
     });
-
-    const status = risk.verdict === "REVIEW" ? "REVIEW" : "QUEUED";
 
     // Signed-decision memo: canonical receipt + SHA-256, anchored on-chain later
     const receipt: TransferReceipt = {
@@ -534,7 +586,18 @@ async function handle(
       risk,
       evidenceSource: receipt.evidenceSource,
       receipt: { hash: `0x${memoHash}`, verify: "POST /api/memo/verify" },
-      payment: { charged: `${API_PRICE_USDG} USDG`, ...paymentProof },
+      ...(payInCur
+        ? {
+            payIn: transfers.get(id)!.payIn,
+            fund: `POST /v1/transfers/${id}/fund`,
+          }
+        : {}),
+      payment: {
+        charged: payInCur
+          ? `${API_PRICE_USDG} USDG (embedded in the ${payInCur} conversion)`
+          : `${API_PRICE_USDG} USDG`,
+        ...paymentProof,
+      },
     });
   }
 
@@ -616,6 +679,143 @@ async function handle(
     });
   }
 
+  // ── Fund a pay-in transfer (the fiat collection leg) ────────
+  // Not x402-gated: the collected fiat IS the payment — the fee rides
+  // inside the conversion recorded at creation. This initiates the
+  // rail (virtual account / STK push); the transfer only leaves
+  // AWAITING_FUNDS when the rail's callback reports the real credit —
+  // accepted ≠ funded, same contract as every payout rail here.
+  const fundMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/fund$/);
+  if (req.method === "POST" && fundMatch) {
+    const id = fundMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (!t.payIn || !t.payWith) {
+      return json(res, 409, {
+        error: "not_payin_transfer",
+        message: "This transfer funds in USDG (x402) — no fiat collection leg exists",
+      });
+    }
+    if (t.status !== "AWAITING_FUNDS") {
+      return json(res, 409, {
+        error: `transfer is ${t.status}`,
+        message: "Only AWAITING_FUNDS transfers can collect funds",
+      });
+    }
+    let fundBody: any;
+    try {
+      fundBody = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+
+    // ── NGN leg: virtual account the sender pays into ─────────
+    if (t.payWith.currency === "NGN") {
+      const pcfg = payinConfigFromEnv();
+      if (!pcfg) {
+        return json(res, 503, {
+          error: "fund_unavailable",
+          failClosed: true,
+          reason: "PAYIN_NGN_* not configured (mock rail — collection credentials pending)",
+          message: "Collection refused: pay-in rail credentials are not configured",
+        });
+      }
+      try {
+        const acc = await createVirtualAccount(pcfg, {
+          reference: id,
+          amountNgn: Math.round(t.payWith.amountLocal),
+          name: "PesaRoute sender",
+        });
+        putTransfer({
+          ...t,
+          payIn: {
+            ...t.payIn,
+            instrument: "virtual_account",
+            accountNumber: acc.accountNumber,
+            bankName: acc.bankName,
+            initiatedAt: Date.now(),
+          },
+        });
+        return json(res, 200, {
+          transfer_id: id,
+          status: "AWAITING_FUNDS",
+          collection: {
+            currency: "NGN",
+            amountLocal: Math.round(t.payWith.amountLocal),
+            instrument: "virtual_account",
+            accountNumber: acc.accountNumber,
+            bankName: acc.bankName,
+            reference: id,
+          },
+          note: "transfer is funded when the rail webhooks POST /api/payin/ngn/callback",
+        });
+      } catch (err) {
+        // Fail closed: the transfer stays AWAITING_FUNDS, nothing moves.
+        return json(res, 503, {
+          error: "fund_failed",
+          failClosed: true,
+          reason: (err as Error).message,
+          message: "Collection refused — transfer remains AWAITING_FUNDS",
+        });
+      }
+    }
+
+    // ── KES leg: STK push to the sender's handset ─────────────
+    const dcfg = darajaConfigFromEnv();
+    if (!dcfg) {
+      return json(res, 503, {
+        error: "fund_unavailable",
+        failClosed: true,
+        reason: "DARAJA_* not configured (STK push needs sandbox credentials)",
+        message: "Collection refused: M-PESA STK credentials are not configured",
+      });
+    }
+    const msisdn = fundBody?.msisdn ?? process.env.SENDER_MSISDN;
+    if (!msisdn) {
+      return json(res, 400, {
+        error: "sender_msisdn_required",
+        hint: "pass msisdn in the body or set SENDER_MSISDN in .env",
+      });
+    }
+    try {
+      const ack = await stkPush(dcfg, {
+        msisdn: String(msisdn),
+        amountKes: Math.round(t.payWith.amountLocal),
+        accountReference: `PesaRoute ${id.slice(0, 8)}`,
+      });
+      putTransfer({
+        ...t,
+        payIn: {
+          ...t.payIn,
+          instrument: "stk_push",
+          mpesaRequestId: ack.checkoutRequestId,
+          msisdn: ack.msisdn,
+          initiatedAt: Date.now(),
+        },
+      });
+      return json(res, 200, {
+        transfer_id: id,
+        status: "AWAITING_FUNDS",
+        collection: {
+          currency: "KES",
+          amountLocal: Math.round(t.payWith.amountLocal),
+          instrument: "stk_push",
+          mpesaRequestId: ack.checkoutRequestId,
+          msisdn: ack.msisdn,
+        },
+        note: "STK push sent — approve on the handset; outcome arrives via POST /api/stk/callback",
+      });
+    } catch (err) {
+      // Fail closed: the transfer stays AWAITING_FUNDS, nothing moves.
+      return json(res, 503, {
+        error: "fund_failed",
+        failClosed: true,
+        reason: (err as Error).message,
+        message: "Collection refused — transfer remains AWAITING_FUNDS",
+      });
+    }
+  }
+
   // ── M-PESA payout (phone exit) ────────────────────────────
   // Operator-side action: submits Daraja B2C. Not x402-gated — it is our
   // own disbursement leg, called after the human-approved transfer is
@@ -629,6 +829,12 @@ async function handle(
       return json(res, 409, {
         error: "wallet_transfer_settles_on_chain",
         message: "Wallet exits settle on-chain — no M-PESA payout exists for this transfer",
+      });
+    }
+    if (t.status === "AWAITING_FUNDS") {
+      return json(res, 409, {
+        error: "awaiting_funds",
+        message: "Transfer is not funded yet — collect via POST /v1/transfers/:id/fund first",
       });
     }
     if (t.status === "REVIEW") {
@@ -895,6 +1101,180 @@ async function handle(
       Result: { ResultCode: 0, ResultDesc: "accepted" },
       transfer_id: entry.id,
       status: paid ? "PAID" : "PAYOUT_FAILED",
+    });
+  }
+
+  // ── STK callback (the real pay-in funding outcome) ──────────
+  // Same contract as the other rail callbacks: unauthenticated by design
+  // (Daraja posts from their IPs); in production restrict by source IP /
+  // shared secret — documented limitation. Correlates on
+  // CheckoutRequestID = payIn.mpesaRequestId (see the nairaline callback
+  // for why the AWAITING transfer is preferred over the first match).
+  if (req.method === "POST" && url.pathname === "/api/stk/callback") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    let cb;
+    try {
+      cb = parseStkCallback(body);
+    } catch (err) {
+      // A malformed callback must never fund anything.
+      return json(res, 400, { error: (err as Error).message });
+    }
+    // Audit every delivery — matched or not (source of truth stays the store).
+    appendCallback({
+      rail: "stk",
+      conversationId: cb.checkoutRequestId,
+      resultCode: cb.resultCode,
+      resultDesc: cb.resultDesc,
+      ...(cb.mpesaReceiptNumber ? { transactionId: cb.mpesaReceiptNumber } : {}),
+      ...(cb.amount !== undefined ? { amountKes: cb.amount } : {}),
+    });
+    const sMatches = [...transfers.values()].filter(
+      (t) => t.payIn?.mpesaRequestId === cb.checkoutRequestId,
+    );
+    const entry = sMatches.find((t) => t.status === "AWAITING_FUNDS") ?? sMatches[0];
+    if (!entry) {
+      console.log(
+        `stk callback: unknown checkout ${cb.checkoutRequestId} → ResultCode ${cb.resultCode} (${cb.resultDesc})`,
+      );
+      return json(res, 404, {
+        error: "unknown checkout",
+        checkoutRequestId: cb.checkoutRequestId,
+        resultCode: cb.resultCode,
+        resultDesc: cb.resultDesc,
+      });
+    }
+    if (entry.payIn?.fundedAt) {
+      // Idempotent: a replayed callback must not rewrite a funded transfer.
+      return json(res, 200, {
+        transfer_id: entry.id,
+        status: entry.status,
+        funded: true,
+        note: "already processed",
+      });
+    }
+    if (cb.resultCode !== 0) {
+      // Handset declined / timeout — the transfer stays AWAITING_FUNDS.
+      return json(res, 200, {
+        transfer_id: entry.id,
+        status: entry.status,
+        funded: false,
+        note: cb.resultDesc || "STK push not completed",
+      });
+    }
+    // Never fund on a mismatched debit — the credit must match the quote.
+    const expectedKes = Math.round(entry.payWith?.amountLocal ?? 0);
+    if (cb.amount !== undefined && Math.abs(cb.amount - expectedKes) > 1) {
+      return json(res, 400, {
+        error: "amount_mismatch",
+        expected: expectedKes,
+        received: cb.amount,
+        message: "STK credit does not match the transfer amount — not funding",
+      });
+    }
+    putTransfer({
+      ...entry,
+      status: entry.payIn!.nextStatus,
+      payIn: {
+        ...entry.payIn!,
+        fundedAt: Date.now(),
+        settlementRef: cb.mpesaReceiptNumber ?? cb.checkoutRequestId,
+      },
+    });
+    return json(res, 200, {
+      transfer_id: entry.id,
+      status: entry.payIn!.nextStatus,
+      funded: true,
+      note: "funds received — payout leg unblocked",
+    });
+  }
+
+  // ── Pay-in webhook (the real NGN collection outcome) ────────
+  // Same contract as the other rail callbacks: unauthenticated by design
+  // (the rail posts from their IPs); in production restrict by source
+  // IP / shared secret — documented limitation. Correlates on the
+  // reference we minted at collection time (= the transfer id).
+  if (req.method === "POST" && url.pathname === "/api/payin/ngn/callback") {
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    let cb;
+    try {
+      cb = parsePayinCallback(body);
+    } catch (err) {
+      // A malformed callback must never fund anything.
+      return json(res, 400, { error: (err as Error).message });
+    }
+    // Audit every delivery — matched or not (source of truth stays the store).
+    appendCallback({
+      rail: "payin",
+      conversationId: cb.reference,
+      resultCode: cb.status === "SUCCESS" ? 0 : 1,
+      resultDesc:
+        cb.status === "SUCCESS"
+          ? "NGN credited to collection account"
+          : (cb.failureReason ?? "collection failed"),
+      ...(cb.transactionRef ? { reference: cb.transactionRef } : {}),
+      ...(cb.amountNgn !== undefined ? { amountNgn: cb.amountNgn } : {}),
+    });
+    const entry = transfers.get(cb.reference);
+    if (!entry?.payIn || entry.payWith?.currency !== "NGN") {
+      console.log(`payin callback: unknown reference ${cb.reference} → ${cb.status}`);
+      return json(res, 404, {
+        error: "unknown reference",
+        reference: cb.reference,
+        status: cb.status,
+      });
+    }
+    if (entry.payIn.fundedAt) {
+      // Idempotent: a replayed callback must not rewrite a funded transfer.
+      return json(res, 200, {
+        transfer_id: entry.id,
+        status: entry.status,
+        funded: true,
+        note: "already processed",
+      });
+    }
+    if (cb.status !== "SUCCESS") {
+      // Collection failed — the transfer stays AWAITING_FUNDS.
+      return json(res, 200, {
+        transfer_id: entry.id,
+        status: entry.status,
+        funded: false,
+        note: cb.failureReason ?? "collection failed",
+      });
+    }
+    // Never fund on a mismatched credit — the amount must match the quote.
+    const expectedNgn = Math.round(entry.payWith.amountLocal);
+    if (cb.amountNgn !== undefined && Math.abs(cb.amountNgn - expectedNgn) > 1) {
+      return json(res, 400, {
+        error: "amount_mismatch",
+        expected: expectedNgn,
+        received: cb.amountNgn,
+        message: "NGN credit does not match the transfer amount — not funding",
+      });
+    }
+    putTransfer({
+      ...entry,
+      status: entry.payIn.nextStatus,
+      payIn: {
+        ...entry.payIn,
+        fundedAt: Date.now(),
+        settlementRef: cb.transactionRef ?? cb.reference,
+      },
+    });
+    return json(res, 200, {
+      transfer_id: entry.id,
+      status: entry.payIn.nextStatus,
+      funded: true,
+      note: "funds received — payout leg unblocked",
     });
   }
 

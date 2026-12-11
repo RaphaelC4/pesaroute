@@ -1,7 +1,7 @@
 /**
  * x402 payment verification — real on-chain proof, not header presence.
  *
- * The client pays the API price (0.5 USDG) on-chain, then retries the
+ * The client pays the API price (see API_PRICE_USDG) on-chain, then retries the
  * request with `X-Payment-Signature: <payment tx hash>`. This module
  * verifies that tx against the chain:
  *

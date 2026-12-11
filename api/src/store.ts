@@ -61,17 +61,47 @@ export interface Transfer {
     resultDesc?: string;
   };
   /**
-   * Modelled pay-with (payer side): the sender funded in NGN or KES and
-   * USDG settled under the hood at the reference rate — recorded honestly
-   * (modelled: true) until a real on-ramp lands post-submit. Absent when
-   * the payer funded in USDG (the default).
+   * Pay-with (payer side): the sender funded in NGN or KES instead of
+   * USDG. Two honest flavours behind the same record:
+   *   modelled: true  — reference-rate conversion, USDG settles under the
+   *                     hood (demo in-leg, see the pay-with selector)
+   *   modelled: false — REAL fiat collection (pay-in): the rail actually
+   *                     collected the local amount before payout (the
+   *                     x402 fee is embedded in amountLocal)
+   * Absent when the payer funded in USDG (the default).
    */
   payWith?: {
     currency: "NGN" | "KES";
     amountLocal: number;
     rate: number;
-    modelled: true;
+    modelled: boolean;
     note: string;
+  };
+  /**
+   * Pay-in collection trail (only when payWith.modelled === false): how
+   * the fiat was (or is being) collected. The transfer sits in
+   * AWAITING_FUNDS until a rail callback funds it, then flips to
+   * nextStatus (QUEUED, or REVIEW when the scorer demanded a human).
+   */
+  payIn?: {
+    /** The x402 fee — embedded in payWith.amountLocal, never charged twice. */
+    feeUsdg: number;
+    /** Where a successful funding callback lands the transfer. */
+    nextStatus: "QUEUED" | "REVIEW";
+    /** Which collection instrument /fund created. */
+    instrument?: "virtual_account" | "stk_push";
+    /** NGN leg: the virtual account the sender pays into. */
+    accountNumber?: string;
+    bankName?: string;
+    /** KES leg: STK push correlation id (Daraja CheckoutRequestID). */
+    mpesaRequestId?: string;
+    /** KES leg: the sender's handset the push was sent to. */
+    msisdn?: string;
+    initiatedAt?: number;
+    /** Set exactly once by a successful funding callback. */
+    fundedAt?: number;
+    /** What the rail reported as the credit reference (receipt number / tx ref). */
+    settlementRef?: string;
   };
 }
 

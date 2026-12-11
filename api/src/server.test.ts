@@ -632,7 +632,7 @@ describe("api x402 on-chain payment verification", () => {
     assert.equal(r.status, 402);
     const body = await r.json();
     assert.equal(body.x402.accepts[0].payTo, PAY_TO);
-    assert.equal(body.x402.accepts[0].maxAmountRequired, "500000"); // 0.5 USDG, 6 decimals
+    assert.equal(body.x402.accepts[0].maxAmountRequired, "50000"); // 0.05 USDG, 6 decimals
   });
 
   it("GET /v1/quote carries real gas evidence from the chain", async () => {

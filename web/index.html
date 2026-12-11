@@ -265,6 +265,8 @@
   }
   .pw-opts button:hover:not(:disabled){color:var(--amber);border-color:rgba(240,180,41,.5)}
   .pw-opts button.on{color:var(--amber);border-color:rgba(240,180,41,.65);background:rgba(240,180,41,.09)}
+  .fund-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:11px}
+  .fund-row .pw-lab{display:inline-block;margin-bottom:0}
 
   /* composer */
   .composer{border-top:1px solid var(--line);background:rgba(13,16,21,.7);padding:12px 18px 16px}
@@ -338,6 +340,7 @@
   .pill.PASS,.pill.QUEUED,.pill.PAID{background:#d9f4e7;color:#0b7a4f}
   .pill.REVIEW,.pill.PAYOUT_SUBMITTED{background:#fdf0d0;color:#96700c}
   .pill.BLOCK,.pill.PAYOUT_FAILED{background:#fde0dd;color:#b3271c}
+  .pill.AWAITING_FUNDS{background:#fdf0d0;color:#96700c}
   .pill.grey{background:#e6e2d8;color:#6d6a61}
   /* status dots for the dark activity rail */
   .sdot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:1px;background:var(--dim)}
@@ -445,7 +448,7 @@
   </div>
   <span class="tagline">autonomous remittance &middot; naira &rarr; shilling</span>
   <div class="grow"></div>
-  <span class="chip usdg">x402 &middot; 0.5 USDG / call</span>
+  <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
   <span class="chip">NG &rarr; KE only</span>
   <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
 </header>
@@ -487,6 +490,14 @@
     <div class="stream" id="stream"></div>
     <div class="composer">
       <div class="chips" id="chips"></div>
+      <div class="fund-row" id="fundRow">
+        <span class="pw-lab">fund with</span>
+        <div class="pw-opts" id="fundOpts">
+          <button type="button" data-fund="USDG" class="on">USDG &middot; x402</button>
+          <button type="button" data-fund="NGN">&#8358; NGN bank</button>
+          <button type="button" data-fund="KES">M-PESA STK &middot; KES</button>
+        </div>
+      </div>
       <form class="inputs" id="composer" autocomplete="off">
         <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
         <input id="recipient" type="text" placeholder="recipient: +2547… · 0x… · ng:0123456789:033 · air:+2547…/air:+2348…" aria-label="Recipient">
@@ -531,9 +542,13 @@ let quoteOutCur = "KES";
 /** FX evidence of the last quote — the pay-with selector shows modelled
  *  NGN/KES equivalents from THIS number, never a hardcoded rate. */
 let lastFx = null;
+/** Sender's funding choice — USDG pays x402 up front; NGN/KES run the
+ *  pay-in leg: fiat is collected first, the fee rides the conversion. */
+let fundCur = "USDG";
 
 /** Plain-language status — every state a human should be able to read at a glance. */
 const STATUS_TEXT = {
+  AWAITING_FUNDS: "Waiting for the sender's funds — collection in progress",
   REVIEW: "Waiting for your approval",
   QUEUED: "Ready — payout starts when it is submitted",
   PAYOUT_SUBMITTED: "Sent to M-PESA — waiting for the carrier",
@@ -710,6 +725,9 @@ async function runFlow(spec) {
   // a leftover "pay" button would re-execute the OLD spec (found by
   // browser test: clicking an old 402 card paid for the wrong transfer)
   goStale();
+  // fund selector: NGN/KES = fiat pay-in — the collection replaces the
+  // x402 payment (the fee is embedded in the conversion server-side)
+  if (fundCur !== "USDG") spec = { ...spec, payIn: fundCur };
   try {
     const payout = recipientTypeOf(spec.recipient);
 
@@ -793,6 +811,16 @@ async function execute(spec, paymentHeader, route) {
     lastReceiptHash = r.body.receipt.hash;
     renderTape();
     void loadActivity();
+    if (r.body.payIn) {
+      // fiat pay-in: no x402 was charged — the transfer waits for the
+      // sender's NGN/KES credit before the payout machinery may open
+      say("bot",
+        `Transfer **created** (\`AWAITING_FUNDS\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` — anchored to the ledger. ` +
+        `Sender pays **${r.body.payWith.currency === "NGN" ? "₦" : ""}${r.body.payWith.amountLocal} ${r.body.payWith.currency}** in fiat — ${r.body.payWith.note}. ` +
+        "Next: **collect the funds** — accepted ≠ funded; the transfer moves only when the rail confirms the exact credit.");
+      renderFundCard(r.body);
+      return;
+    }
     say("bot",
       `Transfer **created** (\`${current.status}\`). Receipt hash \`${r.body.receipt.hash.slice(0, 18)}…\` ` +
       "— anchored to the ledger, verifiable on the tape. " +
@@ -860,7 +888,7 @@ function render402(spec, acc, x, route) {
   const el = card(`
     <h4><span class="dot" style="background:var(--amber)"></span>x402 payment required</h4>
     <dl class="kv">
-      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.5 USDG"} (exact)</dd>
+      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.05 USDG"} (exact)</dd>
       <dt>asset</dt><dd>${esc(acc.asset || "USDG")} · 6 decimals</dd>
       <dt>pay to</dt><dd>${esc(acc.payTo || "—")}</dd>
       <dt>network</dt><dd>${esc(acc.network || "—")}</dd>
@@ -877,7 +905,7 @@ function render402(spec, acc, x, route) {
       <div class="hint" id="pwHint">settles in USDG — the pivot asset</div>
     </div>` : ""}
     <div class="btnrow">
-      <button class="primary" id="payDemo">pay 0.5 USDG · demo nonce</button>
+      <button class="primary" id="payDemo">pay 0.05 USDG · demo nonce</button>
       <span class="hint" style="margin:0">or paste a real payment tx hash &rarr;</span>
     </div>
     <div class="hashform">
@@ -906,7 +934,7 @@ function render402(spec, acc, x, route) {
     payCur === "USDG" ? "" : ` · funded with ${local(payCur)} (modelled)`;
   el.querySelector("#payDemo").onclick = () => {
     const nonce = "demo-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-    say("me", `pay 0.5 USDG (demo nonce)${fundedNote()}`);
+    say("me", `pay 0.05 USDG (demo nonce)${fundedNote()}`);
     execute(withPayWith(spec, payCur), nonce, route);
   };
   el.querySelector("#payHashBtn").onclick = () => {
@@ -915,10 +943,195 @@ function render402(spec, acc, x, route) {
       say("err", "Malformed payment tx hash — expected `0x` + 64 hex chars. The server would 402 this too.");
       return;
     }
-    say("me", `pay 0.5 USDG · tx ${h.slice(0, 12)}…${fundedNote()}`);
+    say("me", `pay 0.05 USDG · tx ${h.slice(0, 12)}…${fundedNote()}`);
     execute(withPayWith(spec, payCur), h, route);
   };
   scrollDown();
+}
+
+/* ── pay-in funding cards (fiat collection) ───────────────── */
+/** AWAITING_FUNDS step 1: initiate collection — NGN virtual account or
+ *  KES STK push. The transfer never leaves AWAITING_FUNDS on acceptance
+ *  alone; only the rail's callback with the exact credit moves it. */
+function renderFundCard(t) {
+  goStale(); // only the newest card may be acted on
+  const cur = (t.payWith && t.payWith.currency) || "NGN";
+  const amt = Number((t.payWith && t.payWith.amountLocal) || 0);
+  const next = (t.payIn && t.payIn.nextStatus) || "QUEUED";
+  const local = cur === "NGN" ? `₦${amt.toLocaleString("en-US")} NGN` : `${amt.toLocaleString("en-US")} KES`;
+  const head = `<h4><span class="dot" style="background:var(--amber)"></span>collect funds · ${
+    cur === "NGN" ? "NGN virtual account" : "M-PESA STK push"
+  }</h4>
+    <dl class="kv">
+      <dt>sender pays</dt><dd class="amber">${local}</dd>
+      <dt>includes</dt><dd>0.05 USDG x402 fee — embedded in this conversion</dd>
+      <dt>after funding</dt><dd>status → ${esc(next)}</dd>
+      <dt>status</dt><dd>AWAITING_FUNDS — accepted ≠ funded</dd>
+    </dl>`;
+  if (cur === "NGN") {
+    const el = card(`
+      ${head}
+      <div class="btnrow">
+        <button class="primary" id="fundBtn">create virtual account</button>
+      </div>
+      <div class="hint">the account is issued by the collection rail, correlation id = transfer id. The transfer moves only when the rail webhooks <b>POST /api/payin/ngn/callback</b> with the exact amount.</div>`);
+    el.querySelector("#fundBtn").onclick = () => void doFund();
+  } else {
+    const el = card(`
+      ${head}
+      <div class="hashform">
+        <input id="stkMsisdn" placeholder="2547… — sender's M-PESA number" spellcheck="false">
+        <button id="fundBtn">send STK push</button>
+      </div>
+      <div class="hint">an STK prompt pops on the sender's handset. Push accepted ≠ funded — the debit only counts via <b>POST /api/stk/callback</b> with ResultCode 0.</div>`);
+    el.querySelector("#fundBtn").onclick = () => {
+      const msisdn = el.querySelector("#stkMsisdn").value.trim();
+      if (!msisdn) {
+        say("err", "Sender's M-PESA number required — the STK prompt is pushed to that handset.");
+        return;
+      }
+      void doFund(msisdn);
+    };
+  }
+  scrollDown();
+}
+
+/** AWAITING_FUNDS step 2: collection initiated — show where the money
+ *  must arrive and offer the callback that proves it did. */
+function renderFundedCard(col) {
+  goStale();
+  const kes = col.currency === "KES";
+  const next = (current && current.payIn && current.payIn.nextStatus) || "QUEUED";
+  const amt = Number(col.amountLocal || 0);
+  const local = kes ? `${amt.toLocaleString("en-US")} KES` : `₦${amt.toLocaleString("en-US")} NGN`;
+  const el = card(`
+    <h4><span class="dot" style="background:var(--amber)"></span>${kes ? "STK push sent" : "virtual account ready"}</h4>
+    <dl class="kv">
+      ${kes
+        ? `<dt>msisdn</dt><dd>${esc(col.msisdn || "—")}</dd><dt>checkout</dt><dd>${esc(col.mpesaRequestId || "—")}</dd>`
+        : `<dt>account</dt><dd>${esc(col.accountNumber || "—")}</dd><dt>bank</dt><dd>${esc(col.bankName || "—")}</dd>`}
+      <dt>amount</dt><dd class="amber">${local}</dd>
+      <dt>reference</dt><dd>${esc(col.reference || (current && (current.transfer_id || current.id)) || "—")}</dd>
+      <dt>status</dt><dd>AWAITING_FUNDS — accepted ≠ funded</dd>
+    </dl>
+    <div class="btnrow">
+      <button class="green" id="fundCbBtn">simulate funding callback → ${esc(next)}</button>
+    </div>
+    <div class="hint">${kes
+      ? "In production the handset's approval posts this back via Daraja"
+      : "In production the collection rail posts this back itself"} — the transfer only moves when the exact ${kes ? "KES" : "NGN"} credit arrives.</div>`);
+  el.querySelector("#fundCbBtn").onclick = () => void doFundCallback();
+  scrollDown();
+}
+
+/** POST /v1/transfers/:id/fund — initiate the collection rail. */
+async function doFund(msisdn) {
+  setBusy(true);
+  try {
+    const id = current.transfer_id || current.id;
+    const pp = `/v1/transfers/${id}/fund`;
+    const r = await post(pp, msisdn ? { msisdn } : {});
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/fund`, r.status, r.ms,
+      r.status === 200
+        ? `${r.body.collection.instrument} · ${r.body.collection.amountLocal} ${r.body.collection.currency}`
+        : r.body && (r.body.reason || r.body.error));
+    if (r.status === 200) {
+      current.payIn = { ...(current.payIn || {}), instrument: r.body.collection.instrument };
+      await refreshTape();
+      say("bot", r.body.collection.instrument === "stk_push"
+        ? `**STK push sent** to \`${r.body.collection.msisdn}\` — approve on the handset. Accepted ≠ funded: the debit must come back via the STK callback.`
+        : `**Virtual account \`${r.body.collection.accountNumber}\`** (${r.body.collection.bankName}) issued — send exactly **₦${Number(r.body.collection.amountLocal).toLocaleString("en-US")} NGN** with reference \`${String(r.body.collection.reference).slice(0, 8)}…\`.`);
+      renderFundedCard(r.body.collection);
+    } else if (r.status === 503) {
+      say("err",
+        `Collection refused, fail-closed: **${r.body.reason}** — the transfer stays \`AWAITING_FUNDS\`, nothing moves. ` +
+        (String(r.body.reason).includes("PAYIN_NGN")
+          ? "The NGN leg runs on the local mock rail until collection creds (`PAYIN_NGN_*`) land in `.env`."
+          : String(r.body.reason).includes("STK")
+            ? "STK push needs `DARAJA_STK_PASSKEY` from the Daraja portal (docs/TESTNET.md)."
+            : ""));
+    } else if (r.status === 400) {
+      say("err", `Collection refused: **${r.body.error}**${r.body.hint ? " — " + r.body.hint : ""}`);
+    } else {
+      say("err", `Collection failed (${r.status}): ${r.body && (r.body.message || r.body.error)}`);
+      await refreshTape();
+    }
+  } finally { setBusy(false); }
+}
+
+/** The rail's funding callback — exact amount in, status moves out. */
+async function doFundCallback() {
+  setBusy(true);
+  try {
+    const id = current.transfer_id || current.id;
+    const kes = current.payWith && current.payWith.currency === "KES";
+    const amount = Math.round(Number(current.payWith.amountLocal));
+    const endpoint = kes ? "/api/stk/callback" : "/api/payin/ngn/callback";
+    const payload = kes
+      ? {
+          Body: {
+            stkCallback: {
+              MerchantRequestID: "MCK-UI",
+              CheckoutRequestID: (current.payIn && current.payIn.mpesaRequestId) || "",
+              ResultCode: 0,
+              ResultDesc: "The service request is processed successfully.",
+              CallbackMetadata: {
+                Item: [
+                  { Name: "Amount", Value: amount },
+                  { Name: "MpesaReceiptNumber", Value: "UI" + Date.now().toString(36).toUpperCase().slice(-8) },
+                  { Name: "PhoneNumber", Value: Number(String((current.payIn && current.payIn.msisdn) || "254708374149").replace(/^\+/, "")) },
+                ],
+              },
+            },
+          },
+        }
+      : {
+          reference: id,
+          status: "SUCCESS",
+          amountNgn: amount,
+          transactionRef: "PSP-UI-" + Date.now().toString(36),
+        };
+    const r = await post(endpoint, payload);
+    tool("POST", endpoint, r.status, r.ms,
+      r.status === 200 ? `funded=${r.body.funded} → ${r.body.status}` : r.body && (r.body.error || r.body.message));
+    if (r.status === 200 && r.body.funded) {
+      const next = r.body.status;
+      await refreshTape();
+      void loadActivity();
+      say("bot",
+        `**Funds confirmed** — the exact ${kes ? "KES" : "NGN"} credit arrived via the rail callback, status → \`${next}\`. ` +
+        (next === "REVIEW"
+          ? "The stored verdict was **REVIEW** — level-B: payout stays locked until a human signs once."
+          : "Accepted ≠ funded is over — the payout leg is now open."));
+    } else if (r.status === 200) {
+      say("err", `Callback processed but not funded: **${r.body.note || "no credit"}** — the transfer stays \`AWAITING_FUNDS\`.`);
+      await refreshTape();
+    } else {
+      say("err",
+        `Callback rejected (${r.status}): **${r.body && (r.body.error || r.body.message)}**` +
+        (r.body && r.body.expected != null ? ` — expected ${r.body.expected}, received ${r.body.received}` : ""));
+    }
+  } finally { setBusy(false); }
+}
+
+/** Tape action entry point — resume collection from where it left off. */
+function doFundFlow() {
+  if (!current) return;
+  const p = current.payIn || {};
+  if (p.instrument) {
+    renderFundedCard({
+      currency: current.payWith.currency,
+      amountLocal: Math.round(current.payWith.amountLocal),
+      instrument: p.instrument,
+      accountNumber: p.accountNumber,
+      bankName: p.bankName,
+      mpesaRequestId: p.mpesaRequestId,
+      msisdn: p.msisdn,
+      reference: current.transfer_id || current.id,
+    });
+  } else {
+    renderFundCard(current);
+  }
 }
 
 /* ── receipt tape ─────────────────────────────────────────── */
@@ -1024,7 +1237,7 @@ function fillTapeSections({ route, risk, preview }) {
         <span class="k">id</span><span class="v">${esc(t.transfer_id || t.id)}</span>
         <span class="k">amount</span><span class="v">${esc(t.amountUsdg)} USDG</span>
         ${t.payWith
-          ? `<span class="k">paid with</span><span class="v">${t.payWith.currency === "NGN" ? "₦" : ""}${esc(t.payWith.amountLocal)} ${esc(t.payWith.currency)} · modelled</span>`
+          ? `<span class="k">paid with</span><span class="v">${t.payWith.currency === "NGN" ? "₦" : ""}${esc(t.payWith.amountLocal)} ${esc(t.payWith.currency)} · ${t.payIn ? "collected" : "modelled"}</span>`
           : ""}
         <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
         <span class="k">rail</span><span class="v">${railLabel(t.recipientType)}</span>
@@ -1055,6 +1268,17 @@ function fillTapeSections({ route, risk, preview }) {
 function timelineSteps(t) {
   const steps = [];
   steps.push({ label: "transfer created", state: "done", note: `status ${t.status} · risk ${t.risk ? t.risk.verdict : "—"}` });
+
+  if (t.status === "AWAITING_FUNDS") {
+    const fc = t.payWith ? t.payWith.currency : "NGN";
+    steps.push({
+      label: fc === "KES" ? "M-PESA STK collection" : "NGN virtual-account collection",
+      state: "now",
+      note: `${t.payWith ? t.payWith.amountLocal : "?"} ${fc} — accepted ≠ funded`,
+    });
+    steps.push({ label: "payout", state: "pending", note: "starts only after the rail confirms the exact credit" });
+    return steps;
+  }
 
   if (t.recipientType === "phone" || t.recipientType === "naira" || t.recipientType === "airtime") {
     const airtime = t.recipientType === "airtime";
@@ -1173,6 +1397,9 @@ function renderActions() {
     return;
   }
 
+  if (t.status === "AWAITING_FUNDS") {
+    btns.push(`<button class="primary" id="actFund">collect funds (pay-in)</button>`);
+  }
   if (t.recipientType === "phone" || t.recipientType === "naira" || t.recipientType === "airtime") {
     const airtime = t.recipientType === "airtime";
     const naira = t.recipientType === "naira";
@@ -1208,6 +1435,7 @@ function renderActions() {
   scrollDown();
 
   const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = fn; };
+  on("actFund", doFundFlow);
   on("actApprove", doApprove);
   on("actPayout", doPayout);
   on("actCallback", doCallback);
@@ -1585,7 +1813,7 @@ function saveReceiptImage() {
   head("TRANSFER");
   text(`amount     ${t.amountUsdg} USDG`, 10.5, "#1a1c22");
   if (t.payWith) {
-    text(`paid with  ${t.payWith.currency === "NGN" ? "₦" : ""}${t.payWith.amountLocal} ${t.payWith.currency} (modelled on-ramp)`, 10.5, "#1a1c22");
+    text(`paid with  ${t.payWith.currency === "NGN" ? "₦" : ""}${t.payWith.amountLocal} ${t.payWith.currency} (${t.payIn ? "fiat collected, fee embedded" : "modelled on-ramp"})`, 10.5, "#1a1c22");
   }
   text(`recipient  ${t.recipient}`, 10.5, "#1a1c22");
   text(`rail       ${railLabel(t.recipientType)}`, 10.5, "#1a1c22");
@@ -1677,6 +1905,16 @@ function boot() {
     chipsHost.appendChild(b);
   });
 
+  // fund selector: USDG pays x402; NGN/KES collect fiat first (pay-in)
+  document.querySelectorAll("#fundOpts button").forEach((b) => {
+    b.onclick = () => {
+      if (busy) return;
+      document.querySelectorAll("#fundOpts button").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+      fundCur = b.dataset.fund;
+    };
+  });
+
   // composer
   $("recipient").oninput = updateExitPick;
   updateExitPick();
@@ -1732,11 +1970,15 @@ function boot() {
   // greeting
   say("bot",
     "**PesaRoute** — an autonomous agent that moves naira to shillings in ~40 seconds. " +
-    "It picks the cheapest route, scores the recipient for fraud, and only then asks for its 0.5 USDG (x402). " +
+    "It picks the cheapest route, scores the recipient for fraud, and only then asks for its 0.05 USDG (x402). " +
     "The right-hand tape prints every decision as a receipt.");
   say("bot",
     "Try a scenario below — or type your own: amount + recipient (phone or wallet). " +
     "Watch the three tool calls: `quote` → `assess` → `execute`.");
+  say("bot",
+    "**Fund selector** (under the chips): pay in **₦ NGN** via virtual account or **KES** via M-PESA STK push — " +
+    "the agent converts to USDG internally, the transfer waits in `AWAITING_FUNDS`, " +
+    "and only the rail's callback with the exact credit opens the payout.");
 }
 boot();
 </script>

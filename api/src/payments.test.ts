@@ -7,7 +7,7 @@ const PAY_TO = "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const TOKEN = "0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 const FROM = "0x1111111111111111111111111111111111111111";
 const TX = "0x" + "ab".repeat(32);
-const MIN = 500_000n; // 0.5 USDG at 6 decimals
+const MIN = 50_000n; // 0.05 USDG at 6 decimals
 
 function topic(address: string): string {
   return "0x" + address.replace(/^0x/, "").toLowerCase().padStart(64, "0");
@@ -83,7 +83,7 @@ describe("verifyPayment — real x402 on-chain verification", () => {
     });
     const v = await verifyPayment(cfg(rpcWith(wrongTo)), TX);
     assert.equal(v.ok, false);
-    if (!v.ok) assert.match(v.reason, /transfer of >= 500000/);
+    if (!v.ok) assert.match(v.reason, /transfer of >= 50000/);
   });
 
   it("rejects an underpayment (amount < price)", async () => {
@@ -92,7 +92,7 @@ describe("verifyPayment — real x402 on-chain verification", () => {
         {
           address: TOKEN,
           topics: [TRANSFER_TOPIC, topic(FROM), topic(PAY_TO)],
-          data: "0x" + (499_999n).toString(16).padStart(64, "0"),
+          data: "0x" + (49_999n).toString(16).padStart(64, "0"), // 0.049999 < 0.05
         },
       ],
     });

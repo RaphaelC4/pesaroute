@@ -29,7 +29,7 @@ const PAYER = { addr: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", key: "0x59c6
 const RECIPIENT = "0x90F79bf6EB2c4f870365E785982E161016EC19AE"; // account 3
 
 const PAY_TO = DEPLOYER.addr; // treasury receives the API fee
-const PRICE_UNITS = 500_000n; // 0.5 USDG at 6 decimals
+const PRICE_UNITS = 50_000n; // 0.05 USDG at 6 decimals
 
 let children: ChildProcess[] = [];
 let step = 0;
@@ -147,7 +147,7 @@ async function main() {
   ok(`MockUSDG at ${token}`);
 
   // ── 3. mint + REAL payment to the treasury ──────────────────
-  log("minting 10 USDG to payer, paying 0.5 USDG to treasury (real tx)");
+  log("minting 10 USDG to payer, paying 0.05 USDG to treasury (real tx)");
   run("cast", ["send", token, "mint(address,uint256)", PAYER.addr, "10000000", "--private-key", PAYER.key, "--rpc-url", RPC]);
   const payOut = run("cast", ["send", token, "transfer(address,uint256)", PAY_TO, String(PRICE_UNITS), "--private-key", PAYER.key, "--rpc-url", RPC, "--json"]);
   let payTx = "";
@@ -255,7 +255,7 @@ async function main() {
   ✅ REAL x402 E2E PASSED — no mocks.
 
      • MockUSDG deployed on anvil           ${token}
-     • 0.5 USDG paid on-chain               ${payTx}
+     • 0.05 USDG paid on-chain              ${payTx}
      • receipt read & verified by the API   verified: "on-chain"
      • risk evidence read from the chain    evidenceSource: "chain"
      • replay refused                       402

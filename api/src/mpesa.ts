@@ -37,6 +37,14 @@ export interface DarajaConfig {
   /** Where Daraja posts the real outcome (must be publicly reachable). */
   resultUrl: string;
   queueTimeoutUrl: string;
+  /**
+   * STK Push (pay-in in-leg) only: the portal's STK Passkey used to build
+   * Password = base64(shortcode + passkey + timestamp). Absent on purpose
+   * when only the B2C payout leg is configured — stkPush() refuses.
+   */
+  stkPasskey?: string;
+  /** Where Daraja posts the STK result (pay-in leg). Falls back to resultUrl. */
+  stkCallBackUrl?: string;
   /** Sandbox default; override for prod. */
   baseUrl: string;
 }
@@ -68,6 +76,8 @@ export function darajaConfigFromEnv(
     securityCredential: env.DARAJA_SECURITY_CREDENTIAL!,
     resultUrl: env.DARAJA_RESULT_URL ?? "",
     queueTimeoutUrl: env.DARAJA_QUEUE_TIMEOUT_URL ?? env.DARAJA_RESULT_URL ?? "",
+    ...(env.DARAJA_STK_PASSKEY ? { stkPasskey: env.DARAJA_STK_PASSKEY } : {}),
+    stkCallBackUrl: env.DARAJA_STK_CALLBACK_URL ?? env.DARAJA_RESULT_URL ?? "",
     baseUrl: env.DARAJA_BASE_URL?.replace(/\/$/, "") || SANDBOX_BASE,
   };
 }
@@ -329,5 +339,224 @@ export function parseDarajaCallback(raw: unknown): DarajaCallback {
     ...(result?.TransactionID ?? r?.TransactionID
       ? { transactionId: (result?.TransactionID ?? r?.TransactionID) as string }
       : {}),
+  };
+}
+
+// ── STK Push (pay-in in-leg: the SENDER funds in KES) ────────────
+export interface StkPushRequest {
+  /** Sender's Kenyan MSISDN — "+2547…" or "07…" (normalised to 2547…). */
+  msisdn: string;
+  /** Whole KES to collect (Daraja rejects fractions). */
+  amountKes: number;
+  /** Correlation label shown on the handset (≤12 chars on real Daraja). */
+  accountReference?: string;
+}
+
+export interface StkPushResult {
+  /** Use this to match the later STK callback. */
+  checkoutRequestId: string;
+  merchantRequestId?: string;
+  /** Normalised 2547… msisdn the push went to. */
+  msisdn: string;
+  responseDescription: string;
+}
+
+/** Daraja timestamps are YYYYMMDDHHmmss in East Africa Time. */
+function darajaTimestamp(date: Date = new Date()): string {
+  const p = (n: number, w = 2) => String(n).padStart(w, "0");
+  // Daraja requires EAT (UTC+3) regardless of the server's local zone.
+  const eat = new Date(date.getTime() + (3 * 60 + date.getTimezoneOffset()) * 60_000);
+  return (
+    p(eat.getFullYear(), 4) +
+    p(eat.getMonth() + 1) +
+    p(eat.getDate()) +
+    p(eat.getHours()) +
+    p(eat.getMinutes()) +
+    p(eat.getSeconds())
+  );
+}
+
+/** Password = base64(shortcode + passkey + timestamp) — the portal's rule. */
+export function stkPassword(shortcode: string, passkey: string, timestamp: string): string {
+  return Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
+}
+
+/**
+ * Submit an STK Push: the handset prompts the SENDER to enter their
+ * M-PESA PIN. ResponseCode "0" = push ACCEPTED (NOT yet funded — the
+ * STK callback carries the real outcome).
+ *
+ * Retries ONCE on 401 with a fresh token (expired cache). Any other
+ * failure throws — callers must fail closed.
+ */
+export async function stkPush(
+  cfg: DarajaConfig,
+  request: StkPushRequest,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<StkPushResult> {
+  if (!cfg.stkPasskey) {
+    throw new DarajaError("DARAJA_STK_PASSKEY not configured (STK Push needs the portal passkey)", "config");
+  }
+  const msisdn = normalizeKePhone(String(request.msisdn ?? ""));
+  if (!msisdn) {
+    throw new DarajaError("Invalid MSISDN — expected a Kenyan number (+2547… / 07…)", "config");
+  }
+  const amountKes = Math.round(Number(request.amountKes));
+  if (!Number.isFinite(amountKes) || amountKes < 1) {
+    throw new DarajaError("Amount must be a positive whole KES value", "config");
+  }
+
+  const timestamp = darajaTimestamp();
+  const body = {
+    BusinessShortCode: cfg.shortcode,
+    Password: stkPassword(cfg.shortcode, cfg.stkPasskey, timestamp),
+    Timestamp: timestamp,
+    TransactionType: "CustomerPayBillOnline",
+    Amount: amountKes,
+    PartyA: msisdn.slice(1), // Daraja wants 2547… (no +)
+    PartyB: cfg.shortcode,
+    PhoneNumber: msisdn.slice(1),
+    CallBackURL: cfg.stkCallBackUrl ?? "",
+    AccountReference: (request.accountReference ?? "PesaRoute").slice(0, 12),
+    TransactionDesc: "PesaRoute pay-in".slice(0, 13),
+  };
+
+  const post = async (token: string): Promise<Response> =>
+    fetchImpl(`${cfg.baseUrl}/mpesa/stkpush/v1/processrequest`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  let token = await getAccessToken(cfg, fetchImpl);
+  let res: Response;
+  try {
+    res = await post(token);
+  } catch (err) {
+    throw new DarajaError(`Daraja STK network failure: ${(err as Error).message}`, "b2c");
+  }
+
+  if (res.status === 401) {
+    // token expired server-side — refresh once and retry exactly once
+    tokenCache.delete(cacheKey(cfg));
+    token = await fetchToken(cfg, fetchImpl);
+    try {
+      res = await post(token);
+    } catch (err) {
+      throw new DarajaError(`Daraja STK network failure: ${(err as Error).message}`, "b2c");
+    }
+  }
+
+  if (!res.ok) {
+    // Surface Daraja's own errorCode/errorMessage (they carry no secrets).
+    let detail = "";
+    try {
+      const text = await res.text();
+      if (text) {
+        try {
+          const j = JSON.parse(text) as { errorCode?: string; errorMessage?: string };
+          detail = [j.errorCode, j.errorMessage].filter(Boolean).join(" ");
+        } catch {
+          detail = text.slice(0, 200);
+        }
+      }
+    } catch {
+      /* body unreadable — status alone still fails closed */
+    }
+    throw new DarajaError(
+      `Daraja STK rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
+      "b2c",
+      { status: res.status },
+    );
+  }
+
+  const ack = (await res.json()) as {
+    ResponseCode?: string;
+    ResponseDescription?: string;
+    MerchantRequestID?: string;
+    CheckoutRequestID?: string;
+    Result?: { ResultCode?: number; ResultDesc?: string };
+  };
+
+  const code = ack.ResponseCode ?? (ack.Result ? String(ack.Result.ResultCode) : undefined);
+  if (code !== "0") {
+    throw new DarajaError(
+      `Daraja STK refused: ${ack.ResponseDescription ?? ack.Result?.ResultDesc ?? "unknown error"}`,
+      "b2c",
+      { responseCode: code },
+    );
+  }
+  if (!ack.CheckoutRequestID) {
+    throw new DarajaError("Daraja STK ack missing CheckoutRequestID", "b2c");
+  }
+
+  return {
+    checkoutRequestId: ack.CheckoutRequestID,
+    ...(ack.MerchantRequestID ? { merchantRequestId: ack.MerchantRequestID } : {}),
+    msisdn: msisdn.slice(1),
+    responseDescription: ack.ResponseDescription ?? "Success. Request accepted for processing",
+  };
+}
+
+// ── STK callback (the real funding outcome) ──────────────────────
+export interface StkCallback {
+  /** Correlates to payIn.mpesaRequestId. */
+  checkoutRequestId: string;
+  merchantRequestId?: string;
+  /** 0 = funded, anything else = not completed (handset declined / timeout). */
+  resultCode: number;
+  resultDesc: string;
+  /** M-PESA receipt number of the credit (ResultCode 0 only). */
+  mpesaReceiptNumber?: string;
+  /** KES actually debited (ResultCode 0 only). */
+  amount?: number;
+  phoneNumber?: string;
+}
+
+/**
+ * Parse the payload Daraja POSTs to the STK CallBackURL
+ * (Body.stkCallback.{MerchantRequestID, CheckoutRequestID, ResultCode,
+ * ResultDesc, CallbackMetadata?}).
+ * Throws on anything that isn't a recognisable result — a malformed
+ * callback must never be able to fund a transfer.
+ */
+export function parseStkCallback(raw: unknown): StkCallback {
+  const r = raw as {
+    Body?: {
+      stkCallback?: {
+        MerchantRequestID?: string;
+        CheckoutRequestID?: string;
+        ResultCode?: number;
+        ResultDesc?: string;
+        CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
+      };
+    };
+    CheckoutRequestID?: string;
+    ResultCode?: number;
+    ResultDesc?: string;
+  };
+  const cb = r?.Body?.stkCallback;
+  const checkoutRequestId = cb?.CheckoutRequestID ?? r?.CheckoutRequestID;
+  const resultCode = cb?.ResultCode ?? r?.ResultCode;
+  if (!checkoutRequestId || typeof resultCode !== "number") {
+    throw new DarajaError("Malformed STK callback (no CheckoutRequestID/ResultCode)", "callback");
+  }
+  // Pull the well-known metadata items when the success block is present.
+  const items = cb?.CallbackMetadata?.Item ?? [];
+  const pick = (name: string): unknown => items.find((i) => i?.Name === name)?.Value;
+  const receipt = pick("MpesaReceiptNumber");
+  const amount = pick("Amount");
+  const phone = pick("PhoneNumber");
+  return {
+    checkoutRequestId,
+    ...(cb?.MerchantRequestID ? { merchantRequestId: cb.MerchantRequestID } : {}),
+    resultCode,
+    resultDesc: cb?.ResultDesc ?? r?.ResultDesc ?? "",
+    ...(typeof receipt === "string" && receipt ? { mpesaReceiptNumber: receipt } : {}),
+    ...(typeof amount === "number" ? { amount } : {}),
+    ...(typeof phone === "number" ? { phoneNumber: String(phone) } : {}),
   };
 }

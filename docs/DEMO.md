@@ -87,7 +87,7 @@ actions, recent activity), chat centre, receipt tape right. Click the
 **new SIM · $2000 · review** chip and let it run:
 
 - three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
-- the x402 card asks for 0.5 USDG → **pay · demo nonce** → `202`
+- the x402 card asks for 0.05 USDG → **pay · demo nonce** → `202`
 - the tape prints: verdict REVIEW (45/100), route, payout timeline
 - click **human approve (level-B)** → **submit M-PESA payout** →
   **simulate ResultURL callback** → tape flips to **PAID**, M-PESA tx id shows
