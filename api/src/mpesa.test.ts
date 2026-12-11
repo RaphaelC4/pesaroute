@@ -83,6 +83,20 @@ describe("config", () => {
     assert.equal(cfg.baseUrl, "https://sandbox.safaricom.co.ke");
   });
 
+  // A blank env value is a missing value: `??` kept "" and Safaricom
+  // answered 400.002.02 "Invalid QueueTimeOutURL", fail-closing every payout.
+  it("blank queue-timeout / STK callback vars fall back instead of sending empty URLs", () => {
+    const env = {
+      ...FULL_ENV,
+      DARAJA_RESULT_URL: "https://x.test/api/daraja/callback",
+      DARAJA_QUEUE_TIMEOUT_URL: "",
+      DARAJA_STK_CALLBACK_URL: "",
+    };
+    const cfg = darajaConfigFromEnv(env)!;
+    assert.equal(cfg.queueTimeoutUrl, "https://x.test/api/daraja/callback");
+    assert.equal(cfg.stkCallBackUrl, "https://x.test/api/stk/callback");
+  });
+
   // Live sandbox (Dec 10, 2026): initiator testapi is attached to org
   // 600984, not shortcode 174379 — PartyA must be overridable per env.
   it("partyA defaults to shortcode, DARAJA_PARTY_A overrides it", () => {

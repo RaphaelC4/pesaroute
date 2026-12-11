@@ -90,11 +90,13 @@ export function darajaConfigFromEnv(
     partyA: env.DARAJA_PARTY_A || env.DARAJA_SHORTCODE!,
     initiatorName: env.DARAJA_INITIATOR_NAME!,
     securityCredential: env.DARAJA_SECURITY_CREDENTIAL!,
-    resultUrl: env.DARAJA_RESULT_URL ?? "",
-    queueTimeoutUrl: env.DARAJA_QUEUE_TIMEOUT_URL ?? env.DARAJA_RESULT_URL ?? "",
+    // blank env values count as unset: `??` would keep "" and Safaricom
+    // rejects the B2C request with "Invalid QueueTimeOutURL"
+    resultUrl: env.DARAJA_RESULT_URL || "",
+    queueTimeoutUrl: env.DARAJA_QUEUE_TIMEOUT_URL || env.DARAJA_RESULT_URL || "",
     ...(env.DARAJA_STK_PASSKEY ? { stkPasskey: env.DARAJA_STK_PASSKEY } : {}),
     stkCallBackUrl:
-      env.DARAJA_STK_CALLBACK_URL ?? deriveStkCallbackUrl(env.DARAJA_RESULT_URL ?? ""),
+      env.DARAJA_STK_CALLBACK_URL || deriveStkCallbackUrl(env.DARAJA_RESULT_URL || ""),
     baseUrl: env.DARAJA_BASE_URL?.replace(/\/$/, "") || SANDBOX_BASE,
   };
 }
