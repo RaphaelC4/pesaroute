@@ -12,6 +12,10 @@ npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
 ```
 
+The UI opens in **Simple** view (user default) — flip the topbar toggle to
+**Demo** before recording: the beats below need the HTTP tool cards and the
+raw risk score visible. Both views keep every action button.
+
 Optional pre-roll: the 8-slide deck lives at `http://localhost:3000/deck`
 (Ctrl+P → PDF if you want to hand judges a copy) — walk slides 1, 4 and 6
 before you start the live demo, then close it and run the beats below.

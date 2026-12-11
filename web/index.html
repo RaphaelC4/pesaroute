@@ -13,7 +13,7 @@
     --line2:#2a3140;
     --ink:#e9e6df;
     --muted:#8b93a3;
-    --dim:#5b6373;
+    --dim:#6b7484;
     --amber:#f0b429;
     --amber-dim:rgba(240,180,41,.14);
     --green:#3ddc97;
@@ -61,19 +61,19 @@
   }
   .wordmark b{color:var(--amber);font-weight:700}
   .tagline{
-    font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;
-    color:var(--dim);text-transform:uppercase;border-left:1px solid var(--line);
+    font-family:var(--sans);font-size:13px;letter-spacing:.01em;
+    color:var(--muted);border-left:1px solid var(--line);
     padding-left:14px;margin-left:2px;
   }
   .grow{flex:1}
   .chip{
-    font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
-    border:1px solid var(--line2);color:var(--muted);padding:5px 10px;border-radius:3px;
+    font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
+    border:1px solid var(--line2);color:var(--muted);padding:5px 11px;border-radius:6px;
     white-space:nowrap;
   }
   .chip.usdg{color:var(--amber);border-color:rgba(240,180,41,.35);background:var(--amber-dim)}
-  .health{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;
-    letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+  .health{display:flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;
+    font-weight:600;letter-spacing:.02em;color:var(--muted)}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block}
   .dot.ok{background:var(--green);box-shadow:0 0 8px rgba(61,220,151,.7)}
   .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(255,97,84,.7)}
@@ -106,13 +106,13 @@
     content:"";position:absolute;inset:0;pointer-events:none;
     background:radial-gradient(140px 70px at 100% 0, rgba(240,180,41,.12), transparent 70%);
   }
-  .rc-label{font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
+  .rc-label{font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
   .rc-big{display:flex;align-items:baseline;gap:7px;margin-top:6px}
   #rateBig{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:-.02em;color:var(--amber)}
   .rc-cur{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--muted)}
-  .rc-sub{font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:5px}
+  .rc-sub{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:6px}
   .rc-src{
-    font-family:var(--mono);font-size:9px;color:var(--dim);margin-top:9px;
+    font-family:var(--sans);font-size:11px;color:var(--dim);margin-top:9px;
     border-top:1px dashed var(--line);padding-top:8px;line-height:1.6;word-break:break-word;
   }
 
@@ -121,8 +121,8 @@
     display:flex;flex-direction:column;align-items:center;gap:6px;
     padding:10px 2px 8px;border:1px solid var(--line);border-radius:12px;
     background:var(--panel);white-space:nowrap;
-    font-family:var(--mono);font-size:8.5px;letter-spacing:.03em;
-    text-transform:uppercase;color:var(--muted);transition:.15s;
+    font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.01em;
+    color:var(--muted);transition:.15s;
   }
   .act svg{width:17px;height:17px;fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   .act:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
@@ -133,7 +133,7 @@
   .rail-sec{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1}
   .rail-h{
     display:flex;justify-content:space-between;align-items:center;
-    font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);
+    font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
   }
   .rail-h button{
     border:none;background:none;color:var(--dim);font-size:13px;padding:1px 6px;letter-spacing:0;
@@ -154,16 +154,16 @@
   }
   .arow.on .arow-ic{border-color:rgba(240,180,41,.45);color:var(--amber)}
   .arow-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-  .arow-t{font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .arow-s{font-family:var(--mono);font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .arow-amt{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ink);text-align:right;flex:none}
-  .arow-amt span{display:block;font-size:8px;color:var(--dim);font-weight:400;letter-spacing:.1em}
+  .arow-t{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arow-s{font-family:var(--sans);font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arow-amt{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--ink);text-align:right;flex:none}
+  .arow-amt span{display:block;font-size:10.5px;color:var(--dim);font-weight:400;letter-spacing:.06em}
   .act-empty{
-    font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--dim);
-    border:1px dashed var(--line);border-radius:9px;padding:18px 12px;text-align:center;
-    line-height:1.8;text-transform:uppercase;
+    font-family:var(--sans);font-size:12.5px;letter-spacing:.02em;color:var(--muted);
+    border:1px dashed var(--line);border-radius:10px;padding:20px 14px;text-align:center;
+    line-height:1.7;
   }
-  .act-empty span{display:block;font-size:8.5px;color:#3f4654;letter-spacing:.06em;text-transform:none;margin-top:4px}
+  .act-empty span{display:block;font-size:11.5px;color:var(--dim);letter-spacing:.01em;margin-top:5px}
   .rail-foot{display:flex;gap:6px;flex-wrap:wrap;flex:none}
 
   /* ── chat pane ───────────────────────────────────────── */
@@ -179,11 +179,11 @@
   .msg{max-width:78%;animation:rise .28s cubic-bezier(.2,.7,.3,1) both}
   @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
   .msg .who{
-    font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;
-    color:var(--dim);margin-bottom:5px;
+    font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:6px;
   }
   .msg .body{
-    padding:11px 14px;border:1px solid var(--line);border-radius:4px;
+    padding:12px 16px;border:1px solid var(--line);border-radius:9px;
     background:var(--panel);font-size:14.5px;color:#d7d4cd;
   }
   .msg .body b{color:var(--ink)}
@@ -196,12 +196,33 @@
   .msg.err .body{border-color:rgba(255,97,84,.4);background:var(--red-dim)}
   .msg.err .who{color:var(--red)}
 
-  /* tool-call card */
+  /* tool-call card — Demo view only (Simple hides machine detail) */
   .tool{
+    display:none;
     align-self:stretch;max-width:100%;font-family:var(--mono);
-    border:1px solid var(--line);border-radius:4px;background:var(--panel2);
+    border:1px solid var(--line);border-radius:8px;background:var(--panel2);
     animation:rise .24s cubic-bezier(.2,.7,.3,1) both;
   }
+  body.view-demo .tool{display:block}
+  /* Simple view drops raw machine numbers (risk score etc); Demo shows all */
+  body:not(.view-demo) .demo-only{display:none}
+
+  /* keyboard a11y — amber ring on everything focusable */
+  button:focus-visible,.arow:focus-visible,.act:focus-visible{
+    outline:2px solid var(--amber);outline-offset:2px;
+  }
+
+  /* ── view toggle: Simple (default) | Demo ─────────────── */
+  .viewtog{
+    display:flex;gap:2px;padding:3px;border:1px solid var(--line2);
+    border-radius:9px;background:var(--panel);white-space:nowrap;flex:none;
+  }
+  .viewtog button{
+    font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
+    border:none;background:none;color:var(--muted);padding:4px 12px;border-radius:6px;
+  }
+  .viewtog button:hover{color:var(--amber);transform:none;border:none}
+  .viewtog button.on{background:var(--amber);color:#0a0b0f;font-weight:700}
   .tool .row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12px}
   .tool .row+.row{border-top:1px dashed var(--line)}
   .tool .m{color:var(--blue);font-weight:700;width:44px;flex:none}
@@ -217,27 +238,27 @@
 
   /* action cards (x402, payout…) */
   .card{
-    align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:4px;
-    background:linear-gradient(180deg,#12161e,#0e1117);padding:14px 16px;
+    align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:10px;
+    background:linear-gradient(180deg,#12161e,#0e1117);padding:16px 18px;
     animation:rise .26s cubic-bezier(.2,.7,.3,1) both;
   }
   .card h4{
-    font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
-    color:var(--amber);margin-bottom:9px;display:flex;align-items:center;gap:8px;
+    font-family:var(--sans);font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--amber);margin-bottom:10px;display:flex;align-items:center;gap:8px;
   }
   .card .kv{
-    display:grid;grid-template-columns:110px 1fr;gap:3px 12px;
-    font-family:var(--mono);font-size:12px;margin-bottom:11px;
+    display:grid;grid-template-columns:110px 1fr;gap:4px 12px;
+    font-family:var(--mono);font-size:12.5px;margin-bottom:12px;
   }
-  .card .kv dt{color:var(--dim);text-transform:uppercase;letter-spacing:.08em;font-size:10px;padding-top:2px}
+  .card .kv dt{font-family:var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11.5px;font-weight:600;padding-top:3px}
   .card .kv dd{color:#cfd3db;word-break:break-all}
   .card .kv dd.amber{color:var(--amber)}
   .btnrow{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 
   button{
-    font-family:var(--mono);font-size:12px;letter-spacing:.06em;cursor:pointer;
+    font-family:var(--sans);font-size:13.5px;font-weight:600;letter-spacing:.01em;cursor:pointer;
     border:1px solid var(--line2);background:transparent;color:var(--ink);
-    padding:8px 14px;border-radius:3px;transition:.15s;
+    padding:9px 15px;border-radius:7px;transition:.15s;
   }
   button:hover:not(:disabled){border-color:var(--amber);color:var(--amber);transform:translateY(-1px)}
   button:active:not(:disabled){transform:none}
@@ -248,19 +269,19 @@
   button.green:hover:not(:disabled){border-color:var(--green);color:var(--green);background:rgba(61,220,151,.2)}
   .hashform{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
   .hashform input{
-    flex:1;min-width:220px;font-family:var(--mono);font-size:12px;
+    flex:1;min-width:220px;font-family:var(--mono);font-size:12.5px;
     background:var(--panel2);border:1px solid var(--line2);color:var(--ink);
-    padding:8px 10px;border-radius:3px;outline:none;
+    padding:9px 11px;border-radius:7px;outline:none;
   }
   .hashform input:focus{border-color:var(--amber)}
-  .hint{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin-top:8px;line-height:1.6}
+  .hint{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:9px;line-height:1.6}
 
   /* pay-with selector — modelled in-leg: NGN/KES → USDG settles under the hood */
   .paywith{margin-top:11px}
-  .pw-lab{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);display:block;margin-bottom:6px}
+  .pw-lab{font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:7px}
   .pw-opts{display:flex;gap:7px;flex-wrap:wrap}
   .pw-opts button{
-    font-family:var(--mono);font-size:11px;padding:6px 12px;border-radius:16px;
+    font-family:var(--sans);font-size:12.5px;font-weight:600;padding:7px 13px;border-radius:16px;
     border:1px solid var(--line);color:var(--muted);background:var(--panel);cursor:pointer;
   }
   .pw-opts button:hover:not(:disabled){color:var(--amber);border-color:rgba(240,180,41,.5)}
@@ -272,23 +293,23 @@
   .composer{border-top:1px solid var(--line);background:rgba(13,16,21,.7);padding:12px 18px 16px}
   .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:11px}
   .chips button{
-    font-size:11px;padding:6px 12px;border-radius:16px;border-color:var(--line);
+    font-size:12.5px;padding:7px 13px;border-radius:16px;border-color:var(--line);
     color:var(--muted);background:var(--panel);
   }
   .chips button:hover{color:var(--amber);border-color:rgba(240,180,41,.5);transform:none}
   .inputs{display:flex;gap:9px}
   .inputs input{
-    font-family:var(--mono);font-size:13px;background:var(--panel2);
-    border:1px solid var(--line2);color:var(--ink);padding:10px 12px;
-    border-radius:3px;outline:none;transition:.15s;
+    font-family:var(--mono);font-size:13.5px;background:var(--panel2);
+    border:1px solid var(--line2);color:var(--ink);padding:11px 13px;
+    border-radius:7px;outline:none;transition:.15s;
   }
   .inputs input:focus{border-color:var(--amber);box-shadow:0 0 0 3px rgba(240,180,41,.12)}
-  #amount{width:96px;flex:none}
+  #amount{width:100px;flex:none}
   #recipient{flex:1;min-width:0}
-  .inputs button{padding:10px 18px}
+  .inputs button{padding:11px 18px}
   .composer-note{
-    font-family:var(--mono);font-size:9.5px;color:var(--dim);margin-top:9px;
-    letter-spacing:.05em;text-align:center;
+    font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:10px;
+    letter-spacing:.01em;text-align:center;
   }
 
   /* ── receipt pane ────────────────────────────────────── */
@@ -300,8 +321,8 @@
   .receipt::-webkit-scrollbar{width:10px}
   .receipt::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
   .pane-label{
-    font-family:var(--mono);font-size:10px;letter-spacing:.22em;text-transform:uppercase;
-    color:var(--dim);margin-bottom:14px;display:flex;justify-content:space-between;
+    font-family:var(--sans);font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:14px;display:flex;justify-content:space-between;
   }
   .tape{
     position:relative;background:#f4f1ea;color:#1a1c22;border-radius:2px;
@@ -323,20 +344,20 @@
   .tape .t-title{font-size:11px;letter-spacing:.2em;font-weight:700}
   .tape .t-id{font-size:10px;color:#6d6a61;word-break:break-all}
   .tape .t-sec{margin:13px 0}
-  .tape .t-lab{font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#8d887b;margin-bottom:6px}
+  .tape .t-lab{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#8d887b;margin-bottom:6px}
   .tape .t-grid{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12px}
   .tape .t-grid .k{color:#55524a}
   .tape .t-grid .v{text-align:right;font-weight:600;word-break:break-all}
   .tape .t-say{
-    font-size:10.5px;color:#55524a;margin-top:6px;padding:5px 8px;
-    background:#ebe7dd;border-radius:3px;line-height:1.5;
+    font-size:11.5px;color:#55524a;margin-top:6px;padding:6px 9px;
+    background:#ebe7dd;border-radius:3px;line-height:1.55;
   }
   .tape .t-rule{border-top:1.5px dashed #b9b3a5;margin:14px 0 4px}
-  .tape .t-foot{font-size:9px;color:#8d887b;letter-spacing:.1em;text-align:center;margin-top:16px;
+  .tape .t-foot{font-size:10.5px;color:#8d887b;letter-spacing:.08em;text-align:center;margin-top:16px;
     text-transform:uppercase}
 
-  .pill{display:inline-block;font-size:9.5px;font-weight:700;letter-spacing:.12em;
-    padding:3px 8px;border-radius:2px;text-transform:uppercase}
+  .pill{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.1em;
+    padding:3px 9px;border-radius:4px;text-transform:uppercase}
   .pill.PASS,.pill.QUEUED,.pill.PAID{background:#d9f4e7;color:#0b7a4f}
   .pill.REVIEW,.pill.PAYOUT_SUBMITTED{background:#fdf0d0;color:#96700c}
   .pill.BLOCK,.pill.PAYOUT_FAILED{background:#fde0dd;color:#b3271c}
@@ -351,7 +372,7 @@
   .sdot.PAYOUT_FAILED{background:var(--red)}
 
   /* timeline inside tape */
-  .tl{list-style:none;font-size:11.5px}
+  .tl{list-style:none;font-size:12px}
   .tl li{display:flex;gap:9px;align-items:flex-start;padding:4px 0;position:relative}
   .tl li .tdot{width:9px;height:9px;border-radius:50%;background:#cfc9bb;flex:none;margin-top:4px;position:relative;z-index:1}
   .tl li::before{content:"";position:absolute;left:4px;top:12px;bottom:-6px;width:1.5px;background:#ddd7c9}
@@ -363,37 +384,37 @@
   .tl li.fail .tdot{background:#b3271c}
   .tl li.fail{color:#b3271c;font-weight:700}
   .tl li.pending{color:#9b968a}
-  .tl li .tnote{display:block;font-size:9.5px;color:#8d887b;font-weight:400;word-break:break-all}
+  .tl li .tnote{display:block;font-size:10.5px;color:#8d887b;font-weight:400;word-break:break-all}
   @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(201,138,0,.5)}50%{box-shadow:0 0 0 5px rgba(201,138,0,0)}}
 
   /* live carrier timer under the payout timeline */
   .t-timer{
-    font-family:var(--mono);font-size:10px;color:#6d6a61;margin-top:7px;
+    font-family:var(--mono);font-size:11px;color:#6d6a61;margin-top:7px;
     padding:6px 8px;background:#ebe7dd;border-radius:3px;line-height:1.55;
   }
   .t-timer.slow{background:#fdf0d0;color:#96700c;font-weight:700}
 
   /* receipt action buttons live on the dark pane, below the tape */
   .tape-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
-  .tape-actions button{background:var(--panel);font-size:11.5px;padding:8px 12px}
+  .tape-actions button{background:var(--panel);font-size:13px;padding:9px 13px}
   .verify-out{
-    font-family:var(--mono);font-size:11px;margin-top:10px;padding:9px 11px;
-    border:1px dashed var(--line2);border-radius:3px;color:var(--muted);
+    font-family:var(--mono);font-size:11.5px;margin-top:10px;padding:9px 11px;
+    border:1px dashed var(--line2);border-radius:7px;color:var(--muted);
     background:var(--panel2);word-break:break-all;
   }
   .verify-out b{color:var(--green)}
   .verify-out b.bad{color:var(--red)}
 
   .empty-tape{
-    border:1px dashed var(--line2);border-radius:3px;padding:44px 20px;text-align:center;
-    font-family:var(--mono);font-size:11px;letter-spacing:.18em;color:var(--dim);
-    text-transform:uppercase;background:rgba(16,19,25,.35);
+    border:1px dashed var(--line2);border-radius:10px;padding:46px 22px;text-align:center;
+    font-family:var(--sans);font-size:13px;font-weight:600;letter-spacing:.03em;color:var(--muted);
+    background:rgba(16,19,25,.35);
     animation:rise .3s both;
   }
-  .empty-tape span{display:block;margin-top:8px;font-size:10px;color:#3f4654;letter-spacing:.1em}
+  .empty-tape span{display:block;margin-top:8px;font-size:11.5px;color:var(--dim);font-weight:400;letter-spacing:.01em}
 
-  .kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line2);
-    border-bottom-width:2px;border-radius:3px;padding:1px 5px;color:var(--muted)}
+  .kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line2);
+    border-bottom-width:2px;border-radius:4px;padding:1px 5px;color:var(--muted)}
 
   /* ── breakpoints ─────────────────────────────────────── */
   @media (max-width:1180px){
@@ -431,6 +452,18 @@
     .stream{max-height:64vh}
     .receipt{border-left:none!important;border-top:1px solid var(--line)}
     .tagline{display:none}
+    .chip.usdg{display:none}
+    .wordmark{letter-spacing:.12em}
+  }
+  @media (max-width:640px){
+    .topbar{gap:9px;padding:0 12px}
+    .viewtog button{padding:4px 9px}
+    .inputs{flex-wrap:wrap}
+    #amount{width:100%;flex:auto}
+    .inputs button{width:100%}
+    .stream{padding:18px 14px 12px}
+    .receipt{padding:20px 14px 26px}
+    .composer{padding:12px 14px 16px}
   }
 </style>
 </head>
@@ -450,6 +483,10 @@
   <div class="grow"></div>
   <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
   <span class="chip" id="corridorChip">NG &rarr; KE only</span>
+  <div class="viewtog" role="group" aria-label="View mode">
+    <button type="button" id="viewSimple" class="on" aria-pressed="true">Simple</button>
+    <button type="button" id="viewDemo" aria-pressed="false">Demo</button>
+  </div>
   <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
 </header>
 
@@ -545,6 +582,9 @@ let lastFx = null;
 /** Sender's funding choice — USDG pays x402 up front; NGN/KES run the
  *  pay-in leg: fiat is collected first, the fee rides the conversion. */
 let fundCur = "USDG";
+/** Last quoted route — the tape keeps showing it after assess (current is
+ *  still null until the transfer exists, which would otherwise wipe it). */
+let lastRoute = null;
 /** Active corridor — scenario chips switch it; quote/assess/create follow
  *  it. NGN_KES is phase 1, KES_NGN is the reverse corridor (spoke #5). */
 let activeCorridor = "NGN_KES";
@@ -745,6 +785,7 @@ async function runFlow(spec) {
   // fresh tape for a fresh flow — the old transfer's tape must not
   // hybridise with this run's quote/assess
   current = null;
+  lastRoute = null;
   lastReceiptHash = null;
   tapeActions.hidden = true;
   tapeActions.innerHTML = "";
@@ -1164,6 +1205,7 @@ function doFundFlow() {
 
 /* ── receipt tape ─────────────────────────────────────────── */
 function renderRoute(route) {
+  lastRoute = route;
   // route preview shows up on the tape as soon as it's known
   if (!current) {
     tapeHost.innerHTML = tapeSkeleton();
@@ -1177,7 +1219,7 @@ function renderRisk(risk) {
     if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
     $("tapeStamp").textContent = "assessed";
   }
-  fillTapeSections({ route: current && current.route, risk, preview: !current });
+  fillTapeSections({ route: (current && current.route) || lastRoute, risk, preview: !current });
 }
 
 function tapeSkeleton() {
@@ -1248,7 +1290,7 @@ function fillTapeSections({ route, risk, preview }) {
     parts.push(`<div class="t-sec"><div class="t-lab">risk verdict</div>
       <div class="t-grid">
         <span class="k">verdict</span><span class="v"><span class="pill ${esc(risk.verdict)}">${esc(risk.verdict)}</span></span>
-        <span class="k">score</span><span class="v">${esc(risk.riskScore)} / 100</span>
+        <span class="k demo-only">score</span><span class="v demo-only">${esc(risk.riskScore)} / 100</span>
         <span class="k">evidence</span><span class="v">${esc(risk.evidenceSource)}</span>
         ${(risk.reasons || []).map((r) => `<span class="k">why</span><span class="v" style="font-weight:400">${esc(r)}</span>`).join("")}
       </div></div>`);
@@ -1962,6 +2004,23 @@ function boot() {
     };
   });
 
+  // view toggle — Simple (default) is the user view: no HTTP tool cards,
+  // no raw risk scores. Demo is the judge/run-of-show view: everything.
+  // Every action button stays in BOTH views (DEMO.md scripts them).
+  const setView = (demo) => {
+    document.body.classList.toggle("view-demo", demo);
+    $("viewSimple").classList.toggle("on", !demo);
+    $("viewDemo").classList.toggle("on", demo);
+    $("viewSimple").setAttribute("aria-pressed", String(!demo));
+    $("viewDemo").setAttribute("aria-pressed", String(demo));
+    try { localStorage.setItem("pesaroute.view", demo ? "demo" : "simple"); } catch { /* private mode */ }
+  };
+  $("viewSimple").onclick = () => setView(false);
+  $("viewDemo").onclick = () => setView(true);
+  let savedView = null;
+  try { savedView = localStorage.getItem("pesaroute.view"); } catch { /* private mode */ }
+  setView(savedView === "demo");
+
   // composer
   $("recipient").oninput = updateExitPick;
   updateExitPick();
@@ -2021,7 +2080,7 @@ function boot() {
     "The right-hand tape prints every decision as a receipt.");
   say("bot",
     "Try a scenario below — or type your own: amount + recipient (phone or wallet). " +
-    "Watch the three tool calls: `quote` → `assess` → `execute`.");
+    "Watch the flow: `quote` → `assess` → `execute`.");
   say("bot",
     "**Fund selector** (under the chips): pay in **₦ NGN** via virtual account or **KES** via M-PESA STK push — " +
     "the agent converts to USDG internally, the transfer waits in `AWAITING_FUNDS`, " +
