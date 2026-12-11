@@ -272,13 +272,59 @@ is already proven: OAuth issues tokens, B2C is accepted (HTTP 200 /
 flip `PAYOUT_SUBMITTED → PAYOUT_FAILED` fail-closed with the real
 `resultDesc`.
 
-### STK push (pay-in leg) — diagnosed Dec 11, 2026, blocked on a portal flag
+### STK push (pay-in leg) — RESOLVED Dec 11, 2026 (push 200 + callback funded)
+
+**Outcome: the pay-in leg is proven end to end.** Enabling **M-PESA Express**
+on the Daraja app (portal-side, no code change) took the push from
+`404.001.03` to **HTTP 200** with a real `CheckoutRequestID`. The funding
+callback then moved a live transfer **`AWAITING_FUNDS → QUEUED`** through the
+real endpoint, real parser, real correlation and real amount check:
+
+```
+POST /api/stk/callback  →  rail "stk" · ws_CO_111220261658083708374149
+                        ·  ResultCode 0 · amountKes 25886
+transfer: AWAITING_FUNDS → QUEUED · fundedAt set · settlementRef UIMXJ42XF6
+```
+
+**Three sandbox limits found along the way (platform, not code):**
+
+1. **Sandbox STK never reaches `ResultCode 0` on its own.** STK Query on our
+   earlier pushes returns `1037 "DS timeout user cannot be reached."`; a live
+   push sits at `4999 "still under processing"` and then times out the same
+   way. There is no handset in the sandbox, so the debit can never happen.
+2. **The portal's "M-Pesa Express Simulate" page is documentation only** — a
+   canned request/response pair (sample `CallBackURL` is
+   `https://mydomain.com/mp…`, timestamped example output) with no Send
+   button. Firing it reaches nothing.
+3. **The designed demo affordance is the UI button**, not Daraja: the
+   transfer card's **"simulate funding callback → QUEUED"**
+   (`doFundCallback()` in `web/index.html`) POSTs a genuine STK payload to the
+   real `/api/stk/callback` carrying the **real** `CheckoutRequestID` — real
+   parser, real correlation, real amount check. Same pattern as the
+   nairaline/airtime callback buttons, and scripted in `docs/DEMO.md`.
+
+**Callback routing was mis-routed until commit `f9a683c`:** `stkPush` inherited
+`DARAJA_RESULT_URL` (the *B2C* path) as its `CallBackURL`, but an STK payload
+nests under `Body.stkCallback` — `parseDarajaCallback` throws on it, the
+endpoint answered 400, and the transfer would have hung in `AWAITING_FUNDS`
+forever with no visible error. Now derived via `deriveStkCallbackUrl()`
+(path swap → `/api/stk/callback`), with `stkPush()` refusing *before any
+network call* when no callback URL resolves.
+
+**Idempotency holds:** the real push's eventual `1037` callback hits the
+`fundedAt` guard and is answered `already processed` — a replayed or late
+callback can never rewrite a funded transfer.
+
+Reachability was also proven independently: an uncorrelated probe through the
+cloudflared tunnel → `/api/stk/callback` → parser → correlation returned
+`404 unknown checkout` and left the transfer untouched.
+
+#### Diagnosis history (what the push looked like before the portal fix)
 
 The pay-in leg (`POST /v1/transfers/:id/fund` → `stkPush`) is wired end to
 end and fails **fail-closed**: a refused push leaves the transfer
 `AWAITING_FUNDS` and surfaces Daraja's own `errorCode/errorMessage` instead of
-a bare status. The live sandbox push is still refused — differential probes
-narrowed it hard:
+a bare status. Differential probes narrowed the refusal hard:
 
 | Probe | Result | What it establishes |
 |---|---|---|
@@ -293,18 +339,12 @@ narrowed it hard:
 Two different error families (`401.002.01` vs `404.001.03`) = two different
 services; STK's rejects uniformly regardless of input.
 
-**Best-supported cause:** `404.001.03` is what Daraja returns when **the
-product is not enabled on the app** — documented behaviour: *"if you did not
-tick the product when creating your Daraja app, calls to it return this
-instead of a useful message."* The app was recreated Dec 10 (org `600984` →
-`600426`); if *Lipa na M-Pesa Online / M-PESA Express* was not ticked during
-recreation, every STK call fails exactly this way while B2C — a different,
-enabled product — sails through. Every probe above is consistent with this
-and nothing else. **Unconfirmed until the portal is checked** (needs a login).
-
-**Fix is portal-side, no code change:** Dashboard → app → enable **M-PESA
-Express (Lipa na M-Pesa Online)**. The client already retries once on
-`404.001.03` (commit `125c41b`) and fails closed either way.
+**Confirmed:** the app was recreated Dec 10 (org `600984` → `600426`) without
+*Lipa na M-Pesa Online / M-PESA Express* ticked, so every STK call failed with
+`404.001.03` while B2C — a different, enabled product — sailed through. Every
+probe above is consistent with this and nothing else. The user enabled
+**M-PESA Express** in the portal on Dec 11 and the push immediately returned
+HTTP 200 (see outcome at top of this section).
 
 Also fixed alongside: `DARAJA_PARTY_A` had gone missing from `.env` — restored
 to `600426`. It does not affect STK (whose `PartyA` is the sender's MSISDN) but

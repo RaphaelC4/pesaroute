@@ -112,8 +112,11 @@ everything flips:
 - route locked: **Naira bank payout — recipient gets 327,772.5 NGN** — the
   same rails, the direction is the only thing that changed
 - with the **KES · STK** fund pill: sender pays **25,886.47 KES** (fee
-  embedded) → `AWAITING_FUNDS` → STK push fails closed until the portal
-  passkey lands (honest 503, transfer never moves)
+  embedded) → `AWAITING_FUNDS` → **send STK push** → Daraja accepts
+  (`HTTP 200`, real `CheckoutRequestID`) — accepted ≠ funded, status holds →
+  **simulate funding callback → QUEUED** (posts the real id to the real
+  `/api/stk/callback`; sandbox has no handset, so the button is the
+  affordance, and it says *simulate* because it is)
 - switch the fund pill to **USDG · x402** → send again → **pay · demo nonce**
   → `202 QUEUED` → **submit Naira payout** → NairaLine accepts
   (`NLR-MOCK-*`, accepted ≠ paid) → **simulate callback → PAID**
