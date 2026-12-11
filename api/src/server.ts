@@ -67,6 +67,9 @@ function recValue(r: Recipient): string {
 /** The one-page product UI — served at GET /. */
 const UI_PATH = new URL("../../web/index.html", import.meta.url);
 
+/** The 8-slide pitch deck — served at GET /deck (print to PDF from the browser). */
+const DECK_PATH = new URL("../../web/deck.html", import.meta.url);
+
 /**
  * Working set, rehydrated from the durable store on boot — a restart never
  * loses an in-flight transfer (approvals, submitted payouts, callbacks).
@@ -126,6 +129,22 @@ async function handle(
       res.end(html);
     } catch {
       return json(res, 404, { error: "UI not found (web/index.html missing)" });
+    }
+    return;
+  }
+
+  // ── Pitch deck (8 slides, self-contained) ─────────────────
+  if (req.method === "GET" && url.pathname === "/deck") {
+    try {
+      const html = await readFile(DECK_PATH, "utf8");
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": Buffer.byteLength(html),
+        "Cache-Control": "no-cache",
+      });
+      res.end(html);
+    } catch {
+      return json(res, 404, { error: "Deck not found (web/deck.html missing)" });
     }
     return;
   }

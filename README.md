@@ -1,7 +1,7 @@
 # PesaRoute 🌍
 
 > **Autonomous cross-border payments for Africa.**
-> Sender pays Naira → recipient gets Shilling in their M-PESA wallet — routed by an agent that finds the cheapest, safest path, settled in USDG on Robinhood Chain + Arbitrum, payable by other apps via x402.
+> Sender pays Naira → recipient gets Shilling in their M-PESA wallet — routed by an agent that finds the cheapest, safest path, settled in USDG on Robinhood Chain + Arbitrum, payable by other apps via x402. The USDG pivot runs both ways: fiat in (₦ bank / M-PESA STK), any exit out (M-PESA · naira bank · airtime · wallet) — including the reverse KES→NGN corridor.
 
 **Track:** Arbitrum Open House São Paulo: Online Buildathon (Feb 8–28, 2027)
 **Prize target:** Overall Prize + Promising Products Track + milestone grants
@@ -12,8 +12,8 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **201 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA payout, receipts, restart-survival, contracts | 1 min |
-| `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + receipt tape with payout timeline | — |
+| `npm test` | **362 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, receipts, restart-survival, contracts | 1 min |
+| `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
 | `cd agent && node src/index.ts` | agent quotes → risk-checks (chain reads for wallets, SIM signals for phones) → prepares → *"user signs once"* | 10 s |
 | `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.05 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
@@ -32,9 +32,10 @@ sister receiving shilling for rent.
 
 | | |
 |---|---|
-| **Input** | Naira (NGN) |
-| **Recipient** | **Phone number** (M-PESA) *or* **wallet address** (on-chain) — Opay-style |
-| **Output** | Kenyan Shilling (KES) → M-PESA, or USDG to a 0x wallet |
+| **Input** | **USDG** (x402, 5¢ per call) *or* fiat pay-in: **₦ NGN** virtual account *or* **M-PESA STK in KES** — the agent converts to USDG internally, fee embedded |
+| **Recipient** | **Phone number** (M-PESA) *or* **naira account** `ng:0123456789:033` *or* **airtime SIM** `air:+234…` / `air:+254…` *or* **wallet address** (0x) — Opay-style |
+| **Output** | KES → M-PESA · NGN → bank (NairaLine) · airtime top-up (KES for +254, **NGN for +234**) · USDG → wallet |
+| **Corridors** | **NG→KE** (phase 1) + **KE→NG reverse** (`corridor=KES_NGN` — same pipeline, direction is config) |
 | **Settlement** | USDG stablecoin (6 decimals) |
 | **Chains** | Robinhood Chain (primary) + Arbitrum (liquidity leg) |
 | **Speed** | ~40s — pre-funded liquidity pools mean no waiting on fiat ramps |
@@ -61,14 +62,15 @@ sister receiving shilling for rent.
    │  + MemoAnchor       │  receipt hash anchored on-chain
    └─────────┬───────────┘
              ▼
-   phone: M-PESA payout (KES)      wallet: on-chain USDG
+   phone: M-PESA (KES)   bank: NGN (NairaLine)
+   airtime: KES/NGN      wallet: on-chain USDG
 ```
 
 **Other apps plug in too (x402, machine-payable):**
 
 ```
-POST /v1/transfers   recipient = "+2547…" (M-PESA) or "0x…" (wallet)
-→ 402 { payTo, asset: "USDG", amount: 50000 }        ← exact x402 terms
+POST /v1/transfers   recipient = "+2547…" | "ng:0123…" | "air:+234…" | "0x…"
+→ 402 { payTo, asset: "USDG", amount: 50000 }        ← exact x402 terms (0.05 USDG)
 → client pays on-chain, retries with X-Payment-Signature: <tx hash>
 → server verifies the receipt on-chain (Transfer log, right token,
   right treasury, ≥ price, status 0x1, single-use)      ← real verification
@@ -79,7 +81,7 @@ POST /v1/transfers   recipient = "+2547…" (M-PESA) or "0x…" (wallet)
 
 | Piece | Status | Evidence |
 |---|---|---|
-| Escrow + anchor contracts | **Real** — deployed & exercised on anvil, 21 Foundry tests | `forge test` |
+| Escrow + anchor contracts | **Real** — deployed & exercised on anvil, 32 Foundry tests | `forge test` |
 | Chain reads (risk evidence) | **Real** JSON-RPC: nonce, balance, code — overrides client claims | `engine/src/chain.ts` |
 | Phone recipients (Opay-style) | **Real** validation — E.164 normalisation, corridor dial-code check; SIM age/velocity/blocklist signals, never fake chain reads | `engine/src/recipients.ts` |
 | x402 payment verification | **Real** — tx receipt + Transfer log proof, single-use, fail-closed | `api/src/payments.ts` |
@@ -87,16 +89,20 @@ POST /v1/transfers   recipient = "+2547…" (M-PESA) or "0x…" (wallet)
 | Receipt integrity | **Real** — canonical JSON → SHA-256 → anchored on-chain, re-verifiable | `MemoAnchor` |
 | Transfer state | **Real SQLite** (`node:sqlite`, still zero npm deps) — transfers, level-B approvals and consumed x402 nonces survive a restart; replay stays dead across one | `api/src/store.ts` |
 | FX rate, venue liquidity | **Modelled** — labelled `reference-rate` / `venue-model` in every quote | honesty by design |
-| M-PESA disbursement | **Live-sandbox wired** — OAuth issues, B2C accepted (ResponseCode 0), ResultURL callbacks arrive and flip state fail-closed; first `ResultCode 0` payout pending the shared sandbox initiator's lock clearing | `api/src/mpesa.ts` · [docs/TESTNET.md](docs/TESTNET.md) |
+| M-PESA disbursement | **Live-sandbox verified** — OAuth issues, B2C accepted (ResponseCode 0), ResultURL callbacks arrive and flip state fail-closed; **first live `ResultCode 0` payout landed Dec 10** (M-PESA tx `ULA030GWHY`) | `api/src/mpesa.ts` · [docs/TESTNET.md](docs/TESTNET.md) |
+| Fiat pay-in (₦ virtual account / M-PESA STK) | **Real collection logic** — `AWAITING_FUNDS`, x402 skipped, fee embedded, exact-amount webhook or STK `ResultCode 0` funds; amount mismatch never funds; unconfigured rail refuses 503. NGN runs on a local mock rail, live STK awaits the portal passkey | `api/src/payin.ts` · `api/src/payin-rail.test.ts` |
+| Naira off-ramp + airtime | **Mock rails, real lifecycle** — accepted → callback → PAID/FAILED, fail-closed, replays idempotent; swap `NAIRALINE_*` / `AIRTIMELINE_*` creds for live | `api/src/naira.ts` · `api/src/airtime.ts` |
+| Reverse corridor (KES→NGN) | **Real** — corridor validated before any payment, own FX legs + recipient matrix (no plain phones either side), full KES-in → NGN-out e2e | `api/src/reverse-rail.test.ts` |
 
 ## Why this wins
 
 Judging criteria → our answer:
 
-- **Smart contract quality** — `RemittanceEscrow` (quote → settle/refund, OZ guards, NatSpec) + `MemoAnchor` (tamper-evident receipts); 21 tests incl. fuzz
+- **Smart contract quality** — `RemittanceEscrow` (quote → settle/refund, OZ guards, NatSpec) + `MemoAnchor` (tamper-evident receipts); 32 tests incl. fuzz
 - **Product-market fit** — $50B+ African remittance market, 7–10% fee pain; send to a **phone number or wallet** (how people actually receive money); API-first so any app can build on us
 - **Innovation & creativity** — autonomous agent + x402 machine-payable API + cheapest-route selection + on-chain decision receipts
 - **Real problem solving** — NG→KE corridor families actually use, priced for real people, fraud-scored before payout
+- **Corridor-agnostic, proven** — NG→KE *and* KE→NG run the same pipeline; corridor #2 is a config value, not a rewrite
 - **USDG integration** ✅ USDG is the settlement asset *and* the API payment currency (6-decimal correct)
 - **Both reserved slots** ✅ Robinhood Chain (primary settlement) *and* Arbitrum (liquidity leg)
 
@@ -119,7 +125,8 @@ if we cannot verify, we do not send.
   real priced corridor (diaspora, students, small business) whose recipient exit
   is already a phone number — so the hardest part (last-mile disbursement) is
   solved by the market and our engine owns price, risk and settlement. Every
-  corridor parameter is data, not code: the next corridor is configuration.
+  corridor parameter is data, not code — proven, not claimed: the reverse
+  KES→NGN corridor shipped as config + tests on the same pipeline.
 - **"Sandbox today — then what?"** Same code path in production: live Daraja,
   production RPCs in `PAY_RPC`/`RISK_RPC`, the payout operator key in an HSM
   (the API already assumes the agent never holds keys). USDG settlement and
@@ -127,7 +134,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **201 tests**: 63 engine + 117 API + 21 contracts — `npm test`
+- **362 tests**: 95 engine + 235 API + 32 contracts — `npm test`
 - **Restart survival**: kill the API mid-flight, boot it on the same state file —
   transfers, level-B approvals and replay protection intact (`persistence.test.ts`)
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
@@ -149,7 +156,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 201 tests — engine + api + contracts
+npm test                # 362 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:api         # API on :3000 → open http://localhost:3000 (the UI)
 ```
@@ -163,13 +170,17 @@ instead of guessing.
 ✅ **Testnets:** `RemittanceEscrow` + `MemoAnchor` deployed on Robinhood testnet
 (46630) *and* Arbitrum Sepolia (421614) — full tUSDG round-trip (approve →
 createQuote → settle) **passed on both chains**: [docs/TESTNET.md](docs/TESTNET.md).
-✅ Contracts, engine, agent, API, phone-or-wallet recipients, x402 verification,
-receipts/anchoring, break-it suite, **product UI** (chat console + receipt tape
-at `GET /`), **durable state** (SQLite — restart-proof transfers + replay
-protection) — **201 tests green**.
-⏳ **Daraja live sandbox:** OAuth, B2C acceptance and ResultURL callbacks all
-verified against the real sandbox (fail-closed `PAYOUT_FAILED` recorded with the
-real result) — waiting out the shared sandbox initiator's credential lock for
-the first `ResultCode 0` payout.
-⏭ Next: demo film ([docs/DEMO.md](docs/DEMO.md)), then GitHub push.
+✅ Contracts, engine, agent, API, all four exits (M-PESA · naira bank ·
+airtime KES/NGN · wallet), fiat pay-in (₦ virtual account + M-PESA STK),
+reverse corridor KES→NGN, x402 verification, receipts/anchoring, break-it
+suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
+**durable state** (SQLite — restart-proof transfers + replay protection) —
+**362 tests green**.
+✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
+**first live `ResultCode 0` payout → `PAID` (M-PESA `ULA030GWHY`, Dec 10
+2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service
+([docs/TESTNET.md](docs/TESTNET.md)). ⏳ KES STK pay-in still needs
+`DARAJA_STK_PASSKEY` from the portal (fails closed 503 until then).
+⏭ Next: pitch deck + judging-gap pass, demo film on request
+([docs/DEMO.md](docs/DEMO.md)), then GitHub push.
 See [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the week-by-week plan.

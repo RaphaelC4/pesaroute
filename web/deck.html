@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PesaRoute — Pitch Deck</title>
+<style>
+  :root{
+    --bg:#0a0b0f;
+    --panel:#101319;
+    --panel2:#0d1015;
+    --line:#1e232d;
+    --line2:#2a3140;
+    --ink:#e9e6df;
+    --muted:#8b93a3;
+    --dim:#5b6373;
+    --amber:#f0b429;
+    --amber-dim:rgba(240,180,41,.14);
+    --green:#3ddc97;
+    --green-dim:rgba(61,220,151,.12);
+    --red:#ff6154;
+    --red-dim:rgba(255,97,84,.12);
+    --blue:#6aa8ff;
+    --blue-dim:rgba(106,168,255,.12);
+    --mono:"Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(1100px 520px at 14% -12%, rgba(240,180,41,.09), transparent 62%),
+      radial-gradient(900px 460px at 92% 112%, rgba(61,220,151,.05), transparent 60%),
+      repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
+      repeating-linear-gradient(90deg, rgba(255,255,255,.016) 0 1px, transparent 1px 52px),
+      var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.5;
+    overflow:hidden;
+  }
+  body::after{ /* film grain — same as the app */
+    content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;z-index:9;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctades='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E");
+  }
+  ::selection{background:var(--amber);color:#0a0b0f}
+
+  /* ── deck chrome ─────────────────────────────────────── */
+  .deck{position:fixed;inset:0;display:flex;flex-direction:column}
+  .topbar{
+    height:48px;display:flex;align-items:center;gap:14px;padding:0 22px;
+    border-bottom:1px solid var(--line);
+    background:rgba(10,11,15,.82);backdrop-filter:blur(6px);
+    position:relative;z-index:5;flex:0 0 auto;
+  }
+  .wordmark{font-family:var(--mono);font-size:13.5px;font-weight:700;letter-spacing:.22em}
+  .wordmark b{color:var(--amber)}
+  .tagline{
+    font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--dim);
+    text-transform:uppercase;border-left:1px solid var(--line);padding-left:14px;
+  }
+  .grow{flex:1}
+  .chip{
+    font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    border:1px solid var(--line2);color:var(--muted);padding:4px 9px;border-radius:3px;
+    white-space:nowrap;
+  }
+  .chip.usdg{color:var(--amber);border-color:rgba(240,180,41,.35);background:var(--amber-dim)}
+
+  /* ── slides ──────────────────────────────────────────── */
+  .stage{flex:1;position:relative;overflow:hidden}
+  .slide{
+    position:absolute;inset:0;display:none;
+    flex-direction:column;justify-content:center;
+    padding:44px clamp(40px,7vw,110px);
+    overflow-y:auto;
+  }
+  .slide.active{display:flex;animation:fade .28s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  .kicker{
+    font-family:var(--mono);font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--amber);margin-bottom:18px;display:flex;align-items:center;gap:10px;
+  }
+  .kicker::after{content:"";height:1px;flex:1;max-width:220px;background:linear-gradient(90deg,rgba(240,180,41,.5),transparent)}
+  h1{font-size:clamp(40px,6.2vw,76px);line-height:1.04;font-weight:700;letter-spacing:-.02em}
+  h2{font-size:clamp(28px,3.6vw,46px);line-height:1.1;font-weight:700;letter-spacing:-.015em;margin-bottom:14px}
+  .sub{color:var(--muted);font-size:clamp(15px,1.5vw,19px);max-width:760px;margin-top:18px}
+  .hl{color:var(--amber)}
+  .hlg{color:var(--green)}
+  .mono{font-family:var(--mono)}
+  .dimtext{color:var(--muted)}
+
+  /* grids & cards */
+  .cols{display:grid;gap:18px;margin-top:26px}
+  .c2{grid-template-columns:repeat(2,1fr)}
+  .c3{grid-template-columns:repeat(3,1fr)}
+  .c4{grid-template-columns:repeat(4,1fr)}
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:20px 22px;
+  }
+  .card .ic{margin-bottom:12px}
+  .card h3{font-size:16.5px;font-weight:650;margin-bottom:7px}
+  .card p{color:var(--muted);font-size:14px;line-height:1.55}
+  .card .big{font-family:var(--mono);font-size:clamp(26px,3vw,40px);font-weight:700;letter-spacing:-.02em}
+  .card .big.a{color:var(--amber)}
+  .card .big.g{color:var(--green)}
+  .card .big.b{color:var(--blue)}
+  .card .lbl{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-top:6px}
+
+  /* stat strip */
+  .stats{display:flex;flex-wrap:wrap;gap:14px;margin-top:26px}
+  .stat{
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:16px 22px;min-width:170px;flex:1;
+  }
+  .stat .n{font-family:var(--mono);font-size:clamp(24px,2.6vw,34px);font-weight:700;color:var(--amber)}
+  .stat .t{font-size:13px;color:var(--muted);margin-top:3px}
+
+  /* flow diagram (architecture) */
+  .flow{display:flex;align-items:stretch;gap:0;margin-top:24px;flex-wrap:wrap}
+  .node{
+    background:var(--panel);border:1px solid var(--line2);border-radius:8px;
+    padding:14px 16px;min-width:132px;text-align:center;
+  }
+  .node .nt{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+  .node .nv{font-size:14.5px;font-weight:650}
+  .node .ns{font-size:11.5px;color:var(--muted);margin-top:4px}
+  .node.hub{border-color:rgba(240,180,41,.5);background:var(--amber-dim)}
+  .node.hub .nv{color:var(--amber)}
+  .node.ok{border-color:rgba(61,220,151,.4)}
+  .arrow{
+    display:flex;align-items:center;padding:0 10px;color:var(--dim);
+    font-family:var(--mono);font-size:15px;
+  }
+  .exits{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
+
+  /* lists */
+  ul.clean{list-style:none;margin-top:18px}
+  ul.clean li{
+    display:flex;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);
+    font-size:15.5px;color:var(--ink);align-items:baseline;
+  }
+  ul.clean li:last-child{border-bottom:none}
+  ul.clean li .tick{color:var(--green);font-family:var(--mono);flex:0 0 auto}
+  ul.clean li .m{color:var(--muted);font-size:13.5px}
+
+  /* two-up */
+  .split{display:grid;grid-template-columns:1.05fr .95fr;gap:34px;align-items:center;margin-top:22px}
+
+  /* quote block */
+  .quote{
+    background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--amber);
+    border-radius:6px;padding:18px 22px;font-family:var(--mono);font-size:14px;line-height:1.7;
+    color:var(--muted);white-space:pre-wrap;margin-top:22px;overflow-x:auto;
+  }
+  .quote b{color:var(--ink);font-weight:600}
+  .quote .g{color:var(--green)}
+  .quote .a{color:var(--amber)}
+
+  /* footer nav */
+  .navbar{
+    height:46px;display:flex;align-items:center;gap:16px;padding:0 22px;
+    border-top:1px solid var(--line);background:rgba(10,11,15,.82);
+    position:relative;z-index:5;flex:0 0 auto;
+    font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--dim);
+    text-transform:uppercase;
+  }
+  .navbar .pos{color:var(--muted)}
+  .navbar .pos b{color:var(--amber)}
+  .dots{display:flex;gap:7px}
+  .dots i{width:7px;height:7px;border-radius:50%;background:var(--line2);cursor:pointer;display:block}
+  .dots i.on{background:var(--amber);box-shadow:0 0 7px rgba(240,180,41,.55)}
+  .hint{margin-left:auto;text-transform:none;letter-spacing:.04em}
+
+  /* print / PDF: one slide per landscape page */
+  @media print{
+    @page{size:1280px 720px;margin:0}
+    body{overflow:visible;background:var(--bg);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body::after{display:none}
+    .deck{position:static;display:block}
+    .topbar,.navbar{display:none}
+    .stage{position:static;overflow:visible}
+    .slide{display:flex !important;position:static;min-height:720px;page-break-after:always;animation:none}
+  }
+</style>
+</head>
+<body>
+<div class="deck">
+
+  <div class="topbar">
+    <div class="wordmark">PESA<b>ROUTE</b></div>
+    <div class="tagline">Autonomous cross-border payments</div>
+    <div class="grow"></div>
+    <div class="chip usdg">Settled in USDG</div>
+    <div class="chip">Arbitrum Open House SP · 2027</div>
+  </div>
+
+  <div class="stage" id="stage">
+
+    <!-- ═══ 1 · title ═══════════════════════════════════ -->
+    <section class="slide active">
+      <div class="kicker">PesaRoute · buildathon pitch</div>
+      <h1>Send money like<br>a <span class="hl">message</span>.</h1>
+      <p class="sub">An autonomous agent moves value across borders: sender pays in
+      Naira (or Shilling), recipient gets paid in their world — <b class="hlg">M-PESA ·
+      naira bank · airtime · wallet</b> — while <span class="hl">USDG</span> on
+      Robinhood Chain + Arbitrum settles the middle in ~40 seconds.</p>
+      <div class="stats">
+        <div class="stat"><div class="n">4 exits</div><div class="t">phone · bank · airtime · 0x</div></div>
+        <div class="stat"><div class="n">2 corridors</div><div class="t">NG→KE and KE→NG, one pipeline</div></div>
+        <div class="stat"><div class="n">5¢ / call</div><div class="t">x402 machine-payable API</div></div>
+        <div class="stat"><div class="n">362 tests</div><div class="t">engine · API · contracts</div></div>
+      </div>
+    </section>
+
+    <!-- ═══ 2 · problem ═════════════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">The problem</div>
+      <h2>Money crosses Africa at <span class="hl">7–10%</span> and still lands in the wrong place.</h2>
+      <div class="cols c3">
+        <div class="card">
+          <div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ff6154" stroke-width="1.8"><path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+          <h3>Fee extraction</h3>
+          <p>Remittance corridors into Africa average 7–10%. On $200 that's
+          $14–20 gone before the recipient sees a shilling.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#f0b429" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
+          <h3>Slow & opaque</h3>
+          <p>2–3 day settlement, opaque FX spreads, and no proof of where the
+          money actually was at any point in the chain.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#6aa8ff" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg></div>
+          <h3>Wrong last mile</h3>
+          <p>People don't want a wallet seed phrase — they want M-PESA, a bank
+          credit, or airtime. Most crypto rails ignore that.</p>
+        </div>
+      </div>
+      <p class="sub">Market: <b class="hl">$50B+</b> annual remittance volume into
+      sub-Saharan Africa and climbing — priced for real families, not exchanges.</p>
+    </section>
+
+    <!-- ═══ 3 · product ═════════════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">The product</div>
+      <h2>One chat. The agent does the rest.</h2>
+      <div class="split">
+        <div>
+          <ul class="clean">
+            <li><span class="tick">›</span><div><b>Quote</b> — corridor, amount, payout method in plain language
+              <div class="m">“send $200 to +2547…” → exact rate, fee, arrival</div></div></li>
+            <li><span class="tick">›</span><div><b>Assess</b> — fraud score, blocklists, SIM signals, chain reads
+              <div class="m">free pre-check refuses exactly what execution would refuse</div></div></li>
+            <li><span class="tick">›</span><div><b>Execute</b> — pays in (x402 · ₦ virtual account · M-PESA STK),
+              settles USDG, pays out, <b>receipt anchored on-chain</b></div></li>
+            <li><span class="tick">›</span><div><b>Machine API</b> — every action is a REST endpoint behind x402
+              <div class="m">any app can pay 5¢ per call to move money</div></div></li>
+          </ul>
+        </div>
+        <div class="quote"><b>you</b> → send $25 to a Kenyan number, airtime<br>
+<b>agent</b> → corridor <span class="a">NGN_KES</span> · recipient <span class="g">air:+2547…</span><br>
+      quote: 3,231 KES · fee 0.05 USDG · ETA 40s<br>
+      risk: <span class="g">clear</span> (no blocklist, SIM age ok)<br>
+<b>agent</b> → pay 402 → settle USDG → airtime rail<br>
+<b>agent</b> → <span class="g">PAID</span> · receipt SHA-256 anchored ↗</div>
+      </div>
+    </section>
+
+    <!-- ═══ 4 · architecture ════════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">Architecture — how a transfer actually flows</div>
+      <h2>Fiat in → <span class="hl">USDG pivot</span> → anything out.</h2>
+      <div class="flow">
+        <div class="node"><div class="nt">Pay in</div><div class="nv">₦ · KES · USDG</div><div class="ns">bank · STK · x402</div></div>
+        <div class="arrow">→</div>
+        <div class="node"><div class="nt">Agent</div><div class="nv">quote · risk · route</div><div class="ns">engine + API</div></div>
+        <div class="arrow">→</div>
+        <div class="node hub"><div class="nt">Settlement</div><div class="nv">USDG escrow</div><div class="ns">Robinhood Chain + Arbitrum</div></div>
+        <div class="arrow">→</div>
+        <div class="node"><div class="nt">Rail adapters</div><div class="nv">M-PESA · NairaLine</div><div class="ns">AirTimeLine · on-chain</div></div>
+        <div class="arrow">→</div>
+        <div class="node ok"><div class="nt">Pay out</div><div class="nv">recipient</div><div class="ns">≈40 seconds</div></div>
+      </div>
+      <div class="exits">
+        <div class="node"><div class="nv">📱 M-PESA</div><div class="ns">+2547… → KES</div></div>
+        <div class="node"><div class="nv">🏦 Naira bank</div><div class="ns">ng:0123…:033 → NGN</div></div>
+        <div class="node"><div class="nv">📲 Airtime</div><div class="ns">air:+234 → NGN · +254 → KES</div></div>
+        <div class="node"><div class="nv">⛓ Wallet</div><div class="ns">0x… → USDG</div></div>
+      </div>
+      <div class="quote" style="margin-top:16px">contracts: <b>RemittanceEscrow</b> (quote → settle/refund) + <b>MemoAnchor</b> (tamper-evident receipts)
+state: <b>SQLite</b> — restart-proof transfers, replay protection · rails: <b>fail-closed</b>, idempotent callbacks</div>
+    </section>
+
+    <!-- ═══ 5 · USDG × Arbitrum ═════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">Why USDG · why Arbitrum</div>
+      <h2>USDG is the pivot — not a badge.</h2>
+      <div class="cols c3">
+        <div class="card">
+          <div class="lbl">Settlement asset</div>
+          <div class="big a">USDG</div>
+          <p style="margin-top:8px">Escrow holds USDG for the flight of every
+          transfer — approve → createQuote → settle round-trip passed on
+          <b>both</b> chains.</p>
+        </div>
+        <div class="card">
+          <div class="lbl">Payment currency</div>
+          <div class="big a">5¢ x402</div>
+          <p style="margin-top:8px">The API itself charges in USDG
+          (<span class="mono">amount: 50000</span>, 6 decimals) — machine-to-machine
+          money for machine-to-machine calls.</p>
+        </div>
+        <div class="card">
+          <div class="lbl">Chain stack</div>
+          <div class="big b">2 chains</div>
+          <p style="margin-top:8px">Robinhood Chain (Orbit) primary + Arbitrum
+          Sepolia liquidity leg — same addresses, same bytecode, verified
+          source on both explorers.</p>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="n">Reserved slot ✓</div><div class="t">Robinhood Chain track — we deploy there</div></div>
+        <div class="stat"><div class="n">Reserved slot ✓</div><div class="t">Arbitrum track — round-trip passed on Sepolia</div></div>
+        <div class="stat"><div class="n">Bonus ✓</div><div class="t">USDG extra consideration: settlement + fees + API</div></div>
+      </div>
+    </section>
+
+    <!-- ═══ 6 · proof ═══════════════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">Proof — not a mockup</div>
+      <h2>Everything below is running <span class="hl">today</span>.</h2>
+      <div class="cols c4">
+        <div class="card"><div class="big g">362</div><div class="lbl">tests green</div><p style="margin-top:8px">95 engine · 235 API · 32 forge — routing, fraud, rails, receipts, contracts.</p></div>
+        <div class="card"><div class="big g">24/24</div><div class="lbl">attacks defended</div><p style="margin-top:8px">Break-it suite: forged payments, replays, evidence lying, wrong-country phones, tampering.</p></div>
+        <div class="card"><div class="big g">PAID</div><div class="lbl">live M-PESA payout</div><p style="margin-top:8px">Real Daraja sandbox <span class="mono">ResultCode 0</span> → <span class="mono">ULA030GWHY</span> (Dec 10).</p></div>
+        <div class="card"><div class="big g">✓ source</div><div class="lbl">explorer-verified</div><p style="margin-top:8px">Both contracts source-verified on the Robinhood explorer — read the code next to the address.</p></div>
+      </div>
+      <ul class="clean" style="margin-top:22px">
+        <li><span class="tick">✓</span><div>Full tUSDG round-trip (approve → quote → settle) on <b>Robinhood testnet & Arbitrum Sepolia</b></div></li>
+        <li><span class="tick">✓</span><div><b>Reverse corridor KES→NGN</b> shipped as config + tests on the same pipeline — corridor-agnostic by proof, not by claim</div></li>
+        <li><span class="tick">✓</span><div><b>Product UI</b> — chat console, fund selector (x402 / ₦ bank / M-PESA STK), receipt tape: <span class="mono">GET /</span> · deck: <span class="mono">GET /deck</span></div></li>
+        <li><span class="tick">✓</span><div><b>Durable state</b> — SQLite, restart-proof transfers, replay protection</div></li>
+      </ul>
+    </section>
+
+    <!-- ═══ 7 · market & hub ════════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">Market & defensibility</div>
+      <h2>Corridor #2 was a <span class="hl">config value</span>, not a rewrite.</h2>
+      <div class="split">
+        <div>
+          <ul class="clean">
+            <li><span class="tick">›</span><div><b>The hub</b> — USDG pivots in from anywhere (bank, STK, x402)
+              <div class="m">and out to anything (phone, bank, airtime, wallet)</div></div></li>
+            <li><span class="tick">›</span><div><b>The moat</b> — FX legs, recipient matrices, dial-code rules and risk
+              profiles are <b>data</b>, validated before any maths runs</div></li>
+            <li><span class="tick">›</span><div><b>Proof</b> — NG→KE and KE→NG run the same pipeline, same tests,
+              opposite direction; unknown corridors refused at 400</div></li>
+            <li><span class="tick">›</span><div><b>Expansion</b> — every new corridor & payout rail is a row of config
+              plus an adapter, not a new codebase</div></li>
+          </ul>
+        </div>
+        <div class="quote">FX[<span class="a">NGN_KES</span>] = 129.40     ← 1 USDG → KES
+FX[<span class="a">KES_NGN</span>] = 129.40     ← sender's KES leg
+DEST_DIAL[<span class="g">KES_NGN</span>] = "+234"   ← reverse exits: ng:, air:+234, wallet
+CORRIDORS = [NGN_KES, KES_NGN, …]   ← anything else → <b>400</b>
+
+<b>result:</b> corridor #3 = <span class="g">config + tests</span>, ship in a day</div>
+      </div>
+    </section>
+
+    <!-- ═══ 8 · roadmap & ask ═══════════════════════════ -->
+    <section class="slide">
+      <div class="kicker">Roadmap & ask</div>
+      <h2>Shipped, verified, and wired for the next corridor.</h2>
+      <div class="cols c3">
+        <div class="card">
+          <div class="lbl">Done ✓</div>
+          <p style="margin-top:8px">Contracts on 2 chains + source verified ·
+          362 tests · live M-PESA ResultCode 0 · 4 exits · fiat pay-in ·
+          reverse corridor · x402 API · product UI · break-it suite</p>
+        </div>
+        <div class="card">
+          <div class="lbl">Next →</div>
+          <p style="margin-top:8px">Live Daraja STK pay-in (passkey from
+          portal) · real NairaLine/AirTimeLine creds swap · demo film ·
+          in-window polish commit during Feb 8–28</p>
+        </div>
+        <div class="card">
+          <div class="lbl">The ask</div>
+          <p style="margin-top:8px"><b class="hl">Overall Prize + Promising
+          Products</b> · Robinhood &amp; Arbitrum reserved slots · USDG bonus ·
+          a milestone grant to take the rails from sandbox to live</p>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="n">~40s</div><div class="t">end-to-end, pre-funded liquidity</div></div>
+        <div class="stat"><div class="n">5¢</div><div class="t">per API call, charged in USDG</div></div>
+        <div class="stat"><div class="n">$0</div><div class="t">to run the full suite: npm test</div></div>
+        <div class="stat"><div class="n">PesaRoute</div><div class="t">pesaroute · arbitrum open house SP</div></div>
+      </div>
+      <p class="sub" style="margin-top:26px">Demo: <span class="mono hl">npm run dev:api → localhost:3000</span>
+      · Deck: <span class="mono hl">localhost:3000/deck</span>
+      · Docs: <span class="mono">README · docs/DEMO.md · docs/TESTNET.md</span></p>
+    </section>
+
+  </div>
+
+  <div class="navbar">
+    <span class="pos"><b id="posNow">1</b> / <span id="posAll">8</span></span>
+    <div class="dots" id="dots"></div>
+    <span class="hint">← → or click dots · Ctrl+P exports PDF</span>
+  </div>
+
+</div>
+<script>
+(function(){
+  var slides = Array.prototype.slice.call(document.querySelectorAll(".slide"));
+  var dotsBox = document.getElementById("dots");
+  var posNow = document.getElementById("posNow");
+  var i = 0;
+  document.getElementById("posAll").textContent = String(slides.length);
+
+  slides.forEach(function(_, k){
+    var d = document.createElement("i");
+    if (k === 0) d.className = "on";
+    d.addEventListener("click", function(){ go(k); });
+    dotsBox.appendChild(d);
+  });
+  var dots = Array.prototype.slice.call(dotsBox.children);
+
+  function go(n){
+    if (n < 0) n = 0;
+    if (n >= slides.length) n = slides.length - 1;
+    slides[i].classList.remove("active");
+    dots[i].classList.remove("on");
+    i = n;
+    slides[i].classList.add("active");
+    dots[i].classList.add("on");
+    posNow.textContent = String(i + 1);
+    if (history.replaceState) history.replaceState(null, "", "#" + (i + 1));
+  }
+
+  document.addEventListener("keydown", function(e){
+    if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " "){ e.preventDefault(); go(i + 1); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp"){ e.preventDefault(); go(i - 1); }
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(slides.length - 1);
+  });
+
+  // click right/left half of the stage advances/goes back (dots still clickable)
+  document.getElementById("stage").addEventListener("click", function(e){
+    if (e.target.closest(".dots")) return;
+    var r = this.getBoundingClientRect();
+    if (e.clientX - r.left > r.width / 2) go(i + 1); else go(i - 1);
+  });
+
+  var h = parseInt((location.hash || "").slice(1), 10);
+  if (h >= 1 && h <= slides.length) go(h - 1);
+})();
+</script>
+</body>
+</html>

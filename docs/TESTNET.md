@@ -109,6 +109,29 @@ cast call 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C "usdg()(address)" --rpc-url
 cast call 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C "payoutOperator()(address)" --rpc-url https://rpc.testnet.chain.robinhood.com
 ```
 
+## Source verification (Dec 11, 2026)
+
+Both contracts are **source-verified on the Robinhood testnet explorer**
+(Blockscout) — judges can read the source, ABI and compiler settings
+(solc 0.8.24, optimizer 200, paris) right next to the address:
+
+| Contract | Explorer |
+|---|---|
+| RemittanceEscrow | https://explorer.testnet.chain.robinhood.com/address/0x924bF9b5292DaA5DD415119cF909a40aEB8B812C |
+| MemoAnchor | https://explorer.testnet.chain.robinhood.com/address/0x925494d2276E170488438Daa880c10bD21f059e9 |
+
+Permissionless re-verification (the explorer accepts any key value):
+
+```powershell
+$env:ETHERSCAN_API_KEY="placeholder"
+forge verify-contract 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C src/RemittanceEscrow.sol:RemittanceEscrow `
+  --chain 46630 --verifier etherscan --verifier-url https://explorer.testnet.chain.robinhood.com/api/ --watch
+```
+
+⏳ **Arbitrum Sepolia** (`sepolia.arbiscan.io`) still needs a real free
+`ETHERSCAN_API_KEY` — `forge script script/Deploy.s.sol --rpc-url arbitrum_sepolia --broadcast --verify`
+once it is set in `.env`.
+
 ## Smoke test after deploy
 
 ```powershell

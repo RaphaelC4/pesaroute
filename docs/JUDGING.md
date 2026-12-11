@@ -95,3 +95,48 @@ Program total: **$335K.**
 2. "40 seconds" claim can't be explained → have the pre-funded-liquidity answer ready
 3. Contracts look AI-generated → NatSpec, tests, no kitchen-sink code
 4. Scope creep → see BUILD_PLAN "Scope lock"
+
+---
+
+## Gap analysis (Dec 11, 2026) — scorecard vs what actually ships
+
+### Scorecard
+
+| Criterion | Status | Gap → action |
+|---|---|---|
+| Smart contract quality | ✅ 32 forge tests, NatSpec, OZ guards, CONTRACT_AUDIT doc, deployed on both chains | ✅ **source-verified on Robinhood explorer Dec 11** (both contracts, permissionless); Arbiscan still needs a free Etherscan API key (user) |
+| Product-market fit | ✅ market story, API-first, all four exits | minor: cite the $50B market number with a source link |
+| Innovation & creativity | ✅ agent + x402 + routing + on-chain receipts + reverse corridor | none |
+| Real problem solving | ✅ NG→KE (and KE→NG) families actually use it | none |
+| Use of Arbitrum technology | ✅ Robinhood (Orbit) + Arbitrum Sepolia, full round-trip on both | none — **both reserved slots eligible** |
+| USDG bonus | ✅ settlement asset *and* x402 payment currency *and* fee unit | none |
+| Presentation quality | ✅ product UI, run-of-show (DEMO.md, incl. Beat 3d) | ❌ **architecture slide / 8-slide deck missing** → build it; ❌ stage rehearsal + film (user-gated) |
+| Novelty bonus | ✅ agent + x402 combo, corridor-agnostic proof | none |
+
+### Hard requirements (disqualification otherwise)
+
+- [x] Deployed on an Arbitrum chain — Robinhood (Orbit) **and** Arbitrum Sepolia
+- [x] Original work — first commit predates the window, all ours
+- [x] Functional and demonstrable — 362 tests + live browser e2e
+- [ ] **Activity during Feb 8–28, 2027** — we qualify as *original* work regardless,
+      but ship at least one visible commit inside the window so nobody can
+      question it (schedule: README/deck polish + a small feature)
+- [ ] Submitted before Feb 28, 2027 11:59 PM BRT — calendar reminder
+- [ ] Documentation + access info — README/docs ✅; add the demo video link +
+      run instructions to the submission form when it opens
+- [x] Code of Conduct
+
+### Kill criteria
+
+1. Demo breaks → run-of-show ready (DEMO.md), rehearsal + recording still owed (user)
+2. "40 seconds" → pre-funded-liquidity answer already in README
+3. Contracts look AI-generated → NatSpec + CONTRACT_AUDIT + 32 tests + (pending) explorer source
+4. Scope creep → BUILD_PLAN scope lock held; reverse corridor shipped additively
+
+### Open gaps, ranked by payoff
+
+1. **Pitch deck (8 slides)** — biggest scoreable hole (presentation quality + architecture slide). Build next.
+2. **Arbiscan source verification** — Robinhood side done Dec 11; the free Etherscan API key is the only blocker (user).
+3. **In-window commit** — plan one small ship during Feb 8–28.
+4. **Demo film + rehearsal** — your call, run-of-show is ready.
+5. Market citation link — trivial.
