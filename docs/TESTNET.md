@@ -128,9 +128,31 @@ forge verify-contract 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C src/RemittanceE
   --chain 46630 --verifier etherscan --verifier-url https://explorer.testnet.chain.robinhood.com/api/ --watch
 ```
 
-⏳ **Arbitrum Sepolia** (`sepolia.arbiscan.io`) still needs a real free
-`ETHERSCAN_API_KEY` — `forge script script/Deploy.s.sol --rpc-url arbitrum_sepolia --broadcast --verify`
-once it is set in `.env`.
+**Arbitrum Sepolia — verified Dec 11, 2026** (both contracts, `Pass -
+Verified`, solc 0.8.24). Same deployer, **same addresses on both chains**:
+
+| Contract | Explorer |
+|---|---|
+| RemittanceEscrow | https://sepolia.arbiscan.io/address/0x924bF9b5292DaA5DD415119cF909a40aEB8B812C |
+| MemoAnchor | https://sepolia.arbiscan.io/address/0x925494d2276E170488438Daa880c10bD21f059e9 |
+
+Etherscan **V2** is the working API — `api.etherscan.io/v2/api?chainid=421614`.
+The old `api-sepolia.arbiscan.io` V1 endpoint is deprecated and answers with an
+error string instead of data. The escrow needs constructor args, MemoAnchor
+does not:
+
+```powershell
+$env:ETHERSCAN_API_KEY = "<from .env, never pasted into chat>"
+$enc = cast abi-encode "constructor(address,address)" 0xFFC95faa3d63Cde504a05B567C600B78C0b41892 0x1ba49504537bf8aEd31318B3Bd9bAaf192F74a0a
+forge verify-contract 0x924bF9b5292DaA5DD415119cF909a40aEB8B812C src/RemittanceEscrow.sol:RemittanceEscrow `
+  --chain 421614 --constructor-args $enc --watch
+forge verify-contract 0x925494d2276E170488438Daa880c10bD21f059e9 src/MemoAnchor.sol:MemoAnchor `
+  --chain 421614 --watch
+```
+
+Constructor args = Sepolia tUSDG (`0xFFC9…1892`) + payout operator
+(`0x1ba4…a0a`). A sourcify side-check warning is harmless — etherscan is the
+verifier of record.
 
 ## Smoke test after deploy
 
@@ -249,6 +271,44 @@ is already proven: OAuth issues tokens, B2C is accepted (HTTP 200 /
 `ResponseCode "0"`), ResultURL callbacks arrive through the tunnel and
 flip `PAYOUT_SUBMITTED → PAYOUT_FAILED` fail-closed with the real
 `resultDesc`.
+
+### STK push (pay-in leg) — diagnosed Dec 11, 2026, blocked on a portal flag
+
+The pay-in leg (`POST /v1/transfers/:id/fund` → `stkPush`) is wired end to
+end and fails **fail-closed**: a refused push leaves the transfer
+`AWAITING_FUNDS` and surfaces Daraja's own `errorCode/errorMessage` instead of
+a bare status. The live sandbox push is still refused — differential probes
+narrowed it hard:
+
+| Probe | Result | What it establishes |
+|---|---|---|
+| OAuth → token (28 chars) | HTTP 200 | credentials are valid |
+| STK + **fresh** token | `404.001.03 Invalid Access Token` | not expiry, not a stale cache |
+| STK + **garbage** token | `404.001.03` — *byte-identical* | STK never reaches a token check our token could pass |
+| B2C + **garbage** token | `401.002.01` (echoes the token) | B2C *does* validate → the token genuinely is good |
+| B2C + **fresh** token | `400.002.02` (past auth, into business validation) | same token accepted on the other leg |
+| STK × shortcodes `174379` / `600426` / `999999` | `404.001.03` ×3 | not shortcode ownership |
+| STK × node UA / browser UA | same | not User-Agent, not a WAF challenge |
+
+Two different error families (`401.002.01` vs `404.001.03`) = two different
+services; STK's rejects uniformly regardless of input.
+
+**Best-supported cause:** `404.001.03` is what Daraja returns when **the
+product is not enabled on the app** — documented behaviour: *"if you did not
+tick the product when creating your Daraja app, calls to it return this
+instead of a useful message."* The app was recreated Dec 10 (org `600984` →
+`600426`); if *Lipa na M-Pesa Online / M-PESA Express* was not ticked during
+recreation, every STK call fails exactly this way while B2C — a different,
+enabled product — sails through. Every probe above is consistent with this
+and nothing else. **Unconfirmed until the portal is checked** (needs a login).
+
+**Fix is portal-side, no code change:** Dashboard → app → enable **M-PESA
+Express (Lipa na M-Pesa Online)**. The client already retries once on
+`404.001.03` (commit `125c41b`) and fails closed either way.
+
+Also fixed alongside: `DARAJA_PARTY_A` had gone missing from `.env` — restored
+to `600426`. It does not affect STK (whose `PartyA` is the sender's MSISDN) but
+it silently degraded B2C, which falls back to the shortcode when unset.
 
 ## Day-1 checklist
 

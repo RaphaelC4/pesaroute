@@ -41,7 +41,7 @@ If not approved by Day 5 → mock the payout with a clean UI and note "sandbox i
 |-----|------|-----------|
 | 15–16 | Demo rehearsal — record it, time it, break it, fix it | 60s demo passes 10/10 runs |
 | 17–18 | Contract polish: NatSpec, edge-case tests, ReentrancyGuard, self-audit | judges' "quality" box ticked |
-| 19 | Pitch deck (8 slides) + README architecture diagram | ✅ deck shipped (`GET /deck`, 363 tests) — rehearsal still owed |
+| 19 | Pitch deck (8 slides) + README architecture diagram | ✅ deck shipped (`GET /deck`, 367 tests) — rehearsal still owed |
 | 20 | **Submit early.** Keep improving until Feb 28 | submission confirmed |
 
 ---
