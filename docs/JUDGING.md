@@ -117,7 +117,7 @@ Program total: **$335K.**
 
 - [x] Deployed on an Arbitrum chain — Robinhood (Orbit) **and** Arbitrum Sepolia
 - [x] Original work — first commit predates the window, all ours
-- [x] Functional and demonstrable — 371 tests + live browser e2e
+- [x] Functional and demonstrable — 372 tests + live browser e2e
 - [ ] **Activity during Feb 8–28, 2027** — we qualify as *original* work regardless,
       but ship at least one visible commit inside the window so nobody can
       question it (schedule: README/deck polish + a small feature)
