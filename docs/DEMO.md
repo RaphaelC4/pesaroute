@@ -10,6 +10,8 @@ npm test                     # confirm 428 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
+                             # beat 3e: PAYIN_NGN_API_KEY + PAYIN_NGN_API_SECRET
+                             # in .env (Paystack test keys — never on camera)
 ```
 
 The UI has **one view**: the HTTP tool cards and the raw risk score are
@@ -22,6 +24,9 @@ set the API re-reads each payment on-chain, so the UI only offers
 recording, connect the browser wallet to chain **46630** with a little ETH
 for gas and enough USDG for a few 0.05 payments; you approve two popups on
 camera, which is the point.
+
+Beat 3e needs **no wallet** — the sender pays in naira through Paystack's
+hosted checkout. It does need internet: the payment page is real.
 
 Optional pre-roll: the 8-slide deck lives at `http://localhost:3000/deck`
 (Ctrl+P → PDF if you want to hand judges a copy) — walk slides 1, 4 and 6
@@ -145,6 +150,35 @@ Live-proven Dec 11, 2026 on transfer `172b839d`, full chain
 
 > "One pipeline, two directions — corridor #2 is a config value, not a
 > rewrite. The architecture is corridor-agnostic, and you just watched it."
+
+## Beat 3e — naira in, real partner (20s)
+
+The ₦ side is real money movement: Paystack's hosted checkout, exact-amount
+confirmation, no callback URL needed. No wallet, no x402 — the fee is
+embedded in the conversion.
+
+- on **Send**, click the fund pill **₦ NGN bank**, then run the
+  **$200 · phone → M-PESA** chip (corridor snaps back to NG → KE, the
+  pill stays put) → quote → assess → `202` — no 402 card this time
+- the stream prints the fund card **collect funds · NGN bank transfer** →
+  click **create payment session** → **Paystack checkout ready** shows
+  the exact ₦ amount and reference = transfer id
+- optional honesty beat: click **I've paid — check status** *before*
+  paying → `Not confirmed yet … the transfer stays AWAITING_FUNDS`
+  (claiming isn't paying — same rule as accepted ≠ funded)
+- click **open payment page** → real Paystack checkout in a new tab →
+  **Transfer** → one-time account → **I've sent the money** → paid
+- back in PesaRoute: click **I've paid — check status** →
+  **Payment confirmed — Paystack reports the NGN credit, status → `QUEUED`**
+- from here it's the same payout beats as 3b — submit → callback → **PAID**
+
+Operator notes (not voiceover): the Paystack page can sit on
+"Checking transaction status" after paying — that's their page, not ours;
+our poll is the authority. Test mode, so the transfer settles instantly.
+
+> "Naira in through a real collection partner — Paystack holds the
+> checkout, we poll for the exact credit, and only then does the transfer
+> move. No callback URL, no trust: the amount has to match."
 
 ## Beat 4 — Break it (20s)
 
