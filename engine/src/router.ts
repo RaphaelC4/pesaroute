@@ -165,7 +165,7 @@ function build(
   const isNgnExit = payout === "naira" || (payout === "airtime" && airtimeCurrency === "NGN");
   const outRate = isNgnExit ? USDG_TO_NGN : rate;
 
-  const routes: RouteOption[] = VENUES.map((v) => {
+  const built = VENUES.map((v) => {
     const floatCost =
       payout === "phone"
         ? MPESA_FLOAT_USDG
@@ -182,35 +182,53 @@ function build(
     const totalCostUsdg = venueFee + gasCost;
     const netUsdg = amountUsdg - totalCostUsdg;
     return {
-      id: v.id,
-      label:
-        payout === "phone"
-          ? v.label
-          : v.label.replace(
-              /M-PESA/g,
-              payout === "naira"
-                ? "Naira bank payout"
-                : payout === "airtime"
-                  ? airtimeCurrency === "NGN"
-                    ? "Airtime top-up (NGN)"
-                    : "Airtime top-up"
-                  : "on-chain USDG",
-            ),
-      path,
-      amountOutMinor: Math.floor(netUsdg * outRate * 100) / 100,
-      totalCostUsdg: round4(totalCostUsdg),
-      gasCostUsdg: gasCost,
-      etaSeconds: v.etaSeconds,
-      liquidityOk: v.liquidityUsdg >= amountUsdg,
-      liquidityUsdg: v.liquidityUsdg,
+      netUsdg,
+      route: {
+        id: v.id,
+        label:
+          payout === "phone"
+            ? v.label
+            : v.label.replace(
+                /M-PESA/g,
+                payout === "naira"
+                  ? "Naira bank payout"
+                  : payout === "airtime"
+                    ? airtimeCurrency === "NGN"
+                      ? "Airtime top-up (NGN)"
+                      : "Airtime top-up"
+                    : "on-chain USDG",
+              ),
+        path,
+        amountOutMinor: Math.floor(netUsdg * outRate * 100) / 100,
+        totalCostUsdg: round4(totalCostUsdg),
+        gasCostUsdg: gasCost,
+        etaSeconds: v.etaSeconds,
+        liquidityOk: v.liquidityUsdg >= amountUsdg,
+        liquidityUsdg: v.liquidityUsdg,
+      },
     };
-  })
-    .filter((r) => r.liquidityOk)
-    .sort((a, b) => a.totalCostUsdg - b.totalCostUsdg);
+  });
 
-  if (routes.length === 0) {
+  const liquid = built.filter((b) => b.route.liquidityOk);
+  // A route whose fee exceeds the amount would pay the recipient a
+  // NEGATIVE amount — never quote it. If nothing survives, refuse with
+  // the minimum that would work instead of inventing a payout.
+  const viable = liquid.filter((b) => b.netUsdg > 0);
+
+  if (viable.length === 0) {
+    if (liquid.length > 0) {
+      const min = Math.min(...liquid.map((b) => b.route.totalCostUsdg));
+      throw new RangeError(
+        `amountUsdg ${amountUsdg} is below break-even on ${corridor} for payout '${payout}': ` +
+          `the cheapest route costs ${round4(min)} USDG — send more than ${round4(min)} USDG`,
+      );
+    }
     throw new Error(`No route has liquidity for ${amountUsdg} USDG on ${corridor}`);
   }
+
+  const routes: RouteOption[] = viable
+    .map((b) => b.route)
+    .sort((a, b) => a.totalCostUsdg - b.totalCostUsdg);
 
   const evidence: QuoteEvidence = {
     gas: { gwei: gas.gwei, source: gas.source, asOf: gas.asOf ?? now },

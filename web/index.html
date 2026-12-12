@@ -2609,7 +2609,7 @@ const CHAINS = {
     token: "0xFFC95faa3d63Cde504a05B567C600B78C0b41892",
     decimals: 6,
   },
-  "0xb616": {
+  "0xb626": {
     name: "Robinhood Testnet",
     rpc: "https://rpc.testnet.chain.robinhood.com",
     token: "0x7E955252E15c84f5768B83c41a71F9eba181802F",
@@ -2707,7 +2707,7 @@ async function readBalance() {
 /** The 402 acceptance names a network — map it to a chain we can pay on.
  *  An unknown network is refused rather than defaulted: paying the wrong
  *  chain would burn the sender's funds and still fail verification. */
-const PAY_NET_CHAIN = { "arbitrum-sepolia": "0x66eee", "robinhood-testnet": "0xb616" };
+const PAY_NET_CHAIN = { "arbitrum-sepolia": "0x66eee", "robinhood-testnet": "0xb626" };
 /** ERC-20 transfer(address,uint256). */
 const ERC20_TRANSFER = "0xa9059cbb";
 

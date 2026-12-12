@@ -201,6 +201,10 @@ async function handle(
     }
     try {
       if (QUOTE_RPC) {
+        // Pure-math pre-check BEFORE failClosed: the guard maps every
+        // throw to 503, which would misreport a client error (e.g. an
+        // amount below break-even) as an infrastructure failure.
+        getQuotes(corridor, amount, { payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) });
         // Live gas evidence — a dead RPC must refuse (fail closed), not
         // silently return numbers that look like chain reads.
         const guard = await failClosed("quote gas evidence", () =>

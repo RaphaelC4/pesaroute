@@ -71,6 +71,25 @@ describe("api", () => {
     assert.ok(body.routes[0].totalCostUsdg <= body.routes[body.routes.length - 1].totalCostUsdg);
   });
 
+  it("GET /v1/quote below break-even → 400 naming the minimum (never a negative payout)", async () => {
+    const r = await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=0.05`);
+    assert.equal(r.status, 400, "an amount that can't cover its own fee is a client error");
+    const body = await r.json();
+    assert.match(body.error, /below break-even/);
+    assert.match(body.error, /send more than \d/);
+  });
+
+  it("POST /v1/transfers below break-even → 400 before the payment gate", async () => {
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amountUsdg: 0.05, recipient: "0x2222222222222222222222222222222222222222" }),
+    });
+    assert.equal(r.status, 400, "must refuse before asking anyone to pay a fee");
+    const body = await r.json();
+    assert.match(body.error, /below break-even/);
+  });
+
   it("POST /v1/transfers without payment → 402 x402", async () => {
     const r = await fetch(`${base}/v1/transfers`, {
       method: "POST",
@@ -428,6 +447,15 @@ describe("api fail-closed (RISK_RPC down)", () => {
     const body = await r.json();
     assert.equal(body.failClosed, true);
     assert.match(body.reason, /failing closed/);
+  });
+
+  it("GET /v1/quote below break-even → 400 even with a dead QUOTE_RPC (not 503)", async () => {
+    // The pure-math pre-check runs before failClosed, so a client error
+    // is never misreported as an infrastructure failure.
+    const r = await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=0.05`);
+    assert.equal(r.status, 400);
+    const body = await r.json();
+    assert.match(body.error, /below break-even/);
   });
 
   it("phone transfers are unaffected by a dead risk chain (no chain read needed)", async () => {

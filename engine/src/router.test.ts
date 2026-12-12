@@ -32,6 +32,32 @@ describe("router", () => {
     assert.throws(() => getQuotes("NGN_KES", -5), RangeError);
   });
 
+  it("rejects amounts below break-even with the minimum that would work", () => {
+    // 0.05 USDG (the x402 fee size) can't cover a ~1.00 USDG route cost —
+    // quoting it used to yield a NEGATIVE payout (-122.94 KES).
+    assert.throws(
+      () => getQuotes("NGN_KES", 0.05),
+      (err: unknown) =>
+        err instanceof RangeError &&
+        /below break-even/.test(err.message) &&
+        /send more than \d/.test(err.message),
+      "RangeError must name the minimum amount",
+    );
+    for (const payout of ["phone", "wallet", "naira", "airtime"] as const) {
+      assert.throws(() => getQuotes("NGN_KES", 0.05, { payout }), RangeError, `payout ${payout}`);
+    }
+  });
+
+  it("never quotes a negative or zero payout at any viable amount", () => {
+    for (const amount of [1.1, 2, 25, 200, 1_000]) {
+      const q = getQuotes("NGN_KES", amount);
+      assert.ok(q.routes.length > 0, `amount ${amount} must have a route`);
+      for (const r of q.routes) {
+        assert.ok(r.amountOutMinor > 0, `amount ${amount}: ${r.id} paid out ${r.amountOutMinor}`);
+      }
+    }
+  });
+
   it("bestRoute returns the cheapest option", () => {
     const { routes } = getQuotes("NGN_KES", 200);
     assert.equal(bestRoute("NGN_KES", 200).id, routes[0].id);

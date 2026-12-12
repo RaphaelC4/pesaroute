@@ -195,10 +195,16 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
 
   // 2. Route it — exit leg matches the recipient type (airtime currency
   //    follows the SIM: air:+234 prices in NGN, air:+254 in KES)
-  const quote = getQuotes(input.corridor, input.amountUsdg, {
-    payout: rec.type,
-    ...(rec.type === "airtime" ? { airtimeCurrency: rec.currency } : {}),
-  });
+  let quote: ReturnType<typeof getQuotes>;
+  try {
+    quote = getQuotes(input.corridor, input.amountUsdg, {
+      payout: rec.type,
+      ...(rec.type === "airtime" ? { airtimeCurrency: rec.currency } : {}),
+    });
+  } catch (err) {
+    // e.g. below break-even — a client error, reported, never crashed
+    return { tool: "execute", ok: false, data: { error: (err as Error).message } };
+  }
   const route = input.routeId ? quote.routes.find((r) => r.id === input.routeId) : quote.routes[0];
   if (!route) {
     return { tool: "execute", ok: false, data: { error: `Route ${input.routeId} not available` } };
