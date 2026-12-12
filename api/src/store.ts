@@ -89,10 +89,13 @@ export interface Transfer {
     /** Where a successful funding callback lands the transfer. */
     nextStatus: "QUEUED" | "REVIEW";
     /** Which collection instrument /fund created. */
-    instrument?: "virtual_account" | "stk_push";
-    /** NGN leg: the virtual account the sender pays into. */
+    instrument?: "virtual_account" | "stk_push" | "paystack_checkout";
+    /** NGN leg: where the sender pays — a virtual account (legacy rail)
+     *  or the Paystack checkout paymentUrl. */
     accountNumber?: string;
     bankName?: string;
+    /** NGN leg (Paystack checkout): hosted payment page the sender pays on. */
+    paymentUrl?: string;
     /** KES leg: STK push correlation id (Daraja CheckoutRequestID). */
     mpesaRequestId?: string;
     /** KES leg: the sender's handset the push was sent to. */

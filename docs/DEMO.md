@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 372 green
+npm test                     # confirm 428 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser

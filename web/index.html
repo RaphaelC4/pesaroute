@@ -1465,9 +1465,10 @@ function render402(spec, acc, x, route) {
 }
 
 /* ── pay-in funding cards (fiat collection) ───────────────── */
-/** AWAITING_FUNDS step 1: initiate collection — NGN virtual account or
- *  KES STK push. The transfer never leaves AWAITING_FUNDS on acceptance
- *  alone; only the rail's callback with the exact credit moves it. */
+/** AWAITING_FUNDS step 1: initiate collection — NGN Paystack checkout (or
+ *  a virtual account on the legacy rail) or KES STK push. The transfer
+ *  never leaves AWAITING_FUNDS on acceptance alone; only the rail's
+ *  confirmation of the exact credit moves it. */
 function renderFundCard(t) {
   goStale(); // only the newest card may be acted on
   const cur = (t.payWith && t.payWith.currency) || "NGN";
@@ -1475,7 +1476,7 @@ function renderFundCard(t) {
   const next = (t.payIn && t.payIn.nextStatus) || "QUEUED";
   const local = cur === "NGN" ? `₦${amt.toLocaleString("en-US")} NGN` : `${amt.toLocaleString("en-US")} KES`;
   const head = `<h4><span class="dot" style="background:var(--amber)"></span>collect funds · ${
-    cur === "NGN" ? "NGN virtual account" : "M-PESA STK push"
+    cur === "NGN" ? "NGN bank transfer" : "M-PESA STK push"
   }</h4>
     <dl class="kv">
       <dt>sender pays</dt><dd class="amber">${local}</dd>
@@ -1487,9 +1488,9 @@ function renderFundCard(t) {
     const el = card(`
       ${head}
       <div class="btnrow">
-        <button class="primary" id="fundBtn">create virtual account</button>
+        <button class="primary" id="fundBtn">create payment session</button>
       </div>
-      <div class="hint">the account is issued by the collection rail, correlation id = transfer id. The transfer moves only when the rail webhooks <b>POST /api/payin/ngn/callback</b> with the exact amount.</div>`);
+      <div class="hint">Paystack opens a hosted checkout for this exact amount — correlation id = transfer id. The transfer moves only when Paystack confirms the payment (signed webhook, or <b>POST /v1/transfers/:id/payin-check</b>) with the exact amount.</div>`);
     el.querySelector("#fundBtn").onclick = () => void doFund();
   } else {
     const el = card(`
@@ -1512,30 +1513,50 @@ function renderFundCard(t) {
 }
 
 /** AWAITING_FUNDS step 2: collection initiated — show where the money
- *  must arrive and offer the callback that proves it did. */
+ *  must arrive and offer the action that proves it did. NGN on Paystack
+ *  = hosted checkout page + a status check (the poll endpoint); the
+ *  legacy rail keeps its callback affordance. */
 function renderFundedCard(col) {
   goStale();
   const kes = col.currency === "KES";
   const next = (current && current.payIn && current.payIn.nextStatus) || "QUEUED";
   const amt = Number(col.amountLocal || 0);
   const local = kes ? `${amt.toLocaleString("en-US")} KES` : `₦${amt.toLocaleString("en-US")} NGN`;
+  const checkout = !kes && Boolean(col.paymentUrl);
   const el = card(`
-    <h4><span class="dot" style="background:var(--amber)"></span>${kes ? "STK push sent" : "virtual account ready"}</h4>
+    <h4><span class="dot" style="background:var(--amber)"></span>${
+      kes ? "STK push sent" : checkout ? "Paystack checkout ready" : "virtual account ready"
+    }</h4>
     <dl class="kv">
       ${kes
         ? `<dt>msisdn</dt><dd>${esc(col.msisdn || "—")}</dd><dt>checkout</dt><dd>${esc(col.mpesaRequestId || "—")}</dd>`
-        : `<dt>account</dt><dd>${esc(col.accountNumber || "—")}</dd><dt>bank</dt><dd>${esc(col.bankName || "—")}</dd>`}
+        : checkout
+          ? `<dt>payment page</dt><dd>${esc(col.paymentUrl)}</dd>`
+          : `<dt>account</dt><dd>${esc(col.accountNumber || "—")}</dd><dt>bank</dt><dd>${esc(col.bankName || "—")}</dd>`}
       <dt>amount</dt><dd class="amber">${local}</dd>
       <dt>reference</dt><dd>${esc(col.reference || (current && (current.transfer_id || current.id)) || "—")}</dd>
       <dt>status</dt><dd>AWAITING_FUNDS — accepted ≠ funded</dd>
     </dl>
-    <div class="btnrow">
-      <button class="green" id="fundCbBtn">simulate funding callback → ${esc(next)}</button>
-    </div>
-    <div class="hint">${kes
-      ? "In production the handset's approval posts this back via Daraja"
-      : "In production the collection rail posts this back itself"} — the transfer only moves when the exact ${kes ? "KES" : "NGN"} credit arrives.</div>`);
-  el.querySelector("#fundCbBtn").onclick = () => void doFundCallback();
+    <div class="btnrow">${
+      checkout
+        ? `<button class="primary" id="openPayBtn">open payment page</button>
+           <button class="green" id="checkPayBtn">I've paid — check status</button>`
+        : `<button class="green" id="fundCbBtn">simulate funding callback → ${esc(next)}</button>`
+    }</div>
+    <div class="hint">${
+      kes
+        ? `In production the handset's approval posts this back via Daraja — the transfer only moves when the exact KES credit arrives.`
+        : checkout
+          ? `Paystack issues a one-time bank account inside its checkout (30-minute window) and confirms the exact ₦ credit back to us — accepted ≠ funded.`
+          : `In production the collection rail posts this back itself — the transfer only moves when the exact NGN credit arrives.`
+    }</div>`);
+  if (checkout) {
+    el.querySelector("#openPayBtn").onclick = () =>
+      window.open(String(col.paymentUrl), "_blank", "noopener");
+    el.querySelector("#checkPayBtn").onclick = () => void doPayinCheck();
+  } else {
+    el.querySelector("#fundCbBtn").onclick = () => void doFundCallback();
+  }
   scrollDown();
 }
 
@@ -1553,10 +1574,13 @@ async function doFund(msisdn) {
     if (r.status === 200) {
       current.payIn = { ...(current.payIn || {}), instrument: r.body.collection.instrument };
       await refreshTape();
-      say("bot", r.body.collection.instrument === "stk_push"
-        ? `**M-PESA prompt sent** to \`${r.body.collection.msisdn}\` — approve it on the phone. The transfer waits until the payment is confirmed.`
-        : `**Virtual account \`${r.body.collection.accountNumber}\`** (${r.body.collection.bankName}) issued — send exactly **₦${Number(r.body.collection.amountLocal).toLocaleString("en-US")} NGN** with reference \`${String(r.body.collection.reference).slice(0, 8)}…\`.`);
-      renderFundedCard(r.body.collection);
+      const col = r.body.collection;
+      say("bot", col.instrument === "stk_push"
+        ? `**M-PESA prompt sent** to \`${col.msisdn}\` — approve it on the phone. The transfer waits until the payment is confirmed.`
+        : col.paymentUrl
+          ? `**Paystack checkout ready** — open the payment page and pay **₦${Number(col.amountLocal).toLocaleString("en-US")} NGN** by bank transfer. The transfer waits until Paystack confirms the payment.`
+          : `**Virtual account \`${col.accountNumber}\`** (${col.bankName}) issued — send exactly **₦${Number(col.amountLocal).toLocaleString("en-US")} NGN** with reference \`${String(col.reference).slice(0, 8)}…\`.`);
+      renderFundedCard(col);
     } else if (r.status === 503) {
       const why = String(r.body.reason || "");
       say("err",
@@ -1633,6 +1657,38 @@ async function doFundCallback() {
   } finally { setBusy(false); }
 }
 
+/** POST /v1/transfers/:id/payin-check — ask Paystack whether the
+ *  checkout payment settled. The poll is the webhook-free path: no
+ *  public callback URL, same accepted ≠ funded contract. */
+async function doPayinCheck() {
+  setBusy(true);
+  try {
+    const id = current.transfer_id || current.id;
+    const endpoint = `/v1/transfers/${id}/payin-check`;
+    const r = await post(endpoint, {});
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/payin-check`, r.status, r.ms,
+      r.status === 200 ? `funded=${r.body.funded} → ${r.body.status}` : r.body && (r.body.error || r.body.message));
+    if (r.status === 200 && r.body.funded) {
+      const next = r.body.status;
+      await refreshTape();
+      void loadActivity();
+      say("bot",
+        `**Payment confirmed** — Paystack reports the NGN credit, status → \`${next}\`. ` +
+        (next === "REVIEW"
+          ? "It still needs **your approval** before the payout."
+          : "The payout can go out now."));
+    } else if (r.status === 200) {
+      say("err", `Not confirmed yet: **${r.body.note || "no payment"}** — the transfer stays \`AWAITING_FUNDS\`.`);
+      await refreshTape();
+    } else {
+      say("err",
+        `Check failed (${r.status}): **${r.body && (r.body.error || r.body.message)}**` +
+        (r.body && r.body.expected != null ? ` — expected ${r.body.expected}, received ${r.body.received}` : ""));
+      await refreshTape();
+    }
+  } finally { setBusy(false); }
+}
+
 /** Tape action entry point — resume collection from where it left off. */
 function doFundFlow() {
   if (!current) return;
@@ -1644,6 +1700,7 @@ function doFundFlow() {
       instrument: p.instrument,
       accountNumber: p.accountNumber,
       bankName: p.bankName,
+      paymentUrl: p.paymentUrl,
       mpesaRequestId: p.mpesaRequestId,
       msisdn: p.msisdn,
       reference: current.transfer_id || current.id,
@@ -1799,7 +1856,7 @@ function timelineSteps(t) {
   if (t.status === "AWAITING_FUNDS") {
     const fc = t.payWith ? t.payWith.currency : "NGN";
     steps.push({
-      label: fc === "KES" ? "M-PESA STK collection" : "NGN virtual-account collection",
+      label: fc === "KES" ? "M-PESA STK collection" : "NGN bank-transfer collection",
       state: "now",
       note: `${t.payWith ? t.payWith.amountLocal : "?"} ${fc} — accepted ≠ funded`,
     });

@@ -16,10 +16,13 @@
  * payin-rail.test.ts.
  *
  * The contract under test mirrors payin-rail — no x402 on creation,
- * accepted ≠ funded (only a VERIFIED charge callback funds), amount
- * mismatches never fund — plus the Paystack-specific rules: a missing
- * or forged x-paystack-signature never funds, of ANY payload shape, and
- * events that cannot move money are acknowledged 200-but-ignored.
+ * accepted ≠ funded (only a VERIFIED charge callback or a successful
+ * Paystack poll funds), amount mismatches never fund — plus the
+ * Paystack-specific rules: a missing or forged x-paystack-signature
+ * never funds, of ANY payload shape, events that cannot move money are
+ * acknowledged 200-but-ignored, and /fund opens a hosted checkout
+ * session (paymentUrl, not a virtual account — DVA is entitlement-
+ * gated behind go-live).
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -30,6 +33,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { stopAndRemove } from "./testutil.ts";
 import {
   createVirtualAccount,
+  initializePaystackCheckout,
+  fetchPaystackTransaction,
   payinConfigFromEnv,
   parsePayinCallback,
   verifyPaystackSignature,
@@ -249,6 +254,131 @@ describe("createVirtualAccount — Paystack request/response mapping", () => {
   });
 });
 
+// ── Unit: checkout session + polling ─────────────────────────────────
+describe("initializePaystackCheckout — hosted session request/response mapping", () => {
+  const v = { reference: "tr-77", amountNgn: 330083 };
+
+  it("posts kobo amount, per-transfer email and our reference — Bearer auth", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return resp(200, {
+        status: true,
+        data: {
+          reference: "tr-77",
+          access_code: "ACC_1",
+          authorization_url: "https://checkout.paystack.com/abc",
+        },
+      });
+    };
+    const s = await initializePaystackCheckout(cfg(), v, fetchImpl as any);
+    assert.equal(s.paymentUrl, "https://checkout.paystack.com/abc");
+    assert.equal(s.reference, "tr-77");
+    assert.equal(s.accessCode, "ACC_1");
+    assert.equal(calls.length, 1, "one call opens the session — no customer/DVA dance");
+    assert.match(calls[0].url, /\/transaction\/initialize$/);
+    const h = calls[0].init?.headers as Record<string, string>;
+    assert.equal(h.Authorization, `Bearer ${SECRET}`);
+    const b = JSON.parse(String(calls[0].init!.body));
+    assert.equal(b.amount, 33008300, "kobo — Paystack's unit");
+    assert.equal(b.email, "pr-tr-77@pesaroute.app", "one payer per transfer id");
+    assert.equal(b.reference, "tr-77", "our reference rides along for correlation");
+    assert.equal(b.channel, "bank_transfer");
+    assert.equal(b.currency, "NGN");
+  });
+
+  it("an ack without authorization_url throws — never a half-session", async () => {
+    const fetchImpl = async () => resp(200, { status: true, data: { reference: "tr-77" } });
+    await assert.rejects(
+      () => initializePaystackCheckout(cfg(), v, fetchImpl as any),
+      (e: any) => e instanceof PayinError && /missing authorization_url/.test(e.message),
+    );
+  });
+
+  it("a refusal carries the provider's message — never the secret", async () => {
+    const fetchImpl = async () =>
+      resp(403, { status: false, message: "Dedicated NUBAN is not available for your business" });
+    await assert.rejects(
+      () => initializePaystackCheckout(cfg(), v, fetchImpl as any),
+      (e: any) =>
+        e instanceof PayinError &&
+        /HTTP 403.*Dedicated NUBAN/.test(e.message) &&
+        !e.message.includes(SECRET),
+    );
+  });
+
+  it("a network failure throws (fail closed — the API maps it to 503)", async () => {
+    const fetchImpl = async () => {
+      throw new Error("connect ECONNREFUSED 127.0.0.1:3153");
+    };
+    await assert.rejects(
+      () => initializePaystackCheckout(cfg(), v, fetchImpl as any),
+      (e: any) => e instanceof PayinError && /network failure/.test(e.message),
+    );
+  });
+});
+
+describe("fetchPaystackTransaction — polling the outcome by our reference", () => {
+  const row = (over: Record<string, any> = {}) => ({
+    id: 6855050808,
+    reference: "tr-77",
+    amount: 33008300, // kobo
+    currency: "NGN",
+    status: "success",
+    gateway_response: "Approved",
+    ...over,
+  });
+
+  it("maps a success row: kobo → NGN, transaction id, gateway response", async () => {
+    const fetchImpl = async (url: string) => {
+      assert.match(url, /\/transaction\?reference=tr-77$/);
+      return resp(200, { status: true, data: [row()] });
+    };
+    const tx = await fetchPaystackTransaction(cfg(), "tr-77", fetchImpl as any);
+    assert.equal(tx?.status, "success");
+    assert.equal(tx?.providerStatus, "success");
+    assert.equal(tx?.amountNgn, 330083);
+    assert.equal(tx?.transactionId, "6855050808");
+    assert.equal(tx?.gatewayResponse, "Approved");
+  });
+
+  it("no session yet → null (not funded, but not an error either)", async () => {
+    const fetchImpl = async () => resp(200, { status: true, data: [] });
+    assert.equal(await fetchPaystackTransaction(cfg(), "tr-77", fetchImpl as any), null);
+  });
+
+  it("a success row wins over an abandoned one on the same reference", async () => {
+    const fetchImpl = async () =>
+      resp(200, {
+        status: true,
+        data: [row({ status: "abandoned", id: 1 }), row({ status: "success", id: 2 })],
+      });
+    const tx = await fetchPaystackTransaction(cfg(), "tr-77", fetchImpl as any);
+    assert.equal(tx?.status, "success");
+    assert.equal(tx?.transactionId, "2");
+  });
+
+  it("abandoned normalises to pending — only success may fund", async () => {
+    const fetchImpl = async () =>
+      resp(200, {
+        status: true,
+        data: [row({ status: "abandoned", gateway_response: "The transaction was not completed" })],
+      });
+    const tx = await fetchPaystackTransaction(cfg(), "tr-77", fetchImpl as any);
+    assert.equal(tx?.status, "pending");
+    assert.equal(tx?.providerStatus, "abandoned");
+    assert.equal(tx?.gatewayResponse, "The transaction was not completed");
+  });
+
+  it("a refusal throws — the caller fails closed instead of guessing", async () => {
+    const fetchImpl = async () => resp(401, { status: false, message: "Invalid key provided" });
+    await assert.rejects(
+      () => fetchPaystackTransaction(cfg(), "tr-77", fetchImpl as any),
+      (e: any) => e instanceof PayinError && /Invalid key provided/.test(e.message),
+    );
+  });
+});
+
 // ── Unit: charge event parsing ───────────────────────────────────────
 describe("parsePayinCallback — Paystack charge events", () => {
   const charge = (over: Record<string, any> = {}) => ({
@@ -296,10 +426,20 @@ describe("parsePayinCallback — Paystack charge events", () => {
   });
 
   it("a charge we cannot correlate is refused", () => {
+    // Neither carrier: no collection account AND no reference of ours.
     assert.throws(
-      () => parsePayinCallback(charge({ authorization: {} })),
-      /no receiver account/,
+      () => parsePayinCallback(charge({ authorization: {}, reference: undefined })),
+      /no receiver account or reference/,
     );
+  });
+
+  it("a checkout charge with no receiver account still parses (reference correlates)", () => {
+    // The one-time session account is never stored — the reference is
+    // the only carrier, and it IS ours (= the transfer id).
+    const cb = parsePayinCallback(charge({ authorization: {} }));
+    assert.equal(cb.status, "SUCCESS");
+    assert.equal(cb.reference, "PSK_abc123");
+    assert.equal(cb.accountNumber, undefined);
   });
 
   it("non-charge events are refused by the parser (server acks them 200 earlier)", () => {
@@ -408,11 +548,29 @@ async function fund(base: string, id: string) {
   const b = await r.json().catch(() => null);
   assert.equal(r.status, 200, `fund failed: ${JSON.stringify(b)}`);
   return b.collection as {
-    accountNumber: string;
-    bankName: string;
+    instrument: string;
+    paymentUrl?: string;
+    accountNumber?: string;
+    bankName?: string;
     amountLocal: number;
     reference: string;
   };
+}
+
+/** Ask Paystack (via us) whether the checkout payment settled. */
+async function payinCheck(base: string, id: string) {
+  const r = await fetch(`${base}/v1/transfers/${id}/payin-check`, { method: "POST" });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+
+/** Flip a mock checkout session's status — the test-side "payer paid". */
+async function simulatePayment(reference: string, over: Record<string, unknown> = {}) {
+  const r = await fetch("http://127.0.0.1:3153/__simulate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reference, status: "success", ...over }),
+  });
+  assert.equal(r.status, 200, `simulate failed: ${await r.text()}`);
 }
 
 function chargePayload(
@@ -476,22 +634,25 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     await stopAndRemove(apiProc, db);
   });
 
-  it("/fund opens a Paystack account and stores the correlation", async () => {
+  it("/fund opens a Paystack checkout session and stores the correlation", async () => {
     const { id } = await payinCreate(apiBase);
     const c = await fund(apiBase, id);
-    assert.match(c.accountNumber, /^\d{10}$/);
-    assert.equal(c.bankName, "Mock Test Bank");
+    assert.equal(c.instrument, "paystack_checkout");
+    assert.match(c.paymentUrl ?? "", /^https:\/\/checkout\.paystack\.com\//);
     assert.equal(c.reference, id, "the reference is the transfer id");
     assert.ok(c.amountLocal >= 50, "collectible amount is whole NGN");
     const t = await getTransfer(apiBase, id);
     assert.equal(t.status, "AWAITING_FUNDS");
-    assert.equal(t.payIn.accountNumber, c.accountNumber, "correlation stored on the transfer");
+    assert.equal(t.payIn.paymentUrl, c.paymentUrl, "correlation stored on the transfer");
+    assert.equal(t.payIn.accountNumber, undefined, "no virtual account is invented");
 
     const reqs = await (await fetch(`${mockBase}/__requests`)).json();
-    const ded = reqs.accountRequests.at(-1);
-    assert.equal(ded.preferred_bank, "test-bank");
-    const cust = reqs.customerRequests.at(-1);
-    assert.equal(cust.email, `pr-${id}@pesaroute.app`);
+    const init = reqs.txRequests.at(-1);
+    assert.equal(init.reference, id, "our reference rides along for correlation");
+    assert.equal(init.email, `pr-${id}@pesaroute.app`, "one payer per transfer id");
+    assert.equal(init.channel, "bank_transfer", "the collection channel we ask for");
+    assert.equal(init.currency, "NGN");
+    assert.equal(init.amount, c.amountLocal * 100, "amount in kobo");
   });
 
   it("unsigned charge.success → 401; the transfer stays AWAITING_FUNDS", async () => {
@@ -499,7 +660,7 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     const c = await fund(apiBase, id);
     const r = await postCallback(
       apiBase,
-      chargePayload("charge.success", c.accountNumber, c.amountLocal * 100, `PSK_${id}`),
+      chargePayload("charge.success", null, c.amountLocal * 100, id),
     );
     assert.equal(r.status, 401);
     assert.equal((await r.json()).error, "invalid_signature");
@@ -511,7 +672,7 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     const c = await fund(apiBase, id);
     const r = await postCallback(
       apiBase,
-      chargePayload("charge.success", c.accountNumber, c.amountLocal * 100, `PSK_${id}`),
+      chargePayload("charge.success", null, c.amountLocal * 100, id),
       { sign: true, secret: "sk_test_not_the_secret" },
     );
     assert.equal(r.status, 401);
@@ -522,9 +683,10 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
   it("signed charge.success → funded, transfer flips to QUEUED", async () => {
     const { id } = await payinCreate(apiBase);
     const c = await fund(apiBase, id);
+    // Checkout shape: no receiver account stored, OUR reference correlates.
     const r = await postCallback(
       apiBase,
-      chargePayload("charge.success", c.accountNumber, c.amountLocal * 100, `PSK_${id}`),
+      chargePayload("charge.success", null, c.amountLocal * 100, id),
       { sign: true },
     );
     const b = await r.json();
@@ -535,12 +697,27 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     fundedId = id;
   });
 
-  it("a replayed delivery is idempotent — still QUEUED, not double-processed", async () => {
-    const t0 = await getTransfer(apiBase, fundedId);
-    const c = { accountNumber: t0.payIn.accountNumber, amountLocal: t0.payWith.amountLocal };
+  it("a charge naming the one-time session account still funds (reference fallback)", async () => {
+    const { id } = await payinCreate(apiBase);
+    const c = await fund(apiBase, id);
+    // Real Paystack charges carry the session's account number — we never
+    // stored it, so correlation must fall back to the reference.
     const r = await postCallback(
       apiBase,
-      chargePayload("charge.success", c.accountNumber, c.amountLocal * 100, `PSK_${fundedId}`),
+      chargePayload("charge.success", "1260166058", c.amountLocal * 100, id),
+      { sign: true },
+    );
+    const b = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(b.funded, true);
+    assert.equal((await getTransfer(apiBase, id)).status, "QUEUED");
+  });
+
+  it("a replayed delivery is idempotent — still QUEUED, not double-processed", async () => {
+    const t0 = await getTransfer(apiBase, fundedId);
+    const r = await postCallback(
+      apiBase,
+      chargePayload("charge.success", null, t0.payWith.amountLocal * 100, fundedId),
       { sign: true },
     );
     const b = await r.json();
@@ -555,7 +732,7 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     const c = await fund(apiBase, id);
     const r = await postCallback(
       apiBase,
-      chargePayload("charge.success", c.accountNumber, (c.amountLocal + 2) * 100, `PSK_${id}`),
+      chargePayload("charge.success", null, (c.amountLocal + 2) * 100, id),
       { sign: true },
     );
     assert.equal(r.status, 400);
@@ -568,7 +745,7 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     const c = await fund(apiBase, id);
     const r = await postCallback(
       apiBase,
-      chargePayload("charge.failed", c.accountNumber, c.amountLocal * 100, `PSK_${id}`),
+      chargePayload("charge.failed", null, c.amountLocal * 100, id),
       { sign: true },
     );
     const b = await r.json();
@@ -639,6 +816,88 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
     assert.equal(b.funded, true);
     assert.equal((await getTransfer(apiBase, id)).status, "QUEUED");
   });
+
+  // ── Polling — the webhook-free confirmation path ──────────────
+  // POST /v1/transfers/:id/payin-check asks Paystack directly whether
+  // OUR reference settled. Same contract as the webhook: accepted ≠
+  // funded, amount must match, success only, idempotent once funded.
+  it("payin-check with no session yet → not funded, nothing moves", async () => {
+    const { id } = await payinCreate(apiBase);
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.funded, false);
+    assert.match(r.body.note, /no payment session/);
+    assert.equal((await getTransfer(apiBase, id)).status, "AWAITING_FUNDS");
+  });
+
+  it("payin-check while the payer has not paid → pending, not funded", async () => {
+    const { id } = await payinCreate(apiBase);
+    await fund(apiBase, id);
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.funded, false);
+    assert.equal(r.body.providerStatus, "pending");
+    assert.equal(r.body.note, "payment not confirmed yet");
+    assert.equal((await getTransfer(apiBase, id)).status, "AWAITING_FUNDS");
+  });
+
+  let polledFundedId = "";
+  it("payin-check after the payer settled → funded, transfer flips to QUEUED", async () => {
+    const { id } = await payinCreate(apiBase);
+    await fund(apiBase, id);
+    await simulatePayment(id); // the test-side "payer sent the money"
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.funded, true);
+    assert.equal(r.body.status, "QUEUED");
+    assert.equal(r.body.providerStatus, "success");
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "QUEUED");
+    assert.ok(t.payIn.fundedAt, "fundedAt stamped exactly once");
+    assert.ok(t.payIn.settlementRef, "Paystack's transaction id recorded");
+    polledFundedId = id;
+  });
+
+  it("a repeated payin-check never rewrites a funded transfer", async () => {
+    const before = await getTransfer(apiBase, polledFundedId);
+    const r = await payinCheck(apiBase, polledFundedId);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.funded, true);
+    assert.match(r.body.note, /already processed/);
+    const after = await getTransfer(apiBase, polledFundedId);
+    assert.equal(after.status, before.status);
+    assert.equal(after.payIn.fundedAt, before.payIn.fundedAt, "fundedAt not restamped");
+  });
+
+  it("a settled payment with the wrong amount never funds (poll path)", async () => {
+    const { id } = await payinCreate(apiBase);
+    const c = await fund(apiBase, id);
+    await simulatePayment(id, { amount: (c.amountLocal + 5) * 100 });
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "amount_mismatch");
+    assert.equal(r.body.expected, c.amountLocal);
+    assert.equal((await getTransfer(apiBase, id)).status, "AWAITING_FUNDS");
+  });
+
+  it("a failed payment reports the reason and funds nothing (poll path)", async () => {
+    const { id } = await payinCreate(apiBase);
+    await fund(apiBase, id);
+    await simulatePayment(id, { status: "failed" });
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.funded, false);
+    assert.equal(r.body.providerStatus, "failed");
+    assert.match(r.body.note, /Declined/);
+    assert.equal((await getTransfer(apiBase, id)).status, "AWAITING_FUNDS");
+  });
+
+  it("payin-check on a KES transfer → 409 (only NGN confirms this way)", async () => {
+    const { id } = await payinCreate(apiBase, { payIn: "KES" });
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "not_payin_transfer");
+  });
 });
 
 // ── Integration: no keys at all — signed-looking traffic still refused ─
@@ -688,5 +947,14 @@ describe("api pay-in — unconfigured rail refuses Paystack-shaped callbacks", (
     const r = await postCallback(apiBase, { reference: "tr_nonexistent", status: "SUCCESS" });
     assert.equal(r.status, 404);
     assert.equal((await r.json()).error, "unknown reference");
+  });
+
+  it("payin-check with no keys → 503 fail-closed (never assumed paid)", async () => {
+    const { id } = await payinCreate(apiBase);
+    const r = await payinCheck(apiBase, id);
+    assert.equal(r.status, 503);
+    assert.equal(r.body.failClosed, true);
+    assert.match(r.body.reason, /not configured/);
+    assert.equal((await getTransfer(apiBase, id)).status, "AWAITING_FUNDS");
   });
 });

@@ -12,7 +12,7 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **372 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, receipts, restart-survival, contracts | 1 min |
+| `npm test` | **428 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, receipts, restart-survival, contracts | 1 min |
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
 | `http://localhost:3000/deck` | **pitch deck** — 8 slides (hook, problem, agent, architecture, USDG×Arbitrum, proof, market, ask); Ctrl+P exports a PDF | 5 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
@@ -33,7 +33,7 @@ sister receiving shilling for rent.
 
 | | |
 |---|---|
-| **Input** | **USDG** (x402, 5¢ per call) *or* fiat pay-in: **₦ NGN** virtual account *or* **M-PESA STK in KES** — the agent converts to USDG internally, fee embedded |
+| **Input** | **USDG** (x402, 5¢ per call) *or* fiat pay-in: **₦ NGN** bank transfer (Paystack checkout) *or* **M-PESA STK in KES** — the agent converts to USDG internally, fee embedded |
 | **Recipient** | **Phone number** (M-PESA) *or* **naira account** `ng:0123456789:033` *or* **airtime SIM** `air:+234…` / `air:+254…` *or* **wallet address** (0x) — Opay-style |
 | **Output** | KES → M-PESA · NGN → bank (NairaLine) · airtime top-up (KES for +254, **NGN for +234**) · USDG → wallet |
 | **Corridors** | **NG→KE** (phase 1) + **KE→NG reverse** (`corridor=KES_NGN` — same pipeline, direction is config) |
@@ -91,7 +91,7 @@ POST /v1/transfers   recipient = "+2547…" | "ng:0123…" | "air:+234…" | "0x
 | Transfer state | **Real SQLite** (`node:sqlite`, still zero npm deps) — transfers, level-B approvals and consumed x402 nonces survive a restart; replay stays dead across one | `api/src/store.ts` |
 | FX rate, venue liquidity | **Modelled** — labelled `reference-rate` / `venue-model` in every quote | honesty by design |
 | M-PESA disbursement | **Live-sandbox verified** — OAuth issues, B2C accepted (ResponseCode 0), ResultURL callbacks arrive and flip state fail-closed; **first live `ResultCode 0` payout landed Dec 10** (M-PESA tx `ULA030GWHY`) | `api/src/mpesa.ts` · [docs/TESTNET.md](docs/TESTNET.md) |
-| Fiat pay-in (₦ virtual account / M-PESA STK) | **Real collection logic** — `AWAITING_FUNDS`, x402 skipped, fee embedded, exact-amount webhook or STK `ResultCode 0` funds; amount mismatch never funds; unconfigured rail refuses 503. NGN runs on a local mock rail, live STK awaits the portal passkey | `api/src/payin.ts` · `api/src/payin-rail.test.ts` |
+| Fiat pay-in (₦ bank transfer / M-PESA STK) | **Real collection logic** — `AWAITING_FUNDS`, x402 skipped, fee embedded, exact-amount confirmation funds (signed `x-paystack-signature` webhook **or** `POST /v1/transfers/:id/payin-check` poll — no public callback URL needed) or STK `ResultCode 0`; amount mismatch never funds; unconfigured rail refuses 503. NGN runs on **real Paystack checkout** (test keys — works pre-go-live; the dedicated virtual account stays gated until go-live), live STK awaits the portal passkey | `api/src/payin.ts` · `api/src/paystack-payin.test.ts` |
 | Naira off-ramp + airtime | **Mock rails, real lifecycle** — accepted → callback → PAID/FAILED, fail-closed, replays idempotent; swap `NAIRALINE_*` / `AIRTIMELINE_*` creds for live | `api/src/naira.ts` · `api/src/airtime.ts` |
 | Reverse corridor (KES→NGN) | **Real** — corridor validated before any payment, own FX legs + recipient matrix (no plain phones either side), full KES-in → NGN-out e2e | `api/src/reverse-rail.test.ts` |
 
@@ -139,7 +139,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **372 tests**: 95 engine + 245 API + 32 contracts — `npm test`
+- **428 tests**: 95 engine + 301 API + 32 contracts — `npm test`
 - **Restart survival**: kill the API mid-flight, boot it on the same state file —
   transfers, level-B approvals and replay protection intact (`persistence.test.ts`)
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
@@ -161,7 +161,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 372 tests — engine + api + contracts
+npm test                # 428 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:api         # API on :3000 → open http://localhost:3000 (the UI)
 ```
@@ -176,12 +176,12 @@ instead of guessing.
 (46630) *and* Arbitrum Sepolia (421614) — full tUSDG round-trip (approve →
 createQuote → settle) **passed on both chains**: [docs/TESTNET.md](docs/TESTNET.md).
 ✅ Contracts, engine, agent, API, all four exits (M-PESA · naira bank ·
-airtime KES/NGN · wallet), fiat pay-in (₦ virtual account + M-PESA STK),
-reverse corridor KES→NGN, x402 verification, receipts/anchoring, break-it
+airtime KES/NGN · wallet), fiat pay-in (₦ Paystack bank transfer +
+M-PESA STK), reverse corridor KES→NGN, x402 verification, receipts/anchoring, break-it
 suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
 **pitch deck** (8 slides at `GET /deck`, print-to-PDF),
 **durable state** (SQLite — restart-proof transfers + replay protection) —
-**372 tests green**.
+**428 tests green**.
 ✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
 **first live `ResultCode 0` payout → `PAID` (M-PESA `ULA030GWHY`, Dec 10
 2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service

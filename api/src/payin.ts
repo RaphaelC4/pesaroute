@@ -9,21 +9,30 @@
  * unless the rail acknowledged the credit. Same accepted ≠ paid contract
  * as Daraja / NairaLine / AirtimeLine:
  *
- *   1. createVirtualAccount()  — open the collection account (NOT yet
- *                                funded — the rail collects async)
- *   2. webhook                 — the rail POSTs the real credit later
- *                                → verify → parsePayinCallback() → funded
- *                                / stay AWAITING_FUNDS
+ *   1. open the collection    — Paystack checkout session /
+ *      (fund)                   virtual account / STK push (NOT yet
+ *                                funded — fiat collects async)
+ *   2. confirm the credit     — signed webhook (parsePayinCallback())
+ *                                or a poll (fetchPaystackTransaction())
+ *                                → funded / stay AWAITING_FUNDS
  *
  * Two provider shapes, picked by the secret key:
  *   sk_test_… / sk_live_…  → Paystack (the real NGN partner): Bearer
- *                            auth, find-or-create the customer, then
- *                            open a dedicated virtual account. Credits
- *                            arrive as charge.success events correlated
- *                            by the collection account number, signed
- *                            with x-paystack-signature (HMAC-SHA512 over
- *                            the raw body) — verifyPaystackSignature()
- *                            fails closed on anything unverifiable.
+ *                            auth, open a CHECKOUT SESSION
+ *                            (/transaction/initialize, channel
+ *                            bank_transfer) — the sender pays on
+ *                            Paystack's hosted page against OUR
+ *                            reference (= transfer id), so the outcome
+ *                            is confirmed either by a signed webhook
+ *                            (x-paystack-signature, HMAC-SHA512 over
+ *                            the raw body — verifyPaystackSignature()
+ *                            fails closed on anything unverifiable) or
+ *                            by polling fetchPaystackTransaction(),
+ *                            which needs no public callback URL at all.
+ *                            Ungated: works pre-go-live (the dedicated
+ *                            virtual account does not — Paystack 403s
+ *                            it until go-live, so createVirtualAccount
+ *                            keeps the DVA path for later entitlement).
  *   anything else          → the legacy static-key shape (X-Api-Key /
  *                            X-Api-Secret → POST /v1/virtual-accounts),
  *                            which the mock rail speaks in tests.
@@ -350,6 +359,107 @@ async function createLegacyAccount(
   };
 }
 
+// ── Checkout session (the ungated collection path) ───────────────
+export interface CheckoutSession {
+  /** Paystack's hosted payment page — the sender pays there. */
+  paymentUrl: string;
+  /** Our correlation id (= transfer id) — webhooks and polls match on it. */
+  reference: string;
+  /** Opaque session id from Paystack (diagnostics only). */
+  accessCode: string;
+}
+
+/**
+ * Paystack: open a checkout session for the exact NGN amount. Unlike
+ * the dedicated virtual account this is NOT entitlement-gated — it
+ * works on a pre-go-live account (verified 2026-12-12: the DVA call
+ * 403s, initialize succeeds and the hosted page issues a one-time
+ * bank account for 30 minutes). Confirmation arrives against OUR
+ * reference, by signed webhook or by polling fetchPaystackTransaction()
+ * — so no public callback URL is needed either. Any refusal throws
+ * (fail closed: the caller keeps the transfer in AWAITING_FUNDS).
+ */
+export async function initializePaystackCheckout(
+  cfg: PayinConfig,
+  v: { reference: string; amountNgn: number },
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<CheckoutSession> {
+  const data = await paystackCall(
+    cfg,
+    "/transaction/initialize",
+    "POST",
+    {
+      amount: Math.round(v.amountNgn) * 100, // kobo — Paystack's unit
+      email: `pr-${v.reference}@pesaroute.app`, // 1 transfer : 1 payer : 1 session
+      reference: v.reference, // the transfer id rides along for correlation
+      currency: "NGN",
+      channel: "bank_transfer",
+    },
+    fetchImpl,
+  );
+  const paymentUrl = String(data?.authorization_url ?? "");
+  if (!paymentUrl) {
+    throw new PayinError("Pay-in rail ack missing authorization_url", "account");
+  }
+  return {
+    paymentUrl,
+    reference: String(data?.reference || v.reference),
+    accessCode: String(data?.access_code ?? ""),
+  };
+}
+
+// ── Polling (confirm the credit without a public webhook URL) ────
+export interface PaystackTxStatus {
+  /** Normalised — only "success" may ever fund a transfer. */
+  status: "success" | "failed" | "pending";
+  /** Paystack's own word (pending / success / failed / abandoned / …). */
+  providerStatus: string;
+  /** Whole NGN (kobo converted here, same rule as the webhook parser). */
+  amountNgn?: number;
+  /** Paystack's transaction id (settlement reference on funding). */
+  transactionId?: string;
+  gatewayResponse?: string;
+}
+
+/**
+ * Fetch the transaction Paystack holds for our reference. Returns null
+ * when nothing matches yet — "the payer has not opened the session"
+ * is NOT funded, but it is not an error either. A success row wins
+ * over an abandoned one (a retried /fund opens a second session on
+ * the same reference, and the payer may have completed either).
+ * Refusals throw — the caller fails closed instead of guessing.
+ */
+export async function fetchPaystackTransaction(
+  cfg: PayinConfig,
+  reference: string,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<PaystackTxStatus | null> {
+  const data = await paystackCall(
+    cfg,
+    `/transaction?reference=${encodeURIComponent(reference)}`,
+    "GET",
+    undefined,
+    fetchImpl,
+  );
+  const rows = (Array.isArray(data) ? data : data ? [data] : []).filter(
+    (r: any) => r && String(r.reference ?? "") === reference,
+  );
+  if (!rows.length) return null;
+  const row = rows.find((r: any) => r.status === "success") ?? rows[0];
+  const providerStatus = String(row.status ?? "pending");
+  const amount = Number(row.amount);
+  return {
+    status:
+      providerStatus === "success" ? "success" : providerStatus === "failed" ? "failed" : "pending",
+    providerStatus,
+    ...(Number.isFinite(amount) && amount > 0 ? { amountNgn: Math.round(amount / 100) } : {}),
+    ...(row.id !== undefined && row.id !== null ? { transactionId: String(row.id) } : {}),
+    ...(typeof row.gateway_response === "string" && row.gateway_response.trim()
+      ? { gatewayResponse: row.gateway_response }
+      : {}),
+  };
+}
+
 // ── Credit webhook (the real outcome) ────────────────────────────
 export interface PayinCallback {
   /** The transfer reference the credit belongs to ("" when the provider only carries the account number). */
@@ -442,9 +552,16 @@ function parsePaystackCharge(raw: unknown): PayinCallback {
     typeof d.authorization?.receiver_bank_account_number === "string"
       ? d.authorization.receiver_bank_account_number.trim()
       : "";
-  if (!accountNumber) {
+  // Correlate on either carrier: a dedicated-account charge carries the
+  // collection account number; a checkout charge carries OUR reference
+  // (= transfer id) — the one-time session account is never stored.
+  const paystackRef = typeof d.reference === "string" ? d.reference.trim() : "";
+  if (!accountNumber && !paystackRef) {
     // The server pre-filters these, but never fund on a charge we cannot correlate.
-    throw new PayinError("Malformed pay-in callback (charge has no receiver account)", "callback");
+    throw new PayinError(
+      "Malformed pay-in callback (charge has no receiver account or reference)",
+      "callback",
+    );
   }
   if (d.currency !== undefined && d.currency !== "NGN") {
     throw new PayinError(`Unsupported currency: ${String(d.currency)}`, "callback");
@@ -453,7 +570,6 @@ function parsePaystackCharge(raw: unknown): PayinCallback {
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new PayinError("Malformed pay-in callback (charge amount missing)", "callback");
   }
-  const paystackRef = typeof d.reference === "string" ? d.reference : "";
   const failureReason = [d.gateway_response, d.reason, d.message].find(
     (x: unknown) => typeof x === "string" && x.trim(),
   );
@@ -461,7 +577,7 @@ function parsePaystackCharge(raw: unknown): PayinCallback {
     reference: paystackRef,
     status: event === "charge.success" ? "SUCCESS" : "FAILED",
     amountNgn: Math.round(amount / 100), // kobo → NGN
-    accountNumber,
+    ...(accountNumber ? { accountNumber } : {}), // absent on checkout charges
     event,
     ...(paystackRef ? { transactionRef: paystackRef } : {}),
     ...(event === "charge.failed" && failureReason ? { failureReason } : {}),

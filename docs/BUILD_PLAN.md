@@ -41,7 +41,7 @@ If not approved by Day 5 → mock the payout with a clean UI and note "sandbox i
 |-----|------|-----------|
 | 15–16 | Demo rehearsal — record it, time it, break it, fix it | 60s demo passes 10/10 runs |
 | 17–18 | Contract polish: NatSpec, edge-case tests, ReentrancyGuard, self-audit | judges' "quality" box ticked |
-| 19 | Pitch deck (8 slides) + README architecture diagram | ✅ deck shipped (`GET /deck`, 372 tests) — rehearsal still owed |
+| 19 | Pitch deck (8 slides) + README architecture diagram | ✅ deck shipped (`GET /deck`, 428 tests) — rehearsal still owed |
 | 20 | **Submit early.** Keep improving until Feb 28 | submission confirmed |
 
 ---
@@ -61,7 +61,7 @@ is spokes.
 | USDG in → **Naira** out (NGN off-ramp) | ✅ built (spoke #1 — mock rail, `ng:` recipient) |
 | USDG in → **airtime top-up** out | ✅ built (spoke #2 — mock rail, `air:` recipient — KES for `+254`, **NGN for `+234`**) |
 | **Pay with NGN / KES / USDG** (modelled in-leg) | ✅ built — selector at the payment card, USDG settles under the hood, x402 fee stays USDG |
-| **Fiat pay-in: ₦ NGN bank / M-PESA STK KES → USDG pivot → out** | ✅ built (spoke #3 — **real collection**: `payIn`, `AWAITING_FUNDS`, x402 skipped, fee embedded in the conversion; only the rail's callback with the exact credit opens payout — NGN on mock rail, KES STK live-verify pending) |
+| **Fiat pay-in: ₦ NGN bank / M-PESA STK KES → USDG pivot → out** | ✅ built (spoke #3 — **real collection**: `payIn`, `AWAITING_FUNDS`, x402 skipped, fee embedded in the conversion; only the rail's confirmation with the exact credit opens payout — NGN on **real Paystack checkout** (test keys, ungated; signed webhook or `/payin-check` poll), KES STK live-verify pending) |
 | **Shilling in → Naira out** (reverse corridor) | ✅ built (spoke #5 — `corridor=KES_NGN`: KES STK pay-in + NairaLine NGN payout, USDG pivots in the middle; plain phones refused by construction on both sides) |
 
 **NGN leads the presentation:** naira is the home currency — the rate card

@@ -28,6 +28,8 @@ import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts"
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
 import {
   createVirtualAccount,
+  initializePaystackCheckout,
+  fetchPaystackTransaction,
   payinConfigFromEnv,
   parsePayinCallback,
   verifyPaystackSignature,
@@ -406,7 +408,7 @@ async function handle(
             modelled: !payInCur,
             note: payInCur
               ? payInCur === "NGN"
-                ? `NGN collected via virtual account — ${API_PRICE_USDG} USDG x402 fee embedded in this conversion`
+                ? `NGN collected via bank transfer — ${API_PRICE_USDG} USDG x402 fee embedded in this conversion`
                 : `KES collected via M-PESA STK push — ${API_PRICE_USDG} USDG x402 fee embedded in this conversion`
               : payCur === "NGN"
                 ? "modelled NGN on-ramp — USDG settles under the hood (reference rate, modelled for demo)"
@@ -764,7 +766,8 @@ async function handle(
       return json(res, 400, { error: "invalid JSON" });
     }
 
-    // ── NGN leg: virtual account the sender pays into ─────────
+    // ── NGN leg: Paystack checkout (ungated) or a virtual account
+    // on the legacy static-key rail ─────────────────────────────
     if (t.payWith.currency === "NGN") {
       const pcfg = payinConfigFromEnv();
       if (!pcfg) {
@@ -776,9 +779,44 @@ async function handle(
         });
       }
       try {
+        const amountNgn = Math.round(t.payWith.amountLocal);
+
+        // Paystack: open a hosted checkout session. The sender pays on
+        // Paystack's page (Transfer issues a one-time account for ~30
+        // minutes); our reference = the transfer id, so the credit is
+        // confirmed by a signed webhook OR by POST …/payin-check —
+        // no public callback URL required. DVA stays entitlement-gated.
+        if (isPaystackSecret(pcfg.apiSecret)) {
+          const session = await initializePaystackCheckout(pcfg, {
+            reference: id,
+            amountNgn,
+          });
+          putTransfer({
+            ...t,
+            payIn: {
+              ...t.payIn,
+              instrument: "paystack_checkout",
+              paymentUrl: session.paymentUrl,
+              initiatedAt: Date.now(),
+            },
+          });
+          return json(res, 200, {
+            transfer_id: id,
+            status: "AWAITING_FUNDS",
+            collection: {
+              currency: "NGN",
+              amountLocal: amountNgn,
+              instrument: "paystack_checkout",
+              paymentUrl: session.paymentUrl,
+              reference: id,
+            },
+            note: "transfer is funded when Paystack confirms the payment (signed webhook or POST /v1/transfers/:id/payin-check)",
+          });
+        }
+
         const acc = await createVirtualAccount(pcfg, {
           reference: id,
-          amountNgn: Math.round(t.payWith.amountLocal),
+          amountNgn,
           name: "PesaRoute sender",
         });
         putTransfer({
@@ -867,6 +905,124 @@ async function handle(
         failClosed: true,
         reason: (err as Error).message,
         message: "Collection refused — transfer remains AWAITING_FUNDS",
+      });
+    }
+  }
+
+  // ── Confirm an NGN checkout payment (poll) ───────────────────
+  // The payer paid on Paystack's hosted page; with no public
+  // webhook URL we ask Paystack directly whether OUR reference
+  // settled. Same contract as the webhook: accepted ≠ funded, the
+  // amount must match the quote, only a success row moves the
+  // transfer, and every check is audited to the ledger.
+  const checkMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/payin-check$/);
+  if (req.method === "POST" && checkMatch) {
+    const id = checkMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (!t.payIn || !t.payWith || t.payWith.currency !== "NGN") {
+      return json(res, 409, {
+        error: "not_payin_transfer",
+        message: "Only NGN pay-in transfers confirm through Paystack",
+      });
+    }
+    if (t.payIn.fundedAt) {
+      // Idempotent: a repeated check must not rewrite a funded transfer.
+      return json(res, 200, {
+        transfer_id: id,
+        status: t.status,
+        funded: true,
+        note: "already processed",
+      });
+    }
+    if (t.status !== "AWAITING_FUNDS") {
+      return json(res, 409, {
+        error: `transfer is ${t.status}`,
+        message: "Only AWAITING_FUNDS transfers are waiting on a payment",
+      });
+    }
+    const pcfg = payinConfigFromEnv();
+    if (!pcfg) {
+      return json(res, 503, {
+        error: "payin_unconfigured",
+        failClosed: true,
+        reason: "PAYIN_NGN_* not configured — refusing, not simulating",
+      });
+    }
+    if (!isPaystackSecret(pcfg.apiSecret)) {
+      // The legacy static-key rail has no transaction API to poll —
+      // it confirms by webhook, exactly as before.
+      return json(res, 409, {
+        error: "poll_unsupported",
+        message: "This rail confirms by webhook only — no pollable transaction API",
+      });
+    }
+    try {
+      const tx = await fetchPaystackTransaction(pcfg, id);
+      if (!tx) {
+        return json(res, 200, {
+          transfer_id: id,
+          status: t.status,
+          funded: false,
+          note: "no payment session matches this reference yet",
+        });
+      }
+      appendCallback({
+        rail: "payin",
+        conversationId: id,
+        resultCode: tx.status === "success" ? 0 : 1,
+        resultDesc:
+          tx.status === "success"
+            ? "NGN payment confirmed on Paystack checkout"
+            : (tx.gatewayResponse ?? `provider status ${tx.providerStatus}`),
+        ...(tx.transactionId ? { reference: tx.transactionId } : {}),
+        ...(tx.amountNgn !== undefined ? { amountNgn: tx.amountNgn } : {}),
+      });
+      if (tx.status !== "success") {
+        return json(res, 200, {
+          transfer_id: id,
+          status: t.status,
+          funded: false,
+          providerStatus: tx.providerStatus,
+          note:
+            tx.status === "failed"
+              ? (tx.gatewayResponse ?? "payment failed")
+              : "payment not confirmed yet",
+        });
+      }
+      // Never fund on a mismatched credit — the amount must match the quote.
+      const expectedNgn = Math.round(t.payWith.amountLocal);
+      if (tx.amountNgn !== undefined && Math.abs(tx.amountNgn - expectedNgn) > 1) {
+        return json(res, 400, {
+          error: "amount_mismatch",
+          expected: expectedNgn,
+          received: tx.amountNgn,
+          message: "NGN credit does not match the transfer amount — not funding",
+        });
+      }
+      putTransfer({
+        ...t,
+        status: t.payIn.nextStatus,
+        payIn: {
+          ...t.payIn,
+          fundedAt: Date.now(),
+          settlementRef: tx.transactionId ?? id,
+        },
+      });
+      return json(res, 200, {
+        transfer_id: id,
+        status: t.payIn.nextStatus,
+        funded: true,
+        providerStatus: "success",
+        note: "funds received — payout leg unblocked",
+      });
+    } catch (err) {
+      // Fail closed: a rail we cannot ask must never be assumed paid.
+      return json(res, 503, {
+        error: "payin_check_failed",
+        failClosed: true,
+        reason: (err as Error).message,
+        message: "Could not confirm the payment — transfer remains AWAITING_FUNDS",
       });
     }
   }
@@ -1254,8 +1410,9 @@ async function handle(
   //     over the raw body) and is verified fail-closed before anything is
   //     parsed; when our keys are Paystack's (sk_*), unsigned deliveries
   //     of ANY shape are refused, so the legacy reference/status body
-  //     can't be forged either. Paystack charges carry no reference of
-  //     ours — they correlate on the collection account number.
+  //     can't be forged either. A dedicated-account charge correlates on
+  //     the collection account number; a checkout charge correlates on
+  //     OUR reference (= the transfer id the session was opened with).
   //   Legacy static-key rails — unauthenticated by design (the rail posts
   //     from their IPs); in production restrict by source IP / shared
   //     secret — documented limitation. Correlate on the reference we
@@ -1310,9 +1467,16 @@ async function handle(
         return json(res, 200, { ignored: true, event: ev });
       }
       const receiver = body.data?.authorization?.receiver_bank_account_number;
-      if (typeof receiver !== "string" || !receiver.trim()) {
-        // A charge to some other account on the same Paystack profile —
-        // not ours, nothing to correlate, never an error to retry.
+      const eventRef =
+        typeof body.data?.reference === "string" ? body.data.reference.trim() : "";
+      // Correlate on either carrier: a dedicated-account charge names the
+      // collection account; a checkout charge names OUR reference (the
+      // one-time session account is never stored). Neither → not ours —
+      // a foreign charge is never an error to retry.
+      const ours =
+        (typeof receiver === "string" && Boolean(receiver.trim())) ||
+        Boolean(eventRef && transfers.get(eventRef)?.payWith?.currency === "NGN");
+      if (!ours) {
         appendCallback({
           rail: "payin",
           conversationId: String(body.data?.reference ?? ev),
@@ -1342,13 +1506,16 @@ async function handle(
       ...(cb.transactionRef ? { reference: cb.transactionRef } : {}),
       ...(cb.amountNgn !== undefined ? { amountNgn: cb.amountNgn } : {}),
     });
-    // Paystack correlates on the collection account number; legacy rails
-    // carry the reference we minted at collection time.
-    const entry = cb.accountNumber
+    // Paystack correlates on the collection account number (dedicated
+    // account) or on OUR reference (checkout session — the one-time
+    // session account is never stored); legacy rails carry the reference
+    // we minted at collection time (= the transfer id).
+    const byAccount = cb.accountNumber
       ? [...transfers.values()].find(
           (t) => t.payWith?.currency === "NGN" && t.payIn?.accountNumber === cb.accountNumber,
         )
-      : transfers.get(cb.reference);
+      : undefined;
+    const entry = byAccount ?? transfers.get(cb.reference);
     if (!entry?.payIn || entry.payWith?.currency !== "NGN") {
       console.log(
         `payin callback: unknown ${cb.accountNumber ? `account ${cb.accountNumber}` : `reference ${cb.reference}`} → ${cb.status}`,
