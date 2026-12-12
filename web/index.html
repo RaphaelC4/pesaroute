@@ -421,35 +421,19 @@
   .msg.err .body{border-color:var(--red);background:var(--red-dim)}
   .msg.err .who{color:var(--red)}
 
-  /* tool-call card — Demo view only (Simple hides machine detail) */
+  /* tool-call card — the API call behind each step, printed as it fires */
   .tool{
-    display:none;
+    display:block;
     align-self:stretch;max-width:100%;font-family:var(--mono);
     border:1px solid var(--line);border-radius:8px;background:var(--panel2);
     animation:rise .24s cubic-bezier(.2,.7,.3,1) both;
   }
-  body.view-demo .tool{display:block}
-  /* Simple view drops raw machine numbers (risk score etc); Demo shows all */
-  body:not(.view-demo) .demo-only{display:none}
-  /* Demo view drops the plain-language variants */
-  body.view-demo .simple-only{display:none}
 
   /* keyboard a11y — amber ring on everything focusable */
   button:focus-visible,.arow:focus-visible,.act:focus-visible{
     outline:2px solid var(--amber);outline-offset:2px;
   }
 
-  /* ── view toggle: Simple (default) | Demo ─────────────── */
-  .viewtog{
-    display:flex;gap:2px;padding:3px;border:1px solid var(--line2);
-    border-radius:9px;background:var(--panel);white-space:nowrap;flex:none;
-  }
-  .viewtog button{
-    font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
-    border:none;background:none;color:var(--muted);padding:4px 12px;border-radius:6px;
-  }
-  .viewtog button:hover{color:var(--amber);transform:none;border:none}
-  .viewtog button.on{background:var(--amber);color:var(--on-amber);font-weight:700}
   .tool .row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12px}
   .tool .row+.row{border-top:1px dashed var(--line)}
   .tool .m{color:var(--blue);font-weight:700;width:44px;flex:none}
@@ -527,7 +511,16 @@
     border-top:1px solid var(--line);background:var(--composer-bg);
     padding:13px 20px 17px;backdrop-filter:blur(6px);
   }
-  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:11px}
+  /* example chips — grouped into labelled rows so eleven buttons don't
+     read as one undifferentiated wall */
+  .chips{display:flex;flex-direction:column;gap:7px;margin-bottom:11px}
+  .chipgroup{display:flex;gap:8px;align-items:flex-start}
+  .chipgroup .glab{
+    flex:none;width:104px;padding-top:9px;font-size:9.5px;font-weight:700;
+    letter-spacing:.1em;text-transform:uppercase;color:var(--muted);opacity:.7;
+    white-space:nowrap;
+  }
+  .chiprow{display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0}
   .chips button{
     font-size:12.5px;padding:7px 13px;border-radius:16px;border-color:var(--line);
     color:var(--muted);background:var(--panel);
@@ -710,7 +703,8 @@
   @media (max-width:640px){
     .shell{grid-template-rows:52px auto auto}
     .topbar{top:52px;gap:8px;padding:0 10px}
-    .viewtog button{padding:4px 9px}
+    .chipgroup{flex-direction:column;gap:5px}
+    .chipgroup .glab{width:auto;padding-top:0}
     .corridorChip,.health span{font-size:11.5px}
     .nav button{padding:8px 9px;font-size:13px;gap:0}
     .nav button span{display:none}
@@ -815,12 +809,8 @@ try {
     <header class="topbar">
       <span class="tagline">send naira &rarr; shilling &middot; ~40 seconds</span>
       <div class="grow"></div>
-      <span class="chip usdg demo-only">x402 &middot; 0.05 USDG / call</span>
+      <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
       <span class="chip" id="corridorChip">NG &rarr; KE only</span>
-      <div class="viewtog" role="group" aria-label="View mode">
-        <button type="button" id="viewSimple" class="on" aria-pressed="true">Simple</button>
-        <button type="button" id="viewDemo" aria-pressed="false">Demo</button>
-      </div>
       <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
     </header>
 
@@ -915,7 +905,7 @@ try {
                  moves to the Receipt page when a receipt is opened -->
             <div class="tape-col" id="receiptPane">
               <div class="pane-label">
-                <span><span class="simple-only">receipt</span><span class="demo-only">receipt / decision tape</span></span>
+                <span>receipt</span>
                 <span id="tapeStamp"></span>
               </div>
               <div id="tapeHost">
@@ -1148,6 +1138,31 @@ const CHIPS = [
   },
 ];
 
+/* Eleven chips in one flat row read as noise, so they ship as three
+   labelled rows. Labels stay byte-identical — DEMO.md scripts them by
+   name. A chip whose label isn't claimed here still renders, under a
+   fallback row, so a rename can never make an example vanish. */
+const CHIP_GROUPS = [
+  {
+    label: "Try a send",
+    keys: [
+      "$200 · phone → M-PESA",
+      "$200 · wallet → on-chain",
+      "$200 · USDG → Naira",
+      "$25 · USDG → Airtime NGN",
+      "$50 · USDG → Airtime KES",
+    ],
+  },
+  {
+    label: "Safety checks",
+    keys: ["new SIM · $1900 · review", "⚑ blocklisted SIM", "garbage recipient"],
+  },
+  {
+    label: "Other direction",
+    keys: ["$200 · KES in → ₦ out (reverse)", "$25 · KES in → NGN airtime (reverse)"],
+  },
+];
+
 function recipientTypeOf(r) {
   const s = String(r).trim();
   if (/^ng:\d{10}:\d{3}$/.test(s)) return "naira";
@@ -1366,6 +1381,9 @@ function render402(spec, acc, x, route) {
   const ngn = ngnRate ? Math.round(amt * ngnRate) : null;
   const kes = kesRate ? Math.round(amt * kesRate) : null;
   let payCur = "USDG";
+  // Only offer the demo-nonce button when the server says it would accept
+  // one — with on-chain verification on it is refused every time.
+  const allowDemo = x.acceptsDemoNonce === true;
   const local = (cur) =>
     cur === "NGN" ? `₦${(ngn || 0).toLocaleString("en-US")} NGN` : `${(kes || 0).toLocaleString("en-US")} KES`;
   const el = card(`
@@ -1385,21 +1403,23 @@ function render402(spec, acc, x, route) {
         ${ngn != null ? `<button type="button" data-cur="NGN">₦${ngn.toLocaleString("en-US")} NGN</button>` : ""}
         ${kes != null ? `<button type="button" data-cur="KES">${kes.toLocaleString("en-US")} KES</button>` : ""}
       </div>
-      <div class="hint" id="pwHint">settles in USDG — the pivot asset</div>
+      <div class="hint" id="pwHint">you pay in USDG &mdash; that is what settles</div>
     </div>` : ""}
     <div class="btnrow">
       <button class="primary" id="payWallet">pay 0.05 USDG · from wallet</button>
-      <button id="payDemo">pay 0.05 USDG · demo nonce</button>
-      <span class="hint" style="margin:0">or paste a real payment tx hash &rarr;</span>
+      ${allowDemo ? `<button id="payDemo">pay 0.05 USDG · demo nonce</button>` : ""}
+      <span class="hint" style="margin:0">or paste the payment's transaction number &rarr;</span>
     </div>
     <div class="hashform">
-      <input id="payHash" placeholder="0x…64-hex — USDG transfer to the treasury" spellcheck="false">
+      <input id="payHash" placeholder="payment transaction number (0x… 64 characters)" spellcheck="false">
       <button id="payHashBtn">pay &amp; retry</button>
     </div>
-    <div class="hint"><b>from wallet</b> connects, switches to the network named above, sends the real
-    USDG transfer to the treasury and retries with that tx hash. The server does not trust the header —
-    with <b>PAY_RPC</b> set it re-reads the tx receipt on-chain (token, treasury, amount, single-use).
-    Demo nonce works in local mode only.</div>
+    <div class="hint"><b>from wallet</b> pays from your own wallet: it opens your wallet, moves it to the
+    network shown above, sends 0.05 USDG to our treasury, then retries with that payment's transaction
+    number. The server does not take your word for it — it looks the payment up on the chain itself and
+    checks the token, the amount, and that the payment has not already been used.${allowDemo
+      ? ` <b>demo nonce</b> skips the wallet, and only works when the server is not checking the chain.`
+      : ``}</div>
   `);
   const hint = el.querySelector("#pwHint");
   el.querySelectorAll("#pwOpts button").forEach((b) => {
@@ -1409,8 +1429,8 @@ function render402(spec, acc, x, route) {
       payCur = b.dataset.cur;
       if (hint) {
         hint.innerHTML = payCur === "USDG"
-          ? "settles in USDG — the pivot asset"
-          : `<b>modelled ${esc(payCur)} on-ramp</b> — ${esc(local(payCur))} converts to ${amt} USDG at ` +
+          ? "you pay in USDG — that is what settles"
+          : `<b>your ${esc(payCur)} is collected first</b> — it converts to ${amt} USDG at ` +
             `1 USDG = ${payCur === "NGN" ? ngnRate.toLocaleString("en-US") + " NGN" : kesRate.toFixed(2) + " KES"} ` +
             `(reference rate, modelled for demo). USDG settles under the hood · x402 fee stays USDG.`;
       }
@@ -1426,7 +1446,8 @@ function render402(spec, acc, x, route) {
       note: () => fundedNote(),
       usdg: acc.maxAmountRequired ? Number(acc.maxAmountRequired) / 1e6 : 0.05,
     });
-  el.querySelector("#payDemo").onclick = () => {
+  const demoBtn = el.querySelector("#payDemo");
+  if (demoBtn) demoBtn.onclick = () => {
     const nonce = "demo-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     say("me", `pay 0.05 USDG (demo nonce)${fundedNote()}`);
     execute(withPayWith(spec, payCur), nonce, route);
@@ -1537,13 +1558,17 @@ async function doFund(msisdn) {
         : `**Virtual account \`${r.body.collection.accountNumber}\`** (${r.body.collection.bankName}) issued — send exactly **₦${Number(r.body.collection.amountLocal).toLocaleString("en-US")} NGN** with reference \`${String(r.body.collection.reference).slice(0, 8)}…\`.`);
       renderFundedCard(r.body.collection);
     } else if (r.status === 503) {
+      const why = String(r.body.reason || "");
       say("err",
-        `Collection refused, fail-closed: **${r.body.reason}** — the transfer stays \`AWAITING_FUNDS\`, nothing moves. ` +
-        (String(r.body.reason).includes("PAYIN_NGN")
-          ? "The NGN leg runs on the local mock rail until collection creds (`PAYIN_NGN_*`) land in `.env`."
-          : String(r.body.reason).includes("STK")
-            ? "STK push needs `DARAJA_STK_PASSKEY` from the Daraja portal (docs/TESTNET.md)."
-            : ""));
+        (why.includes("PAYIN_NGN")
+          ? "**Naira collection isn't set up yet.** No payment partner is connected for ₦, " +
+            "so we can't confirm a bank transfer — and we won't take money we can't confirm."
+          : why.includes("STK")
+            ? "**The M-PESA prompt couldn't be sent.** The paybill passkey is missing, " +
+              "so we stopped rather than guess."
+            : "**We couldn't collect the money.**") +
+        " Nothing has moved — the transfer stays **waiting for funds**." +
+        (why ? ` \`${why}\`` : ""));
     } else if (r.status === 400) {
       say("err", `Collection refused: **${r.body.error}**${r.body.hint ? " — " + r.body.hint : ""}`);
     } else {
@@ -1712,22 +1737,22 @@ function fillTapeSections({ route, risk, preview }) {
   const parts = [];
 
   if (risk) {
-    parts.push(`<div class="t-sec"><div class="t-lab"><span class="simple-only">safety check</span><span class="demo-only">risk verdict</span></div>
+    parts.push(`<div class="t-sec"><div class="t-lab">safety check</div>
       <div class="t-grid">
         <span class="k">verdict</span><span class="v"><span class="pill ${esc(risk.verdict)}">${esc(risk.verdict)}</span></span>
-        <span class="k demo-only">score</span><span class="v demo-only">${esc(risk.riskScore)} / 100</span>
-        <span class="k"><span class="simple-only">checked</span><span class="demo-only">evidence</span></span><span class="v">${esc(risk.evidenceSource)}</span>
+        <span class="k">risk score</span><span class="v">${esc(risk.riskScore)} / 100</span>
+        <span class="k">checked</span><span class="v">${esc(risk.evidenceSource)}</span>
         ${(risk.reasons || []).map((r) => `<span class="k">why</span><span class="v" style="font-weight:400">${esc(r)}</span>`).join("")}
       </div></div>`);
   }
 
   if (route) {
-    parts.push(`<div class="t-sec"><div class="t-lab"><span class="simple-only">how it gets there</span><span class="demo-only">route · cheapest selected</span></div>
+    parts.push(`<div class="t-sec"><div class="t-lab">how it gets there</div>
       <div class="t-grid">
         <span class="k">provider</span><span class="v">${esc(route.label)}</span>
-        <span class="k"><span class="simple-only">total cost</span><span class="demo-only">all-in cost</span></span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
+        <span class="k">total cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
         <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} ${outCurrency(route, current)}</span>
-        <span class="k"><span class="simple-only">arrives in</span><span class="demo-only">eta</span></span><span class="v">~${esc(route.etaSeconds)}s</span>
+        <span class="k">arrives in</span><span class="v">~${esc(route.etaSeconds)}s</span>
       </div></div>`);
   }
 
@@ -2802,9 +2827,9 @@ function copyWallet() {
 
 /* ── boot ─────────────────────────────────────────────────── */
 function boot() {
-  // chips
+  // chips — grouped rows (CHIP_GROUPS); every label is the run-of-show's
   const chipsHost = $("chips");
-  CHIPS.forEach((c) => {
+  const makeChip = (c) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = c.label;
@@ -2818,8 +2843,33 @@ function boot() {
         (c.spec.corridor === "KES_NGN" ? " · corridor KES_NGN (reverse)" : ""));
       runFlow({ ...c.spec });
     };
-    chipsHost.appendChild(b);
+    return b;
+  };
+  const groupRow = (label, items) => {
+    const g = document.createElement("div");
+    g.className = "chipgroup";
+    const l = document.createElement("span");
+    l.className = "glab";
+    l.textContent = label;
+    const row = document.createElement("div");
+    row.className = "chiprow";
+    items.forEach((c) => row.appendChild(makeChip(c)));
+    g.append(l, row);
+    return g;
+  };
+  const claimed = new Set();
+  CHIP_GROUPS.forEach((g) => {
+    // order follows the group's key list, not CHIPS order, so the chip the
+    // run-of-show clicks leads its row
+    const items = g.keys
+      .map((k) => CHIPS.find((c) => c.label === k && !claimed.has(c.label)))
+      .filter(Boolean);
+    if (!items.length) return;
+    items.forEach((c) => claimed.add(c.label));
+    chipsHost.appendChild(groupRow(g.label, items));
   });
+  const unclaimed = CHIPS.filter((c) => !claimed.has(c.label));
+  if (unclaimed.length) chipsHost.appendChild(groupRow("More", unclaimed));
 
   // fund selector: USDG pays x402; NGN/KES collect fiat first (pay-in)
   document.querySelectorAll("#fundOpts button").forEach((b) => {
@@ -2829,22 +2879,10 @@ function boot() {
     };
   });
 
-  // view toggle — Simple (default) is the user view: no HTTP tool cards,
-  // no raw risk scores. Demo is the judge/run-of-show view: everything.
-  // Every action button stays in BOTH views (DEMO.md scripts them).
-  const setView = (demo) => {
-    document.body.classList.toggle("view-demo", demo);
-    $("viewSimple").classList.toggle("on", !demo);
-    $("viewDemo").classList.toggle("on", demo);
-    $("viewSimple").setAttribute("aria-pressed", String(!demo));
-    $("viewDemo").setAttribute("aria-pressed", String(demo));
-    try { localStorage.setItem("pesaroute.view", demo ? "demo" : "simple"); } catch { /* private mode */ }
-  };
-  $("viewSimple").onclick = () => setView(false);
-  $("viewDemo").onclick = () => setView(true);
-  let savedView = null;
-  try { savedView = localStorage.getItem("pesaroute.view"); } catch { /* private mode */ }
-  setView(savedView === "demo");
+  // One view only. The old Simple/Demo toggle hid the tool cards from
+  // users and the plain labels from judges — nobody could tell which
+  // product they were looking at. Everything the run-of-show references
+  // (tool cards, risk score, action buttons) is always on.
 
   // composer
   $("recipient").oninput = updateExitPick;
@@ -2951,16 +2989,6 @@ function boot() {
     "You approve once; the agent picks the cheapest safe route and does the rest.");
   say("bot",
     "Enter an amount and the recipient's phone number below — or tap an example to watch it run.");
-  if (document.body.classList.contains("view-demo")) {
-    say("bot",
-      "**Fund selector** (under the chips): pay in **₦ NGN** via virtual account or **KES** via M-PESA STK push — " +
-      "the agent converts to USDG internally, the transfer waits in `AWAITING_FUNDS`, " +
-      "and only the rail's callback with the exact credit opens the payout.");
-    say("bot",
-      "**Reverse corridor** — the `KES in → ₦ out` chip flips the direction: the sender pays Shilling " +
-      "(M-PESA STK collection), the recipient gets Naira. Same pipeline, corridor-agnostic — " +
-      "the rate card and tape footer follow the active corridor.");
-  }
 }
 boot();
 </script>

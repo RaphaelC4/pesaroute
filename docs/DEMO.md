@@ -7,14 +7,21 @@ Prep (before recording):
 
 ```bash
 npm test                     # confirm 372 green
-anvil --silent               # terminal 1 — local chain
+anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
 ```
 
-The UI opens in **Simple** view (user default) — flip the topbar toggle to
-**Demo** before recording: the beats below need the HTTP tool cards and the
-raw risk score visible. Both views keep every action button.
+The UI has **one view**: the HTTP tool cards and the raw risk score are
+always on, so every beat below works exactly as written — there is no
+Simple/Demo toggle to remember.
+
+Payment beats (3, 3c, 3d) settle on **Robinhood testnet** — with `PAY_RPC`
+set the API re-reads each payment on-chain, so the UI only offers
+**pay 0.05 USDG · from wallet** and refuses anything made up. Before
+recording, connect the browser wallet to chain **46630** with a little ETH
+for gas and enough USDG for a few 0.05 payments; you approve two popups on
+camera, which is the point.
 
 Optional pre-roll: the 8-slide deck lives at `http://localhost:3000/deck`
 (Ctrl+P → PDF if you want to hand judges a copy) — walk slides 1, 4 and 6
@@ -50,7 +57,7 @@ Camera catches the loop:
 curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
   -d '{"amountUsdg":200,"recipient":"0x2222222222222222222222222222222222222222"}' | head -20
 
-# 2. pay on-chain (anvil), retry with the tx hash → 202 + receipt
+# 2. pay on-chain (Robinhood testnet), retry with the tx hash → 202 + receipt
 curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
   -H "X-Payment-Signature: <tx-hash-from-cast-send>" \
   -d '{"amountUsdg":200,"recipient":"0x2222222222222222222222222222222222222222","addressAgeDays":800}' | head -30
@@ -97,7 +104,7 @@ on **Home**: greeting, four tiles, today's rate, recent activity. Click
 **Send money**, then run the **new SIM · $1900 · review** chip:
 
 - three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
-- the x402 card asks for 0.05 USDG → **pay 0.05 USDG · demo nonce** → `202`
+- the x402 card asks for 0.05 USDG → **pay 0.05 USDG · from wallet** → `202`
 - the tape (beside the chat) prints: verdict REVIEW (45/100), route, payout timeline
 - click **✓ human approve (level-B)** → **submit M-PESA payout** → the real
   Daraja ResultURL callback flips the tape to **PAID**, M-PESA tx id shows
@@ -126,7 +133,7 @@ everything flips:
   **simulate funding callback → QUEUED** (posts the real id to the real
   `/api/stk/callback`; sandbox has no handset, so the button is the
   affordance, and it says *simulate* because it is)
-- switch the fund pill to **USDG · x402** → send again → **pay · demo nonce**
+- switch the fund pill to **USDG · x402** → send again → **pay 0.05 USDG · from wallet**
   → `202 QUEUED` → **submit Naira payout** → NairaLine accepts
   (`NLR-MOCK-*`, accepted ≠ paid) → **simulate callback → PAID**
 

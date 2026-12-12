@@ -423,6 +423,10 @@ async function handle(
       if (!paymentHeader) {
         return json(res, 402, {
           x402: {
+            // false whenever payments are re-read on-chain (PAY_RPC set): a
+            // made-up nonce can never satisfy it, so the UI must not offer a
+            // button that is guaranteed to be refused.
+            acceptsDemoNonce: !PAY_RPC,
             accepts: [
               {
                 scheme: "exact",
@@ -761,7 +765,7 @@ async function handle(
         return json(res, 503, {
           error: "fund_unavailable",
           failClosed: true,
-          reason: "PAYIN_NGN_* not configured (mock rail — collection credentials pending)",
+          reason: "PAYIN_NGN_* not configured (no collection partner connected — refusing, not simulating)",
           message: "Collection refused: pay-in rail credentials are not configured",
         });
       }
