@@ -35,9 +35,24 @@ import {
   verifyPaystackSignature,
   isPaystackSecret,
 } from "./payin.ts";
+import { timingSafeEqual } from "node:crypto";
 import { getStateStore, type Transfer } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
+/**
+ * Bind address — loopback by default (mainnet posture: nothing listens on
+ * the LAN unless you ask). Set HOST=0.0.0.0 to expose the API, and set
+ * API_TOKEN with it, or every PII/money route would be world-readable.
+ */
+const HOST = process.env.HOST || "127.0.0.1";
+/**
+ * Shared secret for the PII + money-moving routes (ledger, transfer list
+ * and status, memo reads, approve / payout / fund / payin-check).
+ * Unset = no gate — acceptable only behind the loopback default bind.
+ * The UI carries it as Authorization: Bearer … (entered once via ?token=
+ * on the URL, kept in sessionStorage, stripped from the address bar).
+ */
+const API_TOKEN = process.env.API_TOKEN || "";
 const API_PRICE_USDG = 0.05; // price per transfer call, paid in USDG via x402
 const API_PRICE_UNITS = BigInt(Math.round(API_PRICE_USDG * 1e6)); // USDG = 6 decimals
 const PAY_TO = process.env.PAY_TO_ADDRESS ?? "0xYourTreasuryAddress";
@@ -102,6 +117,28 @@ function json(res: import("node:http").ServerResponse, status: number, body: unk
     "Access-Control-Allow-Origin": "*",
   });
   res.end(payload);
+}
+
+/**
+ * Bearer check for the API_TOKEN gate (PII + money-moving routes).
+ * No API_TOKEN configured → no gate; safe only behind the loopback
+ * default bind (HOST=127.0.0.1). Comparison is timing-safe.
+ */
+function isAuthorized(req: import("node:http").IncomingMessage): boolean {
+  if (!API_TOKEN) return true;
+  const h = req.headers["authorization"];
+  if (typeof h !== "string" || !h.startsWith("Bearer ")) return false;
+  const got = Buffer.from(h.slice(7));
+  const want = Buffer.from(API_TOKEN);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/** Refuse a gated route — auth is checked before any store lookup. */
+function refuseAuth(res: import("node:http").ServerResponse) {
+  return json(res, 401, {
+    error: "unauthorized",
+    hint: "send Authorization: Bearer <API_TOKEN>",
+  });
 }
 
 async function handle(
@@ -664,12 +701,14 @@ async function handle(
 
   // ── Ledger + memos (audit trail) ───────────────────────────
   if (req.method === "GET" && url.pathname === "/api/ledger") {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const receipts = listReceipts();
     return json(res, 200, { count: receipts.length, receipts });
   }
 
   const memoMatch = url.pathname.match(/^\/api\/memo\/([\w-]+)$/);
   if (req.method === "GET" && memoMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const r = getReceipt(memoMatch[1]);
     if (!r) return json(res, 404, { error: "memo not found" });
     return json(res, 200, { receipt: r, hash: `0x${receiptHash(r)}` });
@@ -696,6 +735,7 @@ async function handle(
   // ── Transfer list (wallet activity: one round-trip instead of
   //    per-row status probes that 404 on ledger-only receipts) ──
   if (req.method === "GET" && url.pathname === "/v1/transfers") {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const all = Array.from(transfers.values())
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     return json(res, 200, { count: all.length, transfers: all });
@@ -704,6 +744,7 @@ async function handle(
   // ── Transfer status ───────────────────────────────────────
   const statusMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)$/);
   if (req.method === "GET" && statusMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const t = transfers.get(statusMatch[1]);
     if (!t) return json(res, 404, { error: "transfer not found" });
     return json(res, 200, t);
@@ -716,6 +757,7 @@ async function handle(
   // leg is unblocked — agent never holds keys, human never keys details.
   const approveMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/approve$/);
   if (req.method === "POST" && approveMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const id = approveMatch[1];
     const t = transfers.get(id);
     if (!t) return json(res, 404, { error: "transfer not found" });
@@ -748,6 +790,7 @@ async function handle(
   // accepted ≠ funded, same contract as every payout rail here.
   const fundMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/fund$/);
   if (req.method === "POST" && fundMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const id = fundMatch[1];
     const t = transfers.get(id);
     if (!t) return json(res, 404, { error: "transfer not found" });
@@ -921,6 +964,7 @@ async function handle(
   // transfer, and every check is audited to the ledger.
   const checkMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/payin-check$/);
   if (req.method === "POST" && checkMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const id = checkMatch[1];
     const t = transfers.get(id);
     if (!t) return json(res, 404, { error: "transfer not found" });
@@ -1037,6 +1081,7 @@ async function handle(
   // queued. Level-B: REVIEW transfers are refused here (human first).
   const payoutMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/payout$/);
   if (req.method === "POST" && payoutMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
     const id = payoutMatch[1];
     const t = transfers.get(id);
     if (!t) return json(res, 404, { error: "transfer not found" });
@@ -1742,8 +1787,14 @@ function readBody(req: import("node:http").IncomingMessage): Promise<string> {
   });
 }
 
-server.listen(PORT, () => {
-  console.log(`\nPesaRoute API → http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`\nPesaRoute API → http://${HOST}:${PORT}`);
+  if (HOST !== "127.0.0.1" && HOST !== "localhost" && HOST !== "::1" && !API_TOKEN) {
+    console.warn(
+      "  WARNING: HOST is non-loopback and API_TOKEN is unset — " +
+        "ledger, transfers and the operator routes are OPEN to anyone who can reach this host",
+    );
+  }
   console.log(`  GET  /                    (product UI)`);
   console.log(`  GET  /health`);
   console.log(`  GET  /v1/quote?corridor=NGN_KES&amount=200`);

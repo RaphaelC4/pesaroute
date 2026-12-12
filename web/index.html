@@ -1063,10 +1063,26 @@ function goStale() {
   });
 }
 
+/* Operator token: open the UI as /?token=… once — kept in sessionStorage,
+ * stripped from the address bar, sent as Authorization on every call.
+ * No token = no header, so the localhost flow is unchanged. */
+(function () {
+  const t = new URLSearchParams(location.search).get("token");
+  if (t) {
+    sessionStorage.setItem("pesaroute_token", t);
+    const u = new URL(location.href);
+    u.searchParams.delete("token");
+    history.replaceState(null, "", u);
+  }
+})();
+
 async function api(path, opts) {
   const t0 = performance.now();
   try {
-    const res = await fetch(path, opts);
+    const o = opts ? { ...opts } : {};
+    const tok = sessionStorage.getItem("pesaroute_token");
+    if (tok) o.headers = { ...(o.headers || {}), "Authorization": "Bearer " + tok };
+    const res = await fetch(path, o);
     let body = null;
     try { body = await res.json(); } catch { /* non-JSON */ }
     return { status: res.status, body, ms: performance.now() - t0 };
@@ -2289,6 +2305,11 @@ let actQuery = "";
 
 async function loadActivity() {
   const r = await api("/api/ledger");
+  if (r.status === 401) {
+    actRows = null;
+    paintActivity("activity locked", "Open this page with ?token=… to unlock the ledger");
+    return;
+  }
   if (r.status !== 200) {
     actRows = null;
     paintActivity("activity unavailable", "API not reachable — retry with ↻");
