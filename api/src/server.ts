@@ -26,7 +26,13 @@ import { verifyPayment } from "./payments.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStkCallback } from "./mpesa.ts";
 import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
-import { createVirtualAccount, payinConfigFromEnv, parsePayinCallback } from "./payin.ts";
+import {
+  createVirtualAccount,
+  payinConfigFromEnv,
+  parsePayinCallback,
+  verifyPaystackSignature,
+  isPaystackSecret,
+} from "./payin.ts";
 import { getStateStore, type Transfer } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -1243,17 +1249,80 @@ async function handle(
   }
 
   // ── Pay-in webhook (the real NGN collection outcome) ────────
-  // Same contract as the other rail callbacks: unauthenticated by design
-  // (the rail posts from their IPs); in production restrict by source
-  // IP / shared secret — documented limitation. Correlates on the
-  // reference we minted at collection time (= the transfer id).
+  // Two delivery shapes:
+  //   Paystack — every delivery carries x-paystack-signature (HMAC-SHA512
+  //     over the raw body) and is verified fail-closed before anything is
+  //     parsed; when our keys are Paystack's (sk_*), unsigned deliveries
+  //     of ANY shape are refused, so the legacy reference/status body
+  //     can't be forged either. Paystack charges carry no reference of
+  //     ours — they correlate on the collection account number.
+  //   Legacy static-key rails — unauthenticated by design (the rail posts
+  //     from their IPs); in production restrict by source IP / shared
+  //     secret — documented limitation. Correlate on the reference we
+  //     minted at collection time (= the transfer id).
   if (req.method === "POST" && url.pathname === "/api/payin/ngn/callback") {
+    const raw = await readBody(req);
     let body: any;
     try {
-      body = JSON.parse((await readBody(req)) || "{}");
+      body = JSON.parse(raw || "{}");
     } catch {
       return json(res, 400, { error: "invalid JSON" });
     }
+
+    const pcfg = payinConfigFromEnv();
+    const eventShaped = typeof body?.event === "string";
+    const mustVerify = eventShaped || Boolean(pcfg && isPaystackSecret(pcfg.apiSecret));
+    if (mustVerify) {
+      if (!pcfg) {
+        // A signed delivery with no secret to check it against — refuse.
+        return json(res, 503, {
+          error: "payin_unconfigured",
+          failClosed: true,
+          reason: "callback arrived but PAYIN_NGN_* is not configured — refusing",
+        });
+      }
+      if (!verifyPaystackSignature(raw, req.headers["x-paystack-signature"], pcfg.apiSecret)) {
+        appendCallback({
+          rail: "payin",
+          conversationId: String(body?.data?.reference ?? body?.event ?? "unsigned"),
+          resultCode: 1,
+          resultDesc: "rejected: missing or invalid x-paystack-signature",
+        });
+        return json(res, 401, {
+          error: "invalid_signature",
+          message: "callback signature does not verify — refused",
+        });
+      }
+    }
+
+    // Paystack sends every event on the account; only the two that can
+    // move money proceed. Everything else is acknowledged with 200 so
+    // the provider stops retrying, and audited as ignored.
+    if (eventShaped) {
+      const ev = String(body.event);
+      if (ev !== "charge.success" && ev !== "charge.failed") {
+        appendCallback({
+          rail: "payin",
+          conversationId: ev,
+          resultCode: 0,
+          resultDesc: `ignored: ${ev}`,
+        });
+        return json(res, 200, { ignored: true, event: ev });
+      }
+      const receiver = body.data?.authorization?.receiver_bank_account_number;
+      if (typeof receiver !== "string" || !receiver.trim()) {
+        // A charge to some other account on the same Paystack profile —
+        // not ours, nothing to correlate, never an error to retry.
+        appendCallback({
+          rail: "payin",
+          conversationId: String(body.data?.reference ?? ev),
+          resultCode: 0,
+          resultDesc: "ignored: charge not to a PesaRoute collection account",
+        });
+        return json(res, 200, { ignored: true, event: ev });
+      }
+    }
+
     let cb;
     try {
       cb = parsePayinCallback(body);
@@ -1264,7 +1333,7 @@ async function handle(
     // Audit every delivery — matched or not (source of truth stays the store).
     appendCallback({
       rail: "payin",
-      conversationId: cb.reference,
+      conversationId: cb.reference || cb.accountNumber || "payin-callback",
       resultCode: cb.status === "SUCCESS" ? 0 : 1,
       resultDesc:
         cb.status === "SUCCESS"
@@ -1273,12 +1342,21 @@ async function handle(
       ...(cb.transactionRef ? { reference: cb.transactionRef } : {}),
       ...(cb.amountNgn !== undefined ? { amountNgn: cb.amountNgn } : {}),
     });
-    const entry = transfers.get(cb.reference);
+    // Paystack correlates on the collection account number; legacy rails
+    // carry the reference we minted at collection time.
+    const entry = cb.accountNumber
+      ? [...transfers.values()].find(
+          (t) => t.payWith?.currency === "NGN" && t.payIn?.accountNumber === cb.accountNumber,
+        )
+      : transfers.get(cb.reference);
     if (!entry?.payIn || entry.payWith?.currency !== "NGN") {
-      console.log(`payin callback: unknown reference ${cb.reference} → ${cb.status}`);
+      console.log(
+        `payin callback: unknown ${cb.accountNumber ? `account ${cb.accountNumber}` : `reference ${cb.reference}`} → ${cb.status}`,
+      );
       return json(res, 404, {
         error: "unknown reference",
         reference: cb.reference,
+        ...(cb.accountNumber ? { accountNumber: cb.accountNumber } : {}),
         status: cb.status,
       });
     }
