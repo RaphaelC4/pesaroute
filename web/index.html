@@ -1388,15 +1388,18 @@ function render402(spec, acc, x, route) {
       <div class="hint" id="pwHint">settles in USDG — the pivot asset</div>
     </div>` : ""}
     <div class="btnrow">
-      <button class="primary" id="payDemo">pay 0.05 USDG · demo nonce</button>
+      <button class="primary" id="payWallet">pay 0.05 USDG · from wallet</button>
+      <button id="payDemo">pay 0.05 USDG · demo nonce</button>
       <span class="hint" style="margin:0">or paste a real payment tx hash &rarr;</span>
     </div>
     <div class="hashform">
       <input id="payHash" placeholder="0x…64-hex — USDG transfer to the treasury" spellcheck="false">
       <button id="payHashBtn">pay &amp; retry</button>
     </div>
-    <div class="hint">the server does not trust the header — with <b>PAY_RPC</b> set it re-reads the
-    tx receipt on-chain (token, treasury, amount, single-use). Demo nonce works in local mode only.</div>
+    <div class="hint"><b>from wallet</b> connects, switches to the network named above, sends the real
+    USDG transfer to the treasury and retries with that tx hash. The server does not trust the header —
+    with <b>PAY_RPC</b> set it re-reads the tx receipt on-chain (token, treasury, amount, single-use).
+    Demo nonce works in local mode only.</div>
   `);
   const hint = el.querySelector("#pwHint");
   el.querySelectorAll("#pwOpts button").forEach((b) => {
@@ -1415,6 +1418,14 @@ function render402(spec, acc, x, route) {
   });
   const fundedNote = () =>
     payCur === "USDG" ? "" : ` · funded with ${local(payCur)} (modelled)`;
+  /* real payment: wallet transfer → tx hash → retry (see payFromWallet) */
+  el.querySelector("#payWallet").onclick = () =>
+    void payFromWallet(spec, acc, route, {
+      btn: el.querySelector("#payWallet"),
+      payCur: () => payCur,
+      note: () => fundedNote(),
+      usdg: acc.maxAmountRequired ? Number(acc.maxAmountRequired) / 1e6 : 0.05,
+    });
   el.querySelector("#payDemo").onclick = () => {
     const nonce = "demo-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     say("me", `pay 0.05 USDG (demo nonce)${fundedNote()}`);
@@ -2607,6 +2618,144 @@ async function readBalance() {
   } catch {
     usd.textContent = "—";
     if (ngn) ngn.textContent = "balance unreadable on this network";
+  }
+}
+
+/* ── x402: pay the fee from the connected wallet ──────────── */
+/** The 402 acceptance names a network — map it to a chain we can pay on.
+ *  An unknown network is refused rather than defaulted: paying the wrong
+ *  chain would burn the sender's funds and still fail verification. */
+const PAY_NET_CHAIN = { "arbitrum-sepolia": "0x66eee", "robinhood-testnet": "0xb616" };
+/** ERC-20 transfer(address,uint256). */
+const ERC20_TRANSFER = "0xa9059cbb";
+
+function pad32(hex) {
+  return String(hex).replace(/^0x/i, "").toLowerCase().padStart(64, "0");
+}
+
+/** Wait for the wallet's tx to be mined — up to ~60s, the acceptance's own
+ *  maxTimeoutSeconds. Resolves to the receipt, or null if it never lands. */
+function waitReceipt(hash, tries) {
+  const max = tries || 60;
+  return new Promise((resolve) => {
+    let n = 0;
+    const tick = async () => {
+      let rc = null;
+      try { rc = await rpc("eth_getTransactionReceipt", [hash]); } catch { /* retry */ }
+      if (rc) return resolve(rc);
+      if (++n >= max) return resolve(null);
+      setTimeout(tick, 1000);
+    };
+    void tick();
+  });
+}
+
+/**
+ * Real payment path behind the 402 card's "from wallet" button:
+ * connect if needed → land on the network the quote names → check the
+ * sender's USDG balance → transfer the exact fee to the treasury → wait
+ * for the receipt → retry the transfer with that hash as the payment.
+ *
+ * Every refusal path fails closed: nothing is sent unless the wallet, the
+ * network and the balance all line up, and the retry only ever carries a
+ * hash whose receipt says the transfer succeeded.
+ */
+async function payFromWallet(spec, acc, route, o) {
+  const btn = o.btn;
+  const label = btn ? btn.textContent : "";
+  const net = String(acc.network || "");
+  const chainId = net ? PAY_NET_CHAIN[net] : DEFAULT_CHAIN;
+  const chain = CHAINS[chainId];
+  const to = String(acc.payTo || "");
+  const units = BigInt(String(acc.maxAmountRequired || "50000"));
+  /* hold the button down once a tx is in flight or already retried — only a
+   * clean refusal hands it back for another attempt */
+  let hold = false;
+
+  if (!chain) {
+    say("err", `Unsupported payment network \`${net || "unknown"}\` — paste the tx hash below instead. Nothing was sent.`);
+    return;
+  }
+  if (!window.ethereum) {
+    say("err", "No browser wallet detected — install MetaMask or Rabby, or paste the tx hash below.");
+    return;
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(to)) {
+    say("err", "This 402 quote names no valid treasury — there is nothing to pay.");
+    return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = "connecting wallet…"; }
+  try {
+    if (!walletAddr) {
+      await connectWallet();
+      if (!walletAddr) { say("err", "Wallet not connected — nothing was sent."); return; }
+    }
+    let on = null;
+    try { on = String(await rpc("eth_chainId")).toLowerCase(); } catch { /* refused below */ }
+    if (on !== chainId) {
+      if (btn) btn.textContent = "switching network…";
+      await switchChain(chainId);
+      try { on = String(await rpc("eth_chainId")).toLowerCase(); } catch { on = null; }
+      if (on !== chainId) {
+        say("err", `This payment settles on **${chain.name}** — switch your wallet to that network and try again. Nothing was sent.`);
+        return;
+      }
+    }
+
+    if (btn) btn.textContent = "checking USDG balance…";
+    let bal = 0n;
+    try {
+      const res = await rpc("eth_call", [{
+        to: chain.token,
+        data: "0x70a08231" + pad32(walletAddr),
+      }, "latest"]);
+      bal = BigInt(res || "0x0");
+    } catch {
+      say("err", `Could not read your USDG balance on ${chain.name} — nothing was sent.`);
+      return;
+    }
+    if (bal < units) {
+      say("err",
+        `Insufficient USDG on ${chain.name}: you hold **${(Number(bal) / 10 ** chain.decimals).toLocaleString("en-US")}** ` +
+        `and this payment needs **${o.usdg} USDG**. Nothing was sent.`);
+      return;
+    }
+
+    if (btn) btn.textContent = "confirm in your wallet…";
+    const data = ERC20_TRANSFER + pad32(to) + pad32(units.toString(16));
+    let hash = null;
+    try {
+      hash = await rpc("eth_sendTransaction", [{
+        from: walletAddr, to: chain.token, data, value: "0x0",
+      }]);
+    } catch (err) {
+      say("err", `Wallet declined the transfer (${(err && (err.code || err.message)) || "rejected"}) — nothing was sent.`);
+      return;
+    }
+    hash = String(hash);
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+      say("err", "The wallet returned an unexpected transaction id — nothing was retried.");
+      return;
+    }
+
+    if (btn) btn.textContent = "waiting for the tx…";
+    const rc = await waitReceipt(hash);
+    if (!rc) {
+      hold = true;
+      say("err", `Tx \`${hash.slice(0, 14)}…\` is still pending after 60s — paste the hash below once it lands to retry.`);
+      return;
+    }
+    if (rc.status && rc.status !== "0x1") {
+      say("err", `Tx \`${hash.slice(0, 14)}…\` reverted on ${chain.name} — no payment went through, nothing was retried.`);
+      return;
+    }
+    hold = true;
+    if (btn) btn.textContent = label; // goStale below dims it; keep the label honest
+    say("me", `pay ${o.usdg} USDG · tx ${hash.slice(0, 12)}… · ${chain.name}${o.note()}`);
+    void execute(withPayWith(spec, o.payCur()), hash, route);
+  } finally {
+    if (btn && !hold) { btn.disabled = false; btn.textContent = label; }
   }
 }
 
