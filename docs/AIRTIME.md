@@ -54,14 +54,46 @@ returns `409 unknown_network`.
 With `VTPASS_*` unset, an NGN airtime payout refuses `503` (fail-closed) and the
 transfer stays `QUEUED`. Nothing is ever topped up from float.
 
+## Gotchas we actually hit (in order)
+
+These are the real errors from the first live sandbox run, with the fixes.
+Copy them into any integration — they are not obvious from the API docs alone.
+
+| VTpass says | Why | Fix |
+|---|---|---|
+| `401` `087 INVALID CREDENTIALS` | The **public key** (`PK_…`) was in the `api-key` slot | `POST` auth needs the **static API key** (a plain value, no `PK_`/`SK_` prefix) as `api-key`, and `secret-key` = `SK_…`. The public key is for `GET` requests only |
+| `087 INVALID CREDENTIALS` (both environments) | "API Authentication Type" was not set for API-key auth | On the profile's **API Keys** tab set it to **all** or **API keys** (not *basic*) |
+| `028 PRODUCT IS NOT WHITELISTED ON YOUR ACCOUNT` | VTpass disables **all** products by default | Profile → **Product Settings** → tick MTN / Glo / Airtel / 9mobile → Submit |
+| `085 IMPROPER REQUEST ID: DOES NOT CONTAIN DATE` | `request_id` must start with **today's date** in `YYYYMMDD` (Africa/Lagos) | `vtpassRequestId()` already does this — don't hand-roll the id |
+
+Also worth knowing:
+
+- **Secret key is shown once.** "click to generate your public and secret key" only
+  reveals `PK_` / `SK_` a single time; regenerate if you lose `SK_`.
+- **Sandbox and live are separate accounts** with separate keys — sandbox keys do
+  not work against `vtpass.com` and vice versa (verified: both returned `087`
+  for one wrong key pair).
+- **Sandbox has a default wallet balance**, debited exactly like live, so a
+  top-up over that balance returns `018 LOW WALLET BALANCE`. Keep the sandbox
+  run small — ₦50 to ₦2,000 both worked for us.
+
 ## Sandbox proof (free)
 
-1. Create a free VTpass sandbox account → copy its **API key** and **secret key**.
-2. Set the three sandbox vars above, restart the API.
-3. Send airtime to **`08011111111`** (the documented success number), or
+1. Create a free VTpass **sandbox** account at `https://sandbox.vtpass.com/register`
+   (separate from the live `vtpass.com` signup).
+2. On its profile: **API Keys** tab → auth type **all / API keys** → copy the
+   **static API key** (not `PK_`) + the `SK_` secret.
+3. **Product Settings** tab → tick **MTN · Glo · Airtel · 9mobile** → Submit.
+4. Put the three sandbox vars in `.env`, restart the API.
+5. Send airtime to **`08011111111`** (the documented success number), or
    `08022222222` to exercise `pending → requery → delivered`.
-4. Watch: 402 asks `principal + toll` → pay → `POST /payout` → `PAID` with a
+6. Watch: 402 asks `principal + toll` → pay → `POST /payout` → `PAID` with a
    VTpass `transactionId`. For a `pending` number, `POST /airtime/requery`.
+
+**Proven:** `POST /pay` → `code 000` `TRANSACTION SUCCESSFUL` (₦50 direct, then
+₦1,678 through the product flow), and `POST /requery` → `delivered` with the
+same `transactionId`. See `docs/AIRTIME.md` history and the suite in
+`api/src/vtpass-rail.test.ts`.
 
 ## Live proof (one small top-up)
 
