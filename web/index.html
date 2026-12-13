@@ -131,6 +131,14 @@
     border:1px solid var(--line2);color:var(--muted);padding:5px 11px;border-radius:8px;
     white-space:nowrap;background:var(--panel);
   }
+  /* the deck is a separate page; this is the only way to find it from the app */
+  .decklink{
+    font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
+    color:var(--muted);text-decoration:none;white-space:nowrap;
+    padding-bottom:1px;border-bottom:1px solid transparent;
+  }
+  .decklink:hover{color:var(--amber);border-bottom-color:var(--amber)}
+  .decklink:focus-visible{outline:2px solid var(--amber);outline-offset:3px;border-radius:2px}
   .chip.usdg{color:var(--amber);border-color:rgba(168,112,11,.35);background:var(--amber-dim)}
   html[data-theme="dark"] .chip.usdg{border-color:rgba(240,180,41,.35)}
   .health{display:flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;
@@ -798,6 +806,7 @@
     }
     .topbar{top:52px;gap:8px;padding:0 10px}
     .corridorChip,.health span{font-size:11.5px}
+    .decklink{font-size:11.5px}
 
     /* context strip: corridor left, api health right, and it scrolls away
        instead of pinning 54px of dead space under the header */
@@ -950,6 +959,7 @@ try {
       <div class="grow"></div>
       <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
       <span class="chip" id="corridorChip">NG &rarr; KE only</span>
+      <a class="decklink" href="/deck" target="_blank" rel="noopener" title="The 8-slide pitch deck">deck &nearr;</a>
       <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
     </header>
 

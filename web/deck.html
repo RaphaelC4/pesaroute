@@ -430,10 +430,11 @@ CORRIDORS = [NGN_KES, KES_NGN, …]   ← anything else → <b>400</b>
           in-window polish commit during Feb 8–28</p>
         </div>
         <div class="card">
-          <div class="lbl">The ask</div>
-          <p style="margin-top:8px"><b class="hl">Overall Prize + Promising
-          Products</b> · Robinhood &amp; Arbitrum reserved slots · USDG bonus ·
-          a milestone grant to take the rails from sandbox to live</p>
+          <div class="lbl">What unlocks live</div>
+          <p style="margin-top:8px">A <b class="hl">90-day pilot with one
+          licensed operator</b>: Daraja live keys and a Naira payout partner.
+          Prize and grant money funds the security review and the first month
+          of live liquidity — the build is done, the ask is a rail.</p>
         </div>
       </div>
       <div class="stats">
@@ -481,6 +482,11 @@ CORRIDORS = [NGN_KES, KES_NGN, …]   ← anything else → <b>400</b>
     slides[i].classList.add("active");
     dots[i].classList.add("on");
     posNow.textContent = String(i + 1);
+    // On phones/tablets the slides stack and scroll. Start the new slide at
+    // its top instead of inheriting the previous reading position.
+    slides[i].scrollTop = 0;
+    stage.scrollTop = 0;
+    window.scrollTo(0, 0);
     if (history.replaceState) history.replaceState(null, "", "#" + (i + 1));
   }
 
