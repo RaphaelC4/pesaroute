@@ -1881,6 +1881,13 @@ function render402(spec, acc, x, route) {
   const feeUnits = Number(acc.maxAmountRequired || 50000) / 1e6;
   const feePct = amt > 0 ? (feeUnits / amt) * 100 : 0;
   const feePctText = feePct >= 1 ? feePct.toFixed(1) + "%" : feePct.toFixed(3) + "%";
+  // Real airtime collects the principal with the toll: the price is not a fee
+  // on top of the send, it is the whole send plus the API call.
+  const prepaid = Number(acc.prepaidPrincipalUsdg) || 0;
+  const priceNote = prepaid > 0
+    ? ` · ${(feeUnits - prepaid).toFixed(2)} toll + ${prepaid} principal`
+    : amt > 0 ? ` · ${feePctText} of this send` : "";
+  const payLabel = `${feeUnits} USDG`;
   const fx = lastFx || {};
   const ngnRate = Number(fx.usdgToNgn) || null;
   const kesRate = Number(fx.usdgToKes) || null;
@@ -1895,7 +1902,7 @@ function render402(spec, acc, x, route) {
   const el = card(`
     <h4><span class="dot" style="background:var(--amber)"></span>x402 payment required</h4>
     <dl class="kv">
-      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.05 USDG"} (exact)${amt > 0 ? ` · ${feePctText} of this send` : ""}</dd>
+      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.05 USDG"} (exact)${priceNote}</dd>
       <dt>asset</dt><dd>${esc(acc.asset || "USDG")} · 6 decimals</dd>
       <dt>pay to</dt><dd>${esc(acc.payTo || "—")}</dd>
       <dt>network</dt><dd>${esc(acc.network || "—")}</dd>
@@ -1912,8 +1919,8 @@ function render402(spec, acc, x, route) {
       <div class="hint" id="pwHint">you pay in USDG &mdash; that is what settles</div>
     </div>` : ""}
     <div class="btnrow">
-      <button class="primary" id="payWallet">pay 0.05 USDG · from wallet</button>
-      ${allowDemo ? `<button id="payDemo">pay 0.05 USDG · demo nonce</button>` : ""}
+      <button class="primary" id="payWallet">pay ${payLabel}${prepaid > 0 ? " · airtime" : ""} · from wallet</button>
+      ${allowDemo ? `<button id="payDemo">pay ${payLabel} · demo nonce</button>` : ""}
       <span class="hint" style="margin:0">or paste the payment's transaction number &rarr;</span>
     </div>
     <div class="hashform">
@@ -1921,9 +1928,10 @@ function render402(spec, acc, x, route) {
       <button id="payHashBtn">pay &amp; retry</button>
     </div>
     <div class="hint"><b>from wallet</b> pays from your own wallet: it opens your wallet, moves it to the
-    network shown above, sends 0.05 USDG to our treasury, then retries with that payment's transaction
-    number. The server does not take your word for it — it looks the payment up on the chain itself and
-    checks the token, the amount, and that the payment has not already been used.${allowDemo
+    network shown above, sends ${payLabel} to our treasury, then retries with that payment's transaction
+    number. ${prepaid > 0
+      ? `This is a real top-up, so the price is the <b>airtime principal plus the 5¢ API toll</b> — the airtime is bought with your money, not ours.`
+      : `The server does not take your word for it — it looks the payment up on the chain itself and checks the token, the amount, and that the payment has not already been used.`}${allowDemo
       ? ` <b>demo nonce</b> skips the wallet, and only works when the server is not checking the chain.`
       : ``}</div>
   `);
@@ -1955,7 +1963,7 @@ function render402(spec, acc, x, route) {
   const demoBtn = el.querySelector("#payDemo");
   if (demoBtn) demoBtn.onclick = () => {
     const nonce = "demo-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-    say("me", `pay 0.05 USDG (demo nonce)${fundedNote()}`);
+    say("me", `pay ${payLabel} (demo nonce)${fundedNote()}`);
     execute(withPayWith(spec, payCur), nonce, route);
   };
   el.querySelector("#payHashBtn").onclick = () => {
@@ -1964,7 +1972,7 @@ function render402(spec, acc, x, route) {
       say("err", "Malformed payment tx hash — expected `0x` + 64 hex chars. The server would 402 this too.");
       return;
     }
-    say("me", `pay 0.05 USDG · tx ${h.slice(0, 12)}…${fundedNote()}`);
+    say("me", `pay ${payLabel} · tx ${h.slice(0, 12)}…${fundedNote()}`);
     execute(withPayWith(spec, payCur), h, route);
   };
   scrollDown();
@@ -2292,7 +2300,7 @@ function outCurrency(route, t) {
 }
 
 /** Status wording — the hub rails (naira / airtime) wait on the rail, not the M-PESA carrier. */
-function statusText(status, recipientType, fallback) {
+function statusText(status, recipientType, fallback, provider) {
   if (status === "QUEUED" && recipientType === "wallet") {
     return "Waiting for the operator's settle() tx — verified on-chain";
   }
@@ -2300,7 +2308,14 @@ function statusText(status, recipientType, fallback) {
     return "Sent to NairaLine — waiting for settlement";
   }
   if (status === "PAYOUT_SUBMITTED" && recipientType === "airtime") {
-    return "Sent to AirtimeLine — waiting for top-up confirmation";
+    return provider === "vtpass"
+      ? "Pending at VTpass — requery to confirm the top-up"
+      : "Sent to AirtimeLine — waiting for top-up confirmation";
+  }
+  if (status === "PAYOUT_FAILED" && recipientType === "airtime") {
+    return provider === "vtpass"
+      ? "VTpass refused the top-up — prepaid USDG refunded"
+      : "Airtime top-up failed";
   }
   return STATUS_TEXT[status] || fallback || status;
 }
@@ -2392,7 +2407,7 @@ function fillTapeSections({ route, risk, preview, routes, evidence, meta }) {
               : ""}
         ${t.approvedBy ? `<span class="k">approved by</span><span class="v">${esc(t.approvedBy)}</span>` : ""}
       </div>
-      <p class="t-say">${esc(statusText(t.status, t.recipientType, "in progress"))}</p></div>`);
+      <p class="t-say">${esc(statusText(t.status, t.recipientType, "in progress", t.airtime && t.airtime.provider))}</p></div>`);
 
     parts.push(`<div class="t-sec"><div class="t-lab">payout timeline</div><ul class="tl">${timeline(t)}</ul>${timerHtml(t)}</div>`);
 
@@ -2428,6 +2443,8 @@ function timelineSteps(t) {
     const naira = t.recipientType === "naira";
     const railOff = airtime || naira;
     const trail = airtime ? t.airtime : naira ? t.naira : t.mpesa;
+    const vtpass = airtime && t.airtime && t.airtime.provider === "vtpass";
+    const airRail = vtpass ? "VTpass" : "AirtimeLine";
     if (t.status === "REVIEW") {
       steps.push({ label: "human approval (level-B)", state: "now", note: "payout locked until a human signs once" });
     } else if (t.approvedBy) {
@@ -2435,7 +2452,7 @@ function timelineSteps(t) {
     }
     if (trail) {
       steps.push({
-        label: airtime ? "AirtimeLine top-up submitted" : naira ? "NairaLine payout submitted" : "M-PESA B2C submitted",
+        label: airtime ? `${airRail} top-up submitted` : naira ? "NairaLine payout submitted" : "M-PESA B2C submitted",
         state: "done",
         note: `${railOff ? "trace" : "conversation"} ${trail.traceId || trail.conversationId} · accepted ≠ paid`,
       });
@@ -2455,16 +2472,16 @@ function timelineSteps(t) {
         steps.push({ label: "funds delivered", state: "fail", note: trail.resultDesc || "payout failed" });
       } else {
         steps.push({
-          label: railOff ? "awaiting rail callback" : "awaiting ResultURL callback",
+          label: vtpass ? "awaiting VTpass requery" : railOff ? "awaiting rail callback" : "awaiting ResultURL callback",
           state: "now",
-          note: "no callback → never marked PAID",
+          note: vtpass ? "requery until delivered → never marked PAID on submission" : "no callback → never marked PAID",
         });
       }
     } else if (t.status === "QUEUED") {
       steps.push({
         label: airtime ? "Airtime payout" : naira ? "Naira payout" : "M-PESA payout",
         state: t.approvedBy || !t.risk || t.risk.verdict !== "REVIEW" ? "now" : "pending",
-        note: airtime ? "operator action · AirtimeLine" : naira ? "operator action · NairaLine" : "operator action · Daraja B2C",
+        note: airtime ? `operator action · ${airRail}` : naira ? "operator action · NairaLine" : "operator action · Daraja B2C",
       });
       steps.push({ label: "funds delivered", state: "pending", note: railOff ? "rail callback" : "ResultURL callback" });
     }
@@ -2542,7 +2559,9 @@ function tickTimer() {
   } else {
     el.className = "t-timer";
     el.textContent = `${clock} elapsed · ${
-      airtime ? "AirtimeLine top-up" : current.recipientType === "naira" ? "NairaLine settlement" : "carrier callback"
+      airtime
+        ? (current.airtime && current.airtime.provider === "vtpass" ? "VTpass top-up" : "AirtimeLine top-up")
+        : current.recipientType === "naira" ? "NairaLine settlement" : "carrier callback"
     } expected within about a minute`;
   }
 }
@@ -2590,10 +2609,14 @@ function renderActions() {
       );
     }
     if (t.status === "PAYOUT_SUBMITTED") {
+      // A real VTpass top-up is confirmed by requery, not a simulated callback.
+      const vtpass = airtime && t.airtime && t.airtime.provider === "vtpass";
       btns.push(
-        `<button class="green" id="actCallback">${
-          airtime || naira ? "simulate callback → PAID" : "simulate ResultURL callback → PAID"
-        }</button>`,
+        vtpass
+          ? `<button class="green" id="actRequery">requery VTpass → confirm delivery</button>`
+          : `<button class="green" id="actCallback">${
+              airtime || naira ? "simulate callback → PAID" : "simulate ResultURL callback → PAID"
+            }</button>`,
       );
     }
     if (t.status === "PAYOUT_FAILED") {
@@ -2646,6 +2669,7 @@ function renderActions() {
   on("actApprove", doApprove);
   on("actPayout", doPayout);
   on("actCallback", doCallback);
+  on("actRequery", () => void doAirtimeRequery());
   on("actSettle", doSettle);
   on("actFundEscrow", () => void fundEscrow());
   on("actCheckSettle", () => void checkSettlement());
@@ -2986,49 +3010,105 @@ async function doPayout() {
     const naira = current.recipientType === "naira";
     const railOff = airtime || naira;
     const r = await post(`/v1/transfers/${id}/payout`);
-    const ackId =
-      r.status === 200
-        ? airtime
-          ? r.body.airtime && r.body.airtime.traceId
-          : naira
-            ? r.body.naira && r.body.naira.traceId
-            : r.body.mpesa && r.body.mpesa.conversationId
-        : null;
+    const body = r.body || {};
+    // A modern synchronous rail (VTpass) answers in this same request:
+    //   200 PAID              → the SIM already has credit
+    //   202 PAYOUT_SUBMITTED  → still pending, requery
+    //   502 payout_failed     → VTpass refused; the prepaid USDG was refunded
+    // The modelled rails (Daraja / NairaLine / AirtimeLine) answer 200
+    // accepted and confirm later via callback.
+    const delivered = r.status === 200 && body.status === "PAID";
+    const vtpass = airtime && body.airtime && body.airtime.provider === "vtpass";
+    const ackId = airtime
+      ? body.airtime && (body.airtime.providerReference || body.airtime.traceId)
+      : naira
+        ? body.naira && body.naira.traceId
+        : body.mpesa && body.mpesa.conversationId;
     tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/payout`, r.status, r.ms,
-      r.status === 200 ? `${railOff ? "trace" : "conversation"} ${ackId}` : r.body && (r.body.reason || r.body.error));
-    if (r.status === 200) {
-      current.status = r.body.status;
-      if (airtime) current.airtime = r.body.airtime;
-      else if (naira) current.naira = r.body.naira;
-      else current.mpesa = r.body.mpesa;
+      delivered ? `delivered · ${ackId}`
+        : r.status === 200 || r.status === 202 ? `${railOff ? "trace" : "conversation"} ${ackId}`
+          : body.reason || body.error);
+    if (delivered) {
+      current.status = "PAID";
+      if (airtime) current.airtime = body.airtime;
+      renderTape();
+      void loadActivity();
+      say("bot", `**Delivered** — VTpass confirmed the top-up reached the SIM (${esc(String(ackId))}). Nothing is marked paid without that confirmation.`);
+    } else if (r.status === 200 || r.status === 202) {
+      current.status = body.status;
+      if (airtime) current.airtime = body.airtime;
+      else if (naira) current.naira = body.naira;
+      else current.mpesa = body.mpesa;
       renderTape();
       void loadActivity();
       say("bot",
         (airtime
-          ? `**Payout submitted** — AirtimeLine reference \`${ackId}\`. `
+          ? vtpass
+            ? `**Top-up pending at VTpass** — request \`${ackId}\`. `
+            : `**Payout submitted** — AirtimeLine reference \`${ackId}\`. `
           : naira
             ? `**Payout submitted** — NairaLine reference \`${ackId}\`. `
             : `**Payout submitted** — M-PESA conversation \`${ackId}\`. `) +
-        (railOff
-          ? "Not done yet: it completes when the provider confirms delivery. "
+        (vtpass
+          ? "Not done yet: use **requery** to confirm delivery — it is never marked paid on submission. "
           : "Not done yet: it completes when the provider confirms delivery. ") +
-        (r.body.note || ""));
+        (body.note || ""));
+    } else if (r.status === 502 && body.failClosed) {
+      // A definitive rail refusal. If the principal was on-chain, it is refunded.
+      current.status = "PAYOUT_FAILED";
+      if (airtime && body.airtime) current.airtime = body.airtime;
+      renderTape();
+      void loadActivity();
+      const refund = body.refund && body.refund.txHash
+        ? `The **${body.refund.amountUsdg} USDG** prepaid principal was refunded to your wallet.`
+        : body.refund && body.refund.pending
+          ? `The prepaid principal is **still held at the treasury** — ${esc(String(body.refund.reason || ""))}`
+          : "";
+      say("err", `Top-up refused by VTpass: **${esc(String(body.reason || "rail failure"))}**. ${refund}`);
     } else if (r.status === 503) {
       say("err",
-        `Payout refused, fail-closed: **${r.body.reason}** — transfer stays \`QUEUED\`, nothing marked paid. ` +
-        (String(r.body.reason).includes("DARAJA")
+        `Payout refused, fail-closed: **${body.reason}** — transfer stays \`QUEUED\`, nothing marked paid. ` +
+        (String(body.reason).includes("DARAJA")
           ? "Live payout needs `DARAJA_*` in `.env` (see docs/TESTNET.md) — the suite runs against a local Daraja sandbox instead."
-          : String(r.body.reason).includes("NAIRALINE")
-            ? "The naira leg runs on the local mock rail until licensed NGN partner creds (`NAIRALINE_*`) land in `.env`."
-            : String(r.body.reason).includes("AIRTIMELINE")
-              ? "The airtime leg runs on the local mock rail until aggregator creds (`AIRTIMELINE_*`) land in `.env`."
-              : ""));
+          : String(body.reason).includes("VTPASS")
+            ? "Real Nigerian airtime needs `VTPASS_API_KEY` / `VTPASS_SECRET_KEY` in `.env` (see docs/AIRTIME.md)."
+            : String(body.reason).includes("NAIRALINE")
+              ? "The naira leg runs on the local mock rail until licensed NGN partner creds (`NAIRALINE_*`) land in `.env`."
+              : String(body.reason).includes("AIRTIMELINE")
+                ? "The airtime leg runs on the local mock rail until aggregator creds (`AIRTIMELINE_*`) land in `.env`."
+                : ""));
       await refreshTape();
     } else if (r.status === 409) {
-      say("err", `Payout blocked: **${r.body.message}**`);
+      say("err", `Payout blocked: **${body.message}**`);
       await refreshTape();
     } else {
-      say("err", `Payout failed (${r.status}): ${r.body && r.body.error}`);
+      say("err", `Payout failed (${r.status}): ${body.error || body.reason}`);
+    }
+  } finally { setBusy(false); }
+}
+
+/** Confirm a pending real top-up — the honest wait after a 202 from VTpass. */
+async function doAirtimeRequery() {
+  setBusy(true);
+  try {
+    const id = current.transfer_id || current.id;
+    const r = await post(`/v1/transfers/${id}/airtime/requery`);
+    const body = r.body || {};
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/airtime/requery`, r.status, r.ms, body.status || body.reason || body.error);
+    if (r.status === 200 && body.status === "PAID") {
+      current.status = "PAID";
+      if (body.airtime) current.airtime = body.airtime;
+      renderTape();
+      void loadActivity();
+      say("bot", "**Delivered** — requery confirmed the top-up reached the SIM.");
+    } else if (r.status === 202) {
+      await refreshTape();
+      say("bot", "Still pending at VTpass — try requery again in a moment.");
+    } else if (r.status === 502 || r.status === 503) {
+      await refreshTape();
+      say("err", `Requery could not confirm delivery: ${esc(String(body.reason || body.message || body.error || ""))}`);
+    } else {
+      say("err", `Requery failed (${r.status}): ${body.error || body.reason}`);
     }
   } finally { setBusy(false); }
 }
@@ -3344,7 +3424,7 @@ function activityRowHtml(x, mode) {
   const icon =
     type === "phone" ? "☎" : type === "naira" ? "₦" : type === "airtime" ? "⚡" : "◇";
   const stateLine = st
-    ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, type, st))} · ${esc(whenLabel(x.createdAt))}`
+    ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, type, st, x.airtime && x.airtime.provider))} · ${esc(whenLabel(x.createdAt))}`
     : `${esc(whenLabel(x.createdAt))} · ${esc(x.risk ? x.risk.verdict : "")}`;
   return `<button type="button" class="arow${active ? " on" : ""}" data-id="${esc(x.id)}"
     title="${esc(x.route ? x.route.label : "")} · ${esc(x.risk ? x.risk.verdict : "")} · ${esc(x.id)}">

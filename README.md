@@ -12,7 +12,7 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **498 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
+| `npm test` | **522 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/VTpass-airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
 | `http://localhost:3000/deck` | **pitch deck** — 8 slides (hook, problem, agent, architecture, USDG×Arbitrum, proof, market, ask); Ctrl+P exports a PDF | 5 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
@@ -97,7 +97,9 @@ POST /v1/transfers   recipient = "+2547…" | "ng:0123…" | "air:+234…" | "0x
 | FX rate, venue liquidity | **Modelled** — labelled `reference-rate` / `venue-model` in every quote | honesty by design |
 | M-PESA disbursement | **Live-sandbox verified** — OAuth issues, B2C accepted (ResponseCode 0), ResultURL callbacks arrive and flip state fail-closed; **first live `ResultCode 0` payout landed Dec 10** (M-PESA tx `ULA030GWHY`) | `api/src/mpesa.ts` · [docs/TESTNET.md](docs/TESTNET.md) |
 | Fiat pay-in (₦ bank transfer / M-PESA STK) | **Real collection logic** — `AWAITING_FUNDS`, x402 skipped, fee embedded, exact-amount confirmation funds (signed `x-paystack-signature` webhook **or** `POST /v1/transfers/:id/payin-check` poll — no public callback URL needed) or STK `ResultCode 0`; amount mismatch never funds; unconfigured rail refuses 503. NGN runs on **real Paystack checkout** (test keys — works pre-go-live; the dedicated virtual account stays gated until go-live), live STK awaits the portal passkey | `api/src/payin.ts` · `api/src/paystack-payin.test.ts` |
-| Naira off-ramp + airtime | **Mock rails, real lifecycle** — accepted → callback → PAID/FAILED, fail-closed, replays idempotent; swap `NAIRALINE_*` / `AIRTIMELINE_*` creds for live | `api/src/naira.ts` · `api/src/airtime.ts` |
+| Naira off-ramp | **Mock rail, real lifecycle** — accepted → callback → PAID/FAILED, fail-closed, replays idempotent; swap `NAIRALINE_*` creds for live | `api/src/naira.ts` |
+| Nigerian airtime (MTN/Glo/Airtel/9mobile) | **Real rail** — VTpass `POST /pay` is synchronous: `delivered` → PAID, `pending` → requery until confirmed, any refusal → fail + refund, never marked paid on submission. The sender's USDG **principal + 5¢ toll** is collected in one x402 transfer (a real top-up is never a gift). Sandbox pre-proven, one live ₦500 top-up to follow | `api/src/vtpass.ts` · [docs/AIRTIME.md](docs/AIRTIME.md) |
+| Kenyan airtime (KES) | **Mock rail, real lifecycle** — AirtimeLine accepted → callback → PAID/FAILED; swap `AIRTIMELINE_*` for live | `api/src/airtime.ts` |
 | Reverse corridor (KES→NGN) | **Real** — corridor validated before any payment, own FX legs + recipient matrix (no plain phones either side), full KES-in → NGN-out e2e | `api/src/reverse-rail.test.ts` |
 
 ## Why this wins
@@ -146,7 +148,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **498 tests**: 100 engine + 366 API + 32 contracts — `npm test`
+- **522 tests**: 100 engine + 390 API + 32 contracts — `npm test`
 - **Restart survival**: kill the API mid-flight, boot it on the same state file —
   transfers, level-B approvals and replay protection intact (`persistence.test.ts`)
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
@@ -162,13 +164,13 @@ pesaroute/
 ├── agent/         LLM agent loop with 3 tools (real OpenAI when key set)
 ├── api/           REST + real x402 verification + receipts + break-it suite
 ├── web/           Product UI — one file, zero deps (chat + receipt tape)
-└── docs/          BUILD_PLAN · JUDGING · TESTNET · MAINNET · BREAK_IT · DEMO
+└── docs/          BUILD_PLAN · JUDGING · TESTNET · MAINNET · AIRTIME · BREAK_IT · DEMO
 ```
 
 ## Quick start
 
 ```bash
-npm test                # 498 tests — engine + api + contracts
+npm test                # 522 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:stack       # API on :3000 + every mock rail .env points at
                         # → open http://localhost:3000 (the UI)
@@ -182,7 +184,9 @@ not running. External URLs (the Safaricom sandbox) are left alone.
 
 Real LLM: set `OPENAI_API_KEY`. Real chain reads: set `RISK_RPC` / `QUOTE_RPC` /
 `PAY_RPC` (see `.env.example`) — with them set, dead RPCs refuse (503 fail-closed)
-instead of guessing.
+instead of guessing. Real Nigerian airtime: set `VTPASS_API_KEY` /
+`VTPASS_SECRET_KEY` (sandbox by default; `VTPASS_BASE_URL=https://vtpass.com/api`
+for live) — see [docs/AIRTIME.md](docs/AIRTIME.md).
 
 **No funded wallet?** Leave `PAY_RPC` empty: the 402 then offers a **demo nonce**
 (a header, no chain payment — the card says so). With `PAY_RPC` set the 0.05 USDG
@@ -213,7 +217,7 @@ M-PESA STK), reverse corridor KES→NGN, x402 verification, receipts/anchoring, 
 suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
 **pitch deck** (8 slides at `GET /deck`, print-to-PDF),
 **durable state** (SQLite — restart-proof transfers + replay protection) —
-**498 tests green**.
+**522 tests green**.
 ✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
 **first live `ResultCode 0` payout → `PAID` (M-PESA `ULA030GWHY`, Dec 10
 2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service

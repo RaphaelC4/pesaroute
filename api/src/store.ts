@@ -66,6 +66,34 @@ export interface Transfer {
     submittedAt: number;
     providerReference?: string;
     resultDesc?: string;
+    /** "vtpass" = the real NGN rail; absent = the modelled AirtimeLine mock. */
+    provider?: "vtpass";
+    /** VTpass request_id — the key for /requery. */
+    requestId?: string;
+    /** VTpass serviceID (mtn | glo | airtel | etisalat). */
+    serviceID?: string;
+  };
+  /**
+   * Real airtime: the sender's USDG principal + toll, collected on-chain
+   * BEFORE the top-up. Rail exits used to charge only the x402 toll and pay
+   * from the operator's float; that would make every real top-up a gift.
+   */
+  prepaid?: {
+    /** Principal in USDG (what funds the airtime). */
+    usdg: number;
+    /** x402 toll in USDG (the API call price). */
+    tollUsdg: number;
+    txHash?: string;
+    /** Payer address — the refund destination on a failed top-up. */
+    from?: string;
+    verified: "on-chain" | "demo";
+  };
+  /** A prepaid charge sent back to the payer after a definitive failure. */
+  refund?: {
+    txHash: string;
+    amountUsdg: number;
+    at: number;
+    reason: string;
   };
   /**
    * Wallet exit — the sender's escrow funding. The principal (amountUsdg)

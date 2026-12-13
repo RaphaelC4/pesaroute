@@ -31,6 +31,15 @@ import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStk
 import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
 import {
+  buyAirtime,
+  networkFor,
+  requeryAirtime,
+  vtpassConfigFromEnv,
+  vtpassRequestId,
+  VtpassError,
+  type VtpassServiceId,
+} from "./vtpass.ts";
+import {
   createVirtualAccount,
   initializePaystackCheckout,
   fetchPaystackTransaction,
@@ -573,6 +582,17 @@ async function handle(
       return json(res, 400, { error: (err as Error).message });
     }
 
+    // Real airtime: the sender's USDG principal must be collected, not paid
+    // from the operator's float. The 402 asks for principal + toll in ONE
+    // transfer (the quote already deducts the rail cost from the principal),
+    // so a top-up can never be a gift. Fiat pay-in is exempt: the collected
+    // fiat IS the principal.
+    const prepaidAirtime = rec.type === "airtime" && !payInCur;
+    const x402Units = prepaidAirtime
+      ? BigInt(Math.round((amountNum + API_PRICE_USDG) * 1e6))
+      : API_PRICE_UNITS;
+    const x402Usdg = Number(x402Units) / 1e6;
+
     // Pay-with record — honest about what is happening. The modelled
     // flavour is a reference-rate conversion (USDG settles under the hood);
     // the pay-in flavour is REAL collection (the fee rides inside it).
@@ -605,6 +625,7 @@ async function handle(
     // created without any payment header — the x402 fee stays on every
     // USDG flow, it is never charged twice.
     let paymentProof: Record<string, unknown>;
+    let prepaidCharge: Transfer["prepaid"];
     if (payInCur) {
       paymentProof = {
         verified: "pay-in",
@@ -625,13 +646,16 @@ async function handle(
                 network: PAY_NETWORK,
                 asset: "USDG",
                 payTo: PAY_TO,
-                maxAmountRequired: String(API_PRICE_UNITS), // USDG = 6 decimals
+                maxAmountRequired: String(x402Units), // USDG = 6 decimals
                 resource: "/v1/transfers",
                 description: "PesaRoute transfer creation",
                 maxTimeoutSeconds: 60,
+                // Present on a real airtime top-up: the quote's price is the
+                // principal + the toll, not a 5¢ fee on someone else's money.
+                ...(prepaidAirtime ? { prepaidPrincipalUsdg: amountNum } : {}),
               },
             ],
-            error: `Payment required: pay ${API_PRICE_USDG} USDG then retry with X-Payment-Signature: <payment tx hash>`,
+            error: `Payment required: pay ${x402Usdg} USDG then retry with X-Payment-Signature: <payment tx hash>`,
           },
         });
       }
@@ -648,7 +672,7 @@ async function handle(
               rpc: createRpc(PAY_RPC),
               payTo: PAY_TO,
               ...(USDG_TOKEN ? { token: USDG_TOKEN } : {}),
-              minAmount: API_PRICE_UNITS,
+              minAmount: x402Units,
             },
             paymentNonce,
           ),
@@ -677,6 +701,15 @@ async function handle(
           });
         }
         paymentProof = { ...verdict.details, verified: "on-chain" as const };
+        if (prepaidAirtime) {
+          prepaidCharge = {
+            usdg: amountNum,
+            tollUsdg: API_PRICE_USDG,
+            txHash: paymentNonce,
+            from: verdict.details.from,
+            verified: "on-chain",
+          };
+        }
       } else {
         // Demo mode (local only): header presence = paid. Never for production.
         paymentProof = { nonce: paymentNonce, verified: "demo" as const };
@@ -765,6 +798,7 @@ async function handle(
       // the escrow quote's routeId — bytes32, so the sender's wallet can
       // call createQuote() without guessing a hash from a label
       routeId: routeIdBytes32(best.id),
+      ...(prepaidCharge ? { prepaid: prepaidCharge } : {}),
       ...(payWithInfo ? { payWith: payWithInfo } : {}),
       ...(payInCur
         ? {
@@ -1565,15 +1599,6 @@ async function handle(
           message: "Stored recipient is not a valid airtime target (air:msisdn)",
         });
       }
-      const acfg = airtimeConfigFromEnv();
-      if (!acfg) {
-        return json(res, 503, {
-          error: "payout_unavailable",
-          failClosed: true,
-          reason: "AIRTIMELINE_* not configured (mock rail — aggregator credentials pending)",
-          message: "Payout refused: AirtimeLine credentials are not configured",
-        });
-      }
       // Currency follows the SIM: air:+234 tops up in NGN (min 50),
       // air:+254 in KES (min 10) — the amount must match the leg that
       // was quoted, never a guess.
@@ -1585,6 +1610,99 @@ async function handle(
           error: ngAirtime
             ? "transfer has no NGN airtime amount to top up"
             : "transfer has no KES airtime amount to top up",
+        });
+      }
+
+      // Real money in flight: never top up from the operator's float. On a
+      // node that verifies x402 on-chain every airtime transfer must carry
+      // the prepaid principal (or a fiat pay-in that already collected it).
+      if (PAY_RPC && !t.prepaid && !t.payIn) {
+        return json(res, 409, {
+          error: "principal_not_collected",
+          message:
+            "This airtime transfer never collected the sender's USDG principal. " +
+            "Recreate it so the x402 payment includes principal + toll — refusing to top up from float.",
+        });
+      }
+
+      // ── Real NGN airtime: VTpass (synchronous) ──────────────
+      // The local VTU aggregator: one NGN wallet, POST /pay, and the result
+      // comes back in the same call. delivered = PAID; pending = requery;
+      // anything else = fail closed and refund the prepaid principal.
+      const vcfg = ngAirtime ? vtpassConfigFromEnv() : null;
+      if (vcfg) {
+        const derived = networkFor(arec.msisdn);
+        const serviceID = derived ?? (vcfg.defaultServiceId as VtpassServiceId | undefined);
+        if (!serviceID) {
+          return json(res, 409, {
+            error: "unknown_network",
+            message:
+              "This MSISDN does not match a Nigerian mobile range — refusing to guess a network",
+          });
+        }
+        const requestId = vtpassRequestId();
+        // Persist the request_id BEFORE the call: if the process dies mid-flight
+        // the top-up is recoverable with /airtime/requery, never invisible.
+        const baseTrail = {
+          traceId: requestId,
+          reference: `PesaRoute ${id}`,
+          submittedAt: Date.now(),
+          provider: "vtpass" as const,
+          requestId,
+          serviceID,
+          resultDesc: "submitted to VTpass",
+        };
+        putTransfer({ ...t, status: "PAYOUT_SUBMITTED", airtime: baseTrail });
+
+        let out;
+        try {
+          out = await buyAirtime(vcfg, {
+            msisdn: arec.msisdn,
+            amountNgn: Math.round(amountLocal),
+            serviceID,
+            requestId,
+          });
+        } catch (err) {
+          return await failAirtime({ ...t, status: "PAYOUT_SUBMITTED", airtime: baseTrail }, res, err);
+        }
+
+        if (out.status === "delivered") {
+          const trail = {
+            ...baseTrail,
+            ...(out.transactionId ? { providerReference: out.transactionId } : {}),
+            resultDesc: out.description || "airtime delivered",
+          };
+          putTransfer({ ...t, status: "PAID", airtime: trail });
+          return json(res, 200, {
+            transfer_id: id,
+            status: "PAID",
+            airtime: trail,
+            note: "delivered by VTpass — the SIM has credit",
+          });
+        }
+
+        const trail = { ...baseTrail, resultDesc: "pending at VTpass — requery" };
+        putTransfer({ ...t, status: "PAYOUT_SUBMITTED", airtime: trail });
+        return json(res, 202, {
+          transfer_id: id,
+          status: "PAYOUT_SUBMITTED",
+          airtime: trail,
+          note: "pending at VTpass — POST /v1/transfers/:id/airtime/requery to settle",
+        });
+      }
+
+      // ── Modelled AirtimeLine rail (KES, or a configured NGN mock) ──
+      const acfg = airtimeConfigFromEnv();
+      if (!acfg) {
+        return json(res, 503, {
+          error: "payout_unavailable",
+          failClosed: true,
+          reason: ngAirtime
+            ? "VTPASS_* not configured (real NGN rail) and AIRTIMELINE_* unset (mock)"
+            : "AIRTIMELINE_* not configured (mock rail — aggregator credentials pending)",
+          message: ngAirtime
+            ? "Payout refused: configure VTpass for real Nigerian airtime"
+            : "Payout refused: AirtimeLine credentials are not configured",
         });
       }
       try {
@@ -1680,6 +1798,62 @@ async function handle(
         reason: (err as Error).message,
         message: "Payout refused — transfer remains QUEUED",
       });
+    }
+  }
+
+  // ── VTpass requery (resolve a pending real top-up) ────────
+  // A pending POST /pay is not paid. The request_id persisted before the
+  // call is the durable key: requery here and only a `delivered` flips it.
+  const airtimeRequery = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/airtime\/requery$/);
+  if (req.method === "POST" && airtimeRequery) {
+    if (!isAuthorized(req)) return refuseAuth(res);
+    const id = airtimeRequery[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (t.recipientType !== "airtime") {
+      return json(res, 409, { error: "not_an_airtime_transfer" });
+    }
+    if (t.status === "PAID") {
+      return json(res, 200, { transfer_id: id, status: "PAID", note: "already processed" });
+    }
+    if (t.status !== "PAYOUT_SUBMITTED" || t.airtime?.provider !== "vtpass" || !t.airtime.requestId) {
+      return json(res, 409, {
+        error: "nothing_to_requery",
+        message: "Only a submitted VTpass top-up can be requeried",
+      });
+    }
+    const vcfg = vtpassConfigFromEnv();
+    if (!vcfg) {
+      return json(res, 503, {
+        error: "payout_unavailable",
+        failClosed: true,
+        reason: "VTPASS_* not configured",
+        message: "Requery refused: VTpass credentials are not configured",
+      });
+    }
+    try {
+      const out = await requeryAirtime(vcfg, t.airtime.requestId);
+      if (out.status === "delivered") {
+        const trail = {
+          ...t.airtime,
+          ...(out.transactionId ? { providerReference: out.transactionId } : {}),
+          resultDesc: out.description || "airtime delivered",
+        };
+        putTransfer({ ...t, status: "PAID", airtime: trail });
+        return json(res, 200, {
+          transfer_id: id,
+          status: "PAID",
+          airtime: trail,
+          note: "delivered by VTpass — confirmed by requery",
+        });
+      }
+      return json(res, 202, {
+        transfer_id: id,
+        status: "PAYOUT_SUBMITTED",
+        note: "still pending at VTpass — requery again shortly",
+      });
+    } catch (err) {
+      return await failAirtime(t, res, err);
     }
   }
 
@@ -2144,6 +2318,100 @@ async function handle(
   }
 
   return json(res, 404, { error: "not found" });
+}
+
+/**
+ * Send a prepaid rail charge back to the payer.
+ *
+ * Only a real on-chain prepayment is refundable: a demo nonce moved nothing.
+ * The treasury that received the payment signs the refund (the operator key),
+ * so the same wallet that holds the principal hands it back. Any failure is
+ * reported, never swallowed — the caller surfaces "principal held" rather than
+ * pretending the money came back.
+ */
+async function refundPrepaid(
+  t: Transfer,
+  reason: string,
+): Promise<{ ok: boolean; txHash?: string; reason?: string }> {
+  const p = t.prepaid;
+  if (!p || p.verified !== "on-chain" || !p.from) {
+    return { ok: false, reason: "no on-chain prepayment to refund" };
+  }
+  if (!SETTLE_RPC || !USDG_TOKEN || !SETTLE_PRIVATE_KEY) {
+    return { ok: false, reason: "refund signer unavailable — principal held at treasury" };
+  }
+  const units = BigInt(Math.round((p.usdg + p.tollUsdg) * 1e6));
+  if (units <= 0n) return { ok: false, reason: "nothing to refund" };
+  try {
+    const sent = await castSend(
+      { rpc: SETTLE_RPC, privateKey: SETTLE_PRIVATE_KEY, castBin: CAST_BIN },
+      USDG_TOKEN,
+      "transfer(address,uint256)",
+      [p.from, units.toString()],
+    );
+    if (sent.status !== "0x1") {
+      return { ok: false, reason: "refund tx did not succeed on-chain" };
+    }
+    return { ok: true, txHash: sent.txHash };
+  } catch (err) {
+    return { ok: false, reason: (err as Error).message };
+  }
+}
+
+/**
+ * A VTpass top-up that did not deliver. A definitive refusal (VTpass said no)
+ * fails the transfer and refunds the prepaid principal + toll. An ambiguous
+ * outcome (timeout, 5xx, unreadable body) leaves the transfer PAYOUT_SUBMITTED
+ * with its request_id intact so /airtime/requery can resolve it — refunding an
+ * unknown outcome would be as wrong as marking it paid.
+ */
+async function failAirtime(
+  t: Transfer,
+  res: import("node:http").ServerResponse,
+  err: unknown,
+): Promise<void> {
+  const definitive = err instanceof VtpassError && err.definitive;
+  const reason = (err as Error)?.message ?? "unknown VTpass failure";
+
+  if (!definitive) {
+    return json(res, 503, {
+      error: "payout_unconfirmed",
+      failClosed: true,
+      reason,
+      retry: `POST /v1/transfers/${t.id}/airtime/requery`,
+      message: "Top-up outcome unknown — transfer stays submitted; requery before retrying",
+    });
+  }
+
+  const refund = await refundPrepaid(t, `airtime failed: ${reason}`);
+  const refundedUsdg = t.prepaid ? Math.round((t.prepaid.usdg + t.prepaid.tollUsdg) * 1e6) / 1e6 : 0;
+  putTransfer({
+    ...t,
+    status: "PAYOUT_FAILED",
+    ...(t.airtime ? { airtime: { ...t.airtime, resultDesc: reason } } : {}),
+    ...(refund.ok
+      ? {
+          refund: {
+            txHash: refund.txHash!,
+            amountUsdg: refundedUsdg,
+            at: Date.now(),
+            reason,
+          },
+        }
+      : {}),
+  });
+
+  return json(res, 502, {
+    error: "payout_failed",
+    failClosed: true,
+    reason,
+    ...(refund.ok
+      ? { refund: { txHash: refund.txHash, amountUsdg: refundedUsdg } }
+      : { refund: { pending: true, reason: refund.reason } }),
+    message: refund.ok
+      ? "Top-up refused by VTpass — the prepaid USDG was refunded to the payer"
+      : "Top-up refused by VTpass — the prepaid principal is still held at the treasury",
+  });
 }
 
 /**
