@@ -182,7 +182,14 @@ async function handle(
 
   // ── Health ────────────────────────────────────────────────
   if (req.method === "GET" && url.pathname === "/health") {
-    return json(res, 200, { ok: true, service: "pesaroute-api", x402: true });
+    return json(res, 200, {
+      ok: true,
+      service: "pesaroute-api",
+      x402: true,
+      // Whether this node can prove a wallet escrow release on-chain. The UI
+      // says so up front instead of leaving the sender on an endless wait.
+      settlement: Boolean(SETTLE_RPC && ESCROW_ADDRESS),
+    });
   }
 
   // ── Product UI (one page: chat left, receipt right) ───────

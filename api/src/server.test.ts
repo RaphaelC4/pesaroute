@@ -61,6 +61,8 @@ describe("api", () => {
     const body = await r.json();
     assert.equal(body.ok, true);
     assert.equal(body.x402, true);
+    // no PAY_RPC in this suite -> the node cannot verify an escrow release
+    assert.equal(body.settlement, false);
   });
 
   it("GET /v1/quote returns ranked routes", async () => {

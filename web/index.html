@@ -530,6 +530,15 @@
     padding:9px 11px;border-radius:7px;outline:none;
   }
   .hashform input:focus{border-color:var(--amber)}
+  /* wallet exit: the sender sees a waiting note; the hash form is the operator's */
+  .settlewait{font-family:var(--sans);font-size:12.5px;color:var(--muted);line-height:1.6}
+  .opsettle{margin-top:4px}
+  .opsettle>summary{
+    font-family:var(--sans);font-size:11.5px;color:var(--dim);cursor:pointer;
+    letter-spacing:.02em;list-style-position:inside;
+  }
+  .opsettle>summary:hover{color:var(--ink)}
+  .opsettle[open]>summary{color:var(--muted)}
   .hint{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:9px;line-height:1.6}
   .linkbtn{
     border:none;background:none;padding:0;font:inherit;font-weight:700;cursor:pointer;
@@ -1166,6 +1175,8 @@ const verifyOut = $("verifyOut");
 let busy = false;
 /** Current transfer — drives the receipt tape + actions. */
 let current = null;
+/** null = not asked yet; false = this node cannot prove an escrow release. */
+let settlementReady = null;
 /** Currency of the last quote's exit leg (fresh-quote tape previews). */
 let quoteOutCur = "KES";
 /** FX evidence of the last quote — the pay-with selector shows modelled
@@ -1316,6 +1327,20 @@ function recipientTypeOf(r) {
   if (/^air:/.test(s)) return "airtime";
   return /^0x[0-9a-fA-F]{40}$/.test(s) ? "wallet" : "phone";
 }
+/** Airtime numbers arrive the way people type them: "+234803…", "0803…",
+ *  "+254712…", "0712…". Normalise to the engine's `air:+<country>` form so
+ *  the Airtime tab needs no prefix memorised. Returns null when the number
+ *  is neither a Nigerian nor a Kenyan mobile. */
+function normalizeAirRecipient(raw) {
+  const s = String(raw || "").trim().replace(/^air:/i, "").replace(/[\s()\-]/g, "");
+  if (/^\+254[17]\d{8}$/.test(s)) return "air:" + s;
+  if (/^254[17]\d{8}$/.test(s)) return "air:+" + s;
+  if (/^0[17]\d{8}$/.test(s)) return "air:+254" + s.slice(1);
+  if (/^\+234[789]\d{9}$/.test(s)) return "air:" + s;
+  if (/^234[789]\d{9}$/.test(s)) return "air:+" + s;
+  if (/^0[789]\d{9}$/.test(s)) return "air:+234" + s.slice(1);
+  return null;
+}
 /** Live exit readout — the recipient format IS the exit selector (single source of truth). */
 function updateExitPick() {
   const el = $("exitPick");
@@ -1324,7 +1349,22 @@ function updateExitPick() {
   const r = $("recipient").value.trim();
   if (!r) { if (line) line.hidden = true; return; }
   if (line) line.hidden = false;
+  // Airtime tab: the tab picks the rail, the number picks the country.
+  if (sendTab === "airtime") {
+    const air = normalizeAirRecipient(r);
+    el.textContent = !air
+      ? "Enter a Nigerian (+234 / 0803…) or Kenyan (+254 / 0712…) mobile number"
+      : /^air:\+234/.test(air)
+        ? "Nigerian number — airtime in naira (NGN)"
+        : "Kenyan number — airtime in shillings (KES)";
+    return;
+  }
   const t = recipientTypeOf(r);
+  const digits = r.replace(/[\s()\-]/g, "");
+  if (t === "phone" && /^(\+?234|0[789])/.test(digits)) {
+    el.textContent = "Nigerian number — airtime pays in naira; use Airtime & data";
+    return;
+  }
   el.textContent =
     t === "naira"
       ? "Naira in their bank account"
@@ -1338,7 +1378,19 @@ function updateExitPick() {
 }
 function specFromInputs() {
   const amountUsdg = Number($("amount").value);
-  const recipient = $("recipient").value.trim();
+  let recipient = $("recipient").value.trim();
+  // The Airtime tab accepts a plain number and converts it to air:+…
+  if (sendTab === "airtime") {
+    const air = normalizeAirRecipient(recipient);
+    if (!air) return null;
+    recipient = air;
+  }
+  // A Nigerian mobile is an airtime recipient, never an M-PESA one. The
+  // engine rejects a bare +234 on this corridor, so block it here with the
+  // readout hint instead of letting the API answer 400.
+  if (sendTab === "phone" && /^(?:\+?234\d{10}|0[789]\d{9})$/.test(recipient.replace(/[\s()\-]/g, ""))) {
+    return null;
+  }
   if (!Number.isFinite(amountUsdg) || amountUsdg <= 0) return null;
   if (!recipient) return null;
   return { amountUsdg, recipient, corridor: activeCorridor };
@@ -1366,9 +1418,9 @@ const SEND_TABS = {
   },
   airtime: {
     lab: "Recipient's phone number",
-    ph: "air:+254712345678 \u2014 or air:+2348031234567",
+    ph: "+2348031234567 \u2014 or +254712345678 (0\u2026 works too)",
     aria: "Recipient airtime number",
-    intro: "Prepaid top-up: air:+254\u2026 credits a Kenyan SIM in KES, air:+234\u2026 sends airtime home in NGN.",
+    intro: "Prepaid top-up: a +234 (or 0803\u2026) number gets naira airtime, a +254 (or 0712\u2026) number gets shillings \u2014 the country is read from the number.",
   },
 };
 let sendTab = "phone";
@@ -1390,6 +1442,8 @@ function setTab(t) {
     $("recipient").setAttribute("aria-label", d.aria);
   }
   $("fIntro").textContent = d.intro;
+  updateExitPick();
+  updateFormState();
 }
 
 /** The bank tab composes the engine's `ng:NUBAN:CODE` from two fields. */
@@ -2261,11 +2315,22 @@ function renderActions() {
       btns.push(`<button class="primary" id="actPayout">retry payout</button>`);
     }
   } else if (t.status === "QUEUED") {
+    // Wallet exit: the payout operator releases the escrow, and the API
+    // verifies that settle() tx on-chain by itself (this tape polls). The
+    // sender never pastes a hash — the only manual form is the operator's.
+    const note = settlementReady === false
+      ? "This node has no escrow configured (ESCROW_ADDRESS / SETTLE_RPC), so it cannot verify a wallet exit here."
+      : "The payout operator releases the escrow on-chain — this tape verifies that settle() tx itself and flips to PAID. Nothing to paste.";
     btns.push(
-      `<div class="hashform" style="flex:1 1 100%">
-        <input id="settleHash" placeholder="settle() tx (0x… 64 characters)" spellcheck="false" aria-label="Escrow settlement transaction">
-        <button class="primary" id="actSettle">verify settlement</button>
-      </div>`,
+      `<div class="settlewait" style="flex:1 1 100%">${esc(note)}</div>`,
+      `<button id="actCheckSettle">check settlement</button>`,
+      `<details class="opsettle" style="flex:1 1 100%">
+        <summary>Operator: verify an existing settle() tx</summary>
+        <div class="hashform">
+          <input id="settleHash" placeholder="settle() tx (0x… 64 characters)" spellcheck="false" aria-label="Escrow settlement transaction">
+          <button class="primary" id="actSettle">verify settlement</button>
+        </div>
+      </details>`,
     );
   }
   btns.push(`<button id="actRefresh">refresh status</button>`);
@@ -2282,6 +2347,7 @@ function renderActions() {
   on("actPayout", doPayout);
   on("actCallback", doCallback);
   on("actSettle", doSettle);
+  on("actCheckSettle", () => void checkSettlement());
   on("actRefresh", doRefresh);
   on("actVerify", doVerify);
   on("actSaveImg", saveReceiptImage);
@@ -2329,6 +2395,23 @@ async function doApprove() {
       say("err", `Approval refused (${r.status}): ${r.body && r.body.message}`);
     }
   } finally { setBusy(false); }
+}
+
+/** Sender-side check for a wallet exit: re-read the tape. The API verifies
+ *  the operator's settle() tx itself, so there is nothing to paste. */
+async function checkSettlement() {
+  if (settlementReady === false) {
+    say("err",
+      "This API node has no **ESCROW_ADDRESS / SETTLE_RPC**, so it cannot verify a wallet settlement. " +
+      "The transfer stays **QUEUED** — that is the node's limit, not a hash you forgot to paste.");
+    return;
+  }
+  await refreshTape();
+  if (current && current.status === "QUEUED") {
+    say("bot",
+      "Still **QUEUED**. The tape flips to **PAID** on its own the moment the payout operator's " +
+      "settle() tx is mined and verifies against the escrow quote.");
+  }
 }
 
 async function doSettle() {
@@ -3400,12 +3483,31 @@ function boot() {
       const t = b.dataset.tab;
       if (t === sendTab) return;
       const r = $("recipient").value.trim();
-      if (r && tabForRecipient(r) !== t) { $("recipient").value = ""; updateExitPick(); }
+      if (t === "airtime") {
+        // Entering Airtime: any plain mobile number becomes air:+…, so a
+        // number typed on the phone tab keeps working. Bank and wallet
+        // values cannot be an airtime number, so they are cleared.
+        $("recipient").value = normalizeAirRecipient(r) || "";
+      } else if (sendTab === "airtime" && r) {
+        // Leaving Airtime: drop the prefix so the field is a plain number
+        // again. The phone tab accepts it; the other exits clear it.
+        $("recipient").value = t === "phone" ? r.replace(/^air:/i, "") : "";
+      } else if (r && tabForRecipient(r) !== t) {
+        $("recipient").value = "";
+      }
       setTab(t);
-      updateFormState();
     };
   });
   $("recipient").oninput = () => { updateExitPick(); updateFormState(); };
+  // Airtime tab: rewrite what was typed into the canonical air:+… form so
+  // the field shows exactly what the API will route on.
+  $("recipient").onblur = () => {
+    if (sendTab !== "airtime") return;
+    const air = normalizeAirRecipient($("recipient").value);
+    if (air) $("recipient").value = air;
+    updateExitPick();
+    updateFormState();
+  };
   $("amount").oninput = updateFormState;
   $("bankAcc").oninput = () => { syncRecipientFromBank(); updateExitPick(); updateFormState(); };
   $("bankCode").oninput = () => { syncRecipientFromBank(); updateExitPick(); updateFormState(); };
@@ -3527,6 +3629,7 @@ function boot() {
   async function ping() {
     const r = await api("/health");
     const ok = r.status === 200;
+    if (ok && r.body && typeof r.body.settlement === "boolean") settlementReady = r.body.settlement;
     dot.className = "dot " + (ok ? "ok" : "bad");
     htext.textContent = ok ? "api live" : "api down";
   }
