@@ -48,6 +48,31 @@ describe("router", () => {
     }
   });
 
+  it("coverFees puts the rail fee on top, so a $1 send still pays the recipient", () => {
+    // Deduct mode refuses $1 — the ~$0.95 fixed rail cost would make the
+    // payout negative. Sender-pays mode grosses the debit up instead.
+    const q = getQuotes("NGN_KES", 1, { payout: "phone", coverFees: true });
+    assert.equal(q.coverFees, true);
+    assert.equal(q.requestedUsdg, 1);
+    assert.ok(q.amountInUsdg > 1, "sender pays the fee on top");
+    const best = q.routes[0];
+    assert.ok(best.amountOutMinor > 0, "recipient is paid, never a negative amount");
+    assert.ok(
+      Math.abs(q.amountInUsdg - best.totalCostUsdg - 1) < 0.0002,
+      "debit minus all-in cost returns to the requested $1",
+    );
+    // The transfer path re-quotes the grossed debit in deduct mode — it must
+    // land on exactly the same payout, or the sender would pay for a different transfer.
+    const round = getQuotes("NGN_KES", q.amountInUsdg, { payout: "phone" });
+    assert.equal(round.routes[0].amountOutMinor, best.amountOutMinor);
+  });
+
+  it("coverFees works below the deduct-mode floor (5 cents)", () => {
+    const q = getQuotes("NGN_KES", 0.05, { payout: "phone", coverFees: true });
+    assert.ok(q.routes[0].amountOutMinor > 0);
+    assert.ok(q.amountInUsdg > 1, "the sender still covers the fixed rail cost");
+  });
+
   it("never quotes a negative or zero payout at any viable amount", () => {
     for (const amount of [1.1, 2, 25, 200, 1_000]) {
       const q = getQuotes("NGN_KES", amount);

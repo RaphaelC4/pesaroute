@@ -30,6 +30,8 @@ export function getQuote(
   payout: "phone" | "wallet" | "naira" | "airtime" = "phone",
   /** Optional recipient — airtime currency follows the SIM (air:+234 → NGN). */
   recipient?: string,
+  /** true = amountUsdg is what the recipient gets; rail fee rides on top. */
+  coverFees = false,
 ): ToolResult {
   try {
     let airtimeCurrency: "KES" | "NGN" | undefined;
@@ -37,7 +39,7 @@ export function getQuote(
       const rec = detectRecipient(recipient);
       if (rec?.type === "airtime") airtimeCurrency = rec.currency;
     }
-    const quote = getQuotes(corridor, amountUsdg, { payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) });
+    const quote = getQuotes(corridor, amountUsdg, { payout, coverFees, ...(airtimeCurrency ? { airtimeCurrency } : {}) });
     const best = quote.routes[0];
     return {
       tool: "get_quote",
@@ -83,7 +85,9 @@ async function withEvidence(input: RiskInput): Promise<RiskInput | null> {
     recipientType: rec.type,
   };
 
-  const rpcUrl = process.env.EVIDENCE_RPC;
+  // EVIDENCE_RPC is the agent's own knob; the API calls the same read
+  // RISK_RPC (server-side name). Either one means "read the real chain".
+  const rpcUrl = process.env.EVIDENCE_RPC || process.env.RISK_RPC;
   if (!rpcUrl || rec.type !== "wallet") return base; // chain reads exist only for wallets
 
   const guard = await failClosed("chain evidence", () =>
@@ -138,6 +142,10 @@ export interface ExecuteInput {
   recipient: string;
   /** Optional override — otherwise cheapest route is used. */
   routeId?: string;
+  /** true = amountUsdg is the recipient's amount; the rail fee is added on top. */
+  coverFees?: boolean;
+  /** true = a REVIEW verdict may still be prepared (a human will approve it). */
+  allowReview?: boolean;
   /** Risk signals forwarded to the scorer (SIM age, velocity, blocklists…). */
   addressAgeDays?: number;
   priorTxCount?: number;
@@ -184,7 +192,7 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
   }
 
   const risk = riskRes.data as RiskResult;
-  const proceed = assertProceed(risk.verdict);
+  const proceed = assertProceed(risk.verdict, input.allowReview === true);
   if (!proceed.ok) {
     return {
       tool: "execute",
@@ -199,6 +207,7 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
   try {
     quote = getQuotes(input.corridor, input.amountUsdg, {
       payout: rec.type,
+      coverFees: input.coverFees === true,
       ...(rec.type === "airtime" ? { airtimeCurrency: rec.currency } : {}),
     });
   } catch (err) {
@@ -229,7 +238,8 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
                 ? "Airtime top-up (NGN) — USDG-hub spoke, air:+234"
                 : "Airtime top-up (USDG-hub spoke)"
               : "on-chain USDG",
-      amountInUsdg: input.amountUsdg,
+      amountInUsdg: quote.amountInUsdg,
+      ...(quote.requestedUsdg !== undefined ? { requestedUsdg: quote.requestedUsdg } : {}),
       payoutMinor: route.amountOutMinor,
       payoutCurrency: rec.type === "airtime" ? rec.currency : rec.type === "naira" ? "NGN" : "KES",
       chain: process.env.PAY_NETWORK || "robinhood-testnet",

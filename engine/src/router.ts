@@ -104,11 +104,27 @@ const VENUES: Venue[] = [
   },
 ];
 
+/** Variable component of the rail fee (15 bps of the amount moved). */
+const VARIABLE_FEE_PCT = 0.0015;
+
 /** Fee scales sub-linearly with size (fixed costs amortised). */
 function feeFor(venue: Venue, amountUsdg: number): number {
-  const fixed = venue.baseFeeUsdg;
-  const variablePct = 0.0015; // 15 bps
-  return fixed + amountUsdg * variablePct;
+  return venue.baseFeeUsdg + amountUsdg * VARIABLE_FEE_PCT;
+}
+
+/**
+ * Gross the sender's debit up so the recipient receives `targetUsdg` in full.
+ *
+ * With fees deducted from the principal, a $1 send is impossible on a rail
+ * whose fixed cost is ~$0.95 (the recipient would get a negative amount).
+ * Real remittance apps put the fee ON TOP instead: sender pays
+ * `target + fixed + gas + variable%`, recipient gets `target`.
+ *
+ * Solve gross − (fixed + pct·gross + gas) = target:
+ *   gross = (target + fixed + gas) / (1 − pct)
+ */
+function grossUpUsdg(targetUsdg: number, fixedUsdg: number, gasUsdg: number): number {
+  return round4((targetUsdg + fixedUsdg + gasUsdg) / (1 - VARIABLE_FEE_PCT));
 }
 
 /** On-chain hops = every path entry except the fiat/product exits (M-PESA / Naira / airtime). */
@@ -141,6 +157,12 @@ function build(
   payout: PayoutMode,
   /** Airtime credit currency — follows the SIM (+234 → NGN, +254 → KES). */
   airtimeCurrency: "KES" | "NGN" = "KES",
+  /**
+   * When true, `amountUsdg` is what the RECIPIENT must get and the sender's
+   * debit is grossed up so the rail fee rides on top (fee mode "sender pays").
+   * When false (default), the fee is deducted from the principal.
+   */
+  coverFees = false,
 ): Quote {
   if (amountUsdg <= 0) {
     throw new RangeError("amountUsdg must be > 0");
@@ -174,13 +196,18 @@ function build(
           : payout === "airtime"
             ? AIRTIME_FLOAT_USDG
             : 0;
-    const venueFee = feeFor(v, amountUsdg) + floatCost;
     const path = [...v.path.slice(0, -1), exit];
     // gas is priced on the REAL path: the on-chain exit pays gas, the
     // M-PESA / Naira / airtime exits don't (off-chain — paid for via float fees)
     const gasCost = round4(gasCostUsdg(path, gas.gwei));
-    const totalCostUsdg = venueFee + gasCost;
-    const netUsdg = amountUsdg - totalCostUsdg;
+    // Gross-up mode: the recipient gets `amountUsdg`; the sender pays the
+    // fee on top. Deduct mode: the fee comes out of `amountUsdg` as before.
+    const grossUsdg = coverFees
+      ? grossUpUsdg(amountUsdg, v.baseFeeUsdg + floatCost, gasCost)
+      : amountUsdg;
+    const chargedFee = feeFor(v, grossUsdg) + floatCost;
+    const totalCostUsdg = chargedFee + gasCost;
+    const netUsdg = grossUsdg - totalCostUsdg;
     return {
       netUsdg,
       route: {
@@ -203,8 +230,11 @@ function build(
         totalCostUsdg: round4(totalCostUsdg),
         gasCostUsdg: gasCost,
         etaSeconds: v.etaSeconds,
-        liquidityOk: v.liquidityUsdg >= amountUsdg,
+        liquidityOk: v.liquidityUsdg >= grossUsdg,
         liquidityUsdg: v.liquidityUsdg,
+        /** What leaves the sender for this route (target + fees in coverFees
+         *  mode; the amount itself in deduct mode). */
+        senderDebitUsdg: round4(grossUsdg),
       },
     };
   });
@@ -243,7 +273,19 @@ function build(
     liquidity: { source: "venue-model (pre-funded inventory, simulated)", asOf: now },
   };
 
-  return { corridor, amountInUsdg: amountUsdg, routes, payout, evidence };
+  // In coverFees mode the sender's debit is the cheapest route's grossed
+  // amount; the transfer creation path charges exactly this number and the
+  // normal deduct-mode maths then yields the requested recipient amount.
+  const chargedUsdg = coverFees ? (routes[0]?.senderDebitUsdg ?? amountUsdg) : amountUsdg;
+
+  return {
+    corridor,
+    amountInUsdg: chargedUsdg,
+    ...(coverFees ? { requestedUsdg: amountUsdg, coverFees: true } : {}),
+    routes,
+    payout,
+    evidence,
+  };
 }
 
 /**
@@ -256,15 +298,17 @@ function build(
  *                     pass airtimeCurrency "NGN" for air:+234 targets).
  * @param opts.airtimeCurrency  "KES" (default) or "NGN" — only read when
  *                     payout is "airtime".
+ * @param opts.coverFees  true = `amountUsdg` is the recipient's amount and
+ *                     the rail fee is added on top (small sends work).
  */
 export function getQuotes(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN" } = {},
+  opts: { payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN"; coverFees?: boolean } = {},
 ): Quote {
   const payout: PayoutMode = normalizePayout(opts.payout);
   const airtimeCurrency = opts.airtimeCurrency === "NGN" ? "NGN" : "KES";
-  return build(corridor, amountUsdg, OFFLINE_GAS, payout, airtimeCurrency);
+  return build(corridor, amountUsdg, OFFLINE_GAS, payout, airtimeCurrency, opts.coverFees === true);
 }
 
 /**
@@ -276,7 +320,7 @@ export function getQuotes(
 export async function getQuotesAsync(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { rpc?: RpcClient; payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN" } = {},
+  opts: { rpc?: RpcClient; payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN"; coverFees?: boolean } = {},
 ): Promise<Quote> {
   let gas: GasInput = OFFLINE_GAS;
   if (opts.rpc) {
@@ -289,14 +333,14 @@ export async function getQuotesAsync(
   }
   const payout: PayoutMode = normalizePayout(opts.payout);
   const airtimeCurrency = opts.airtimeCurrency === "NGN" ? "NGN" : "KES";
-  return build(corridor, amountUsdg, gas, payout, airtimeCurrency);
+  return build(corridor, amountUsdg, gas, payout, airtimeCurrency, opts.coverFees === true);
 }
 
 /** Cheapest viable route — what the agent picks by default. */
 export function bestRoute(
   corridor: Corridor,
   amountUsdg: number,
-  opts: { payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN" } = {},
+  opts: { payout?: PayoutMode; airtimeCurrency?: "KES" | "NGN"; coverFees?: boolean } = {},
 ): RouteOption {
   const quote = getQuotes(corridor, amountUsdg, opts);
   return quote.routes[0];

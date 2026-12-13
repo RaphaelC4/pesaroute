@@ -20,6 +20,7 @@ import { detectRecipient, recipientHint, type Recipient } from "../../engine/src
 import { failClosed } from "../../engine/src/guard.ts";
 import { createRpc, gatherEvidence } from "../../engine/src/chain.ts";
 import { CORRIDORS, type RiskInput, type Corridor } from "../../engine/src/types.ts";
+import { runAgentPlan } from "../../agent/src/plan.ts";
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
@@ -310,16 +311,21 @@ async function handle(
       const rec = detectRecipient(url.searchParams.get("recipient") ?? "", corridor);
       if (rec?.type === "airtime") airtimeCurrency = rec.currency;
     }
+    // coverFees=1 → amount is what the recipient must get; the rail fee is
+    // grossed up on top so small sends are possible (the sender pays
+    // target + fee). Default stays deduct-from-principal.
+    const coverFees =
+      url.searchParams.get("coverFees") === "1" || url.searchParams.get("coverFees") === "true";
     try {
       if (QUOTE_RPC) {
         // Pure-math pre-check BEFORE failClosed: the guard maps every
         // throw to 503, which would misreport a client error (e.g. an
         // amount below break-even) as an infrastructure failure.
-        getQuotes(corridor, amount, { payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) });
+        getQuotes(corridor, amount, { payout, coverFees, ...(airtimeCurrency ? { airtimeCurrency } : {}) });
         // Live gas evidence — a dead RPC must refuse (fail closed), not
         // silently return numbers that look like chain reads.
         const guard = await failClosed("quote gas evidence", () =>
-          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC), payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) }),
+          getQuotesAsync(corridor, amount, { rpc: createRpc(QUOTE_RPC), payout, coverFees, ...(airtimeCurrency ? { airtimeCurrency } : {}) }),
         );
         if (!guard.ok || !guard.value) {
           return json(res, 503, {
@@ -331,10 +337,71 @@ async function handle(
         }
         return json(res, 200, guard.value);
       }
-      return json(res, 200, getQuotes(corridor, amount, { payout, ...(airtimeCurrency ? { airtimeCurrency } : {}) }));
+      return json(res, 200, getQuotes(corridor, amount, { payout, coverFees, ...(airtimeCurrency ? { airtimeCurrency } : {}) }));
     } catch (err) {
       return json(res, 400, { error: (err as Error).message });
     }
+  }
+
+  // ── Agent plan (free): the same 3 tools the CLI agent runs ─
+  // The browser used to show only HTTP calls, so the agent looked invisible.
+  // This endpoint executes get_quote → assess_risk → execute in-process and
+  // returns the trace (thought, observation, data) the UI renders step by
+  // step. Refusals are a normal 200 payload — they are part of the trace.
+  if (req.method === "GET" && url.pathname === "/v1/agent/plan") {
+    const corridorRaw = url.searchParams.get("corridor") ?? "NGN_KES";
+    if (!(CORRIDORS as readonly string[]).includes(corridorRaw)) {
+      return json(res, 400, {
+        error: `unknown corridor '${corridorRaw}'`,
+        hint: `corridor must be one of: ${CORRIDORS.join(", ")}`,
+      });
+    }
+    const planCorridor = corridorRaw as Corridor;
+    const amount = Number(url.searchParams.get("amount"));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return json(res, 400, { error: "amount must be a positive number" });
+    }
+    const recipient = url.searchParams.get("recipient") ?? "";
+    const rec = detectRecipient(recipient, planCorridor);
+    if (!rec) {
+      return json(res, 400, { error: "invalid_recipient", hint: recipientHint(planCorridor) });
+    }
+    const payoutRaw = url.searchParams.get("payout") ?? "phone";
+    if (
+      payoutRaw !== "phone" &&
+      payoutRaw !== "wallet" &&
+      payoutRaw !== "naira" &&
+      payoutRaw !== "airtime"
+    ) {
+      return json(res, 400, {
+        error:
+          "payout must be 'phone' (M-PESA), 'wallet' (on-chain), 'naira' (NGN bank) or 'airtime' (top-up)",
+      });
+    }
+    const coverFees =
+      url.searchParams.get("coverFees") === "1" || url.searchParams.get("coverFees") === "true";
+    const phoneAgeParam = Number(url.searchParams.get("phoneAgeDays"));
+    const phoneAgeDays =
+      url.searchParams.get("phoneAgeDays") !== null && Number.isFinite(phoneAgeParam)
+        ? phoneAgeParam
+        : rec.type === "phone" || rec.type === "airtime"
+          ? SANDBOX_SIM_AGE_DAYS[recValue(rec)]
+          : undefined;
+    const velocityParam = Number(url.searchParams.get("velocity24h"));
+    const velocity24h =
+      url.searchParams.get("velocity24h") !== null && Number.isFinite(velocityParam)
+        ? velocityParam
+        : 0;
+    const plan = await runAgentPlan({
+      corridor: planCorridor,
+      amountUsdg: amount,
+      recipient,
+      payout: payoutRaw,
+      coverFees,
+      velocity24h,
+      ...(phoneAgeDays !== undefined ? { phoneAgeDays } : {}),
+    });
+    return json(res, 200, plan);
   }
 
   // ── Risk assessment (free — know before you pay) ──────────

@@ -81,6 +81,71 @@ describe("api", () => {
     assert.match(body.error, /send more than \d/);
   });
 
+  it("GET /v1/quote?coverFees=1 lets a $1 send pay the recipient in full", async () => {
+    const r = await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=1&coverFees=1&payout=phone`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.coverFees, true);
+    assert.equal(body.requestedUsdg, 1);
+    assert.ok(body.amountInUsdg > 1, "sender's debit includes the rail fee");
+    assert.ok(body.routes[0].amountOutMinor > 0, "recipient is paid, not a negative amount");
+  });
+
+  it("GET /v1/agent/plan returns the agent's 3-tool trace", async () => {
+    const r = await fetch(
+      `${base}/v1/agent/plan?corridor=NGN_KES&amount=200&payout=phone&recipient=%2B254720999999`,
+    );
+    assert.equal(r.status, 200);
+    const plan = await r.json();
+    assert.equal(plan.ok, true);
+    assert.equal(plan.mode, "deterministic");
+    assert.deepEqual(
+      plan.steps.map((s: any) => s.tool),
+      ["get_quote", "assess_risk", "execute"],
+    );
+    assert.ok(plan.steps.every((s: any) => s.status === "done" && s.observation));
+    assert.ok(plan.quote.routes.length >= 1);
+    assert.equal(plan.risk.verdict, "PASS");
+    assert.equal(plan.transfer.status, "AWAITING_SIGNATURE");
+    assert.match(plan.steps[0].observation, /Priced \d+ route/);
+  });
+
+  it("GET /v1/agent/plan reports a refusal as a step, not a crash", async () => {
+    // $1 in deduct mode is below the rail's break-even: the agent must show
+    // WHY it stopped, and the remaining steps must be skipped.
+    const r = await fetch(
+      `${base}/v1/agent/plan?corridor=NGN_KES&amount=1&payout=phone&recipient=%2B254720999999`,
+    );
+    assert.equal(r.status, 200);
+    const plan = await r.json();
+    assert.equal(plan.ok, false);
+    assert.equal(plan.refused.tool, "get_quote");
+    assert.match(plan.refused.message, /below break-even/);
+    assert.deepEqual(
+      plan.steps.map((s: any) => s.status),
+      ["refused", "skipped", "skipped"],
+    );
+  });
+
+  it("GET /v1/agent/plan?coverFees=1 plans a $1 send the sender pays fees on", async () => {
+    const r = await fetch(
+      `${base}/v1/agent/plan?corridor=NGN_KES&amount=1&payout=phone&recipient=%2B254720999999&coverFees=1`,
+    );
+    assert.equal(r.status, 200);
+    const plan = await r.json();
+    assert.equal(plan.ok, true);
+    assert.ok(plan.quote.amountInUsdg > 1);
+    assert.ok(plan.transfer.payoutMinor > 0);
+  });
+
+  it("GET /v1/agent/plan rejects an invalid recipient before running tools", async () => {
+    const r = await fetch(
+      `${base}/v1/agent/plan?corridor=NGN_KES&amount=200&payout=phone&recipient=not-a-recipient`,
+    );
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, "invalid_recipient");
+  });
+
   it("POST /v1/transfers below break-even → 400 before the payment gate", async () => {
     const r = await fetch(`${base}/v1/transfers`, {
       method: "POST",
@@ -120,6 +185,27 @@ describe("api", () => {
     assert.ok(body.transfer_id);
     assert.ok(body.route);
     assert.equal(body.risk.verdict, "PASS");
+  });
+
+  it("POST /v1/transfers accepts a coverFees grossed debit and pays the requested $1", async () => {
+    const quote = await (
+      await fetch(`${base}/v1/quote?corridor=NGN_KES&amount=1&payout=phone&coverFees=1&recipient=%2B254720999999`)
+    ).json();
+    assert.ok(quote.amountInUsdg > 1, "the sender's debit carries the rail fee");
+    const r = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-cover" },
+      body: JSON.stringify({
+        amountUsdg: quote.amountInUsdg,
+        recipient: "+254720999999",
+        phoneAgeDays: 30,
+      }),
+    });
+    assert.equal(r.status, 202);
+    const body = await r.json();
+    // Re-quoting the grossed debit in deduct mode must land on exactly the
+    // payout the user asked for ($1 worth), never double-charge the fee.
+    assert.equal(body.route.amountOutMinor, quote.routes[0].amountOutMinor);
   });
 
   it("POST /v1/transfers to known-bad recipient → 403", async () => {

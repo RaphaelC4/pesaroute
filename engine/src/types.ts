@@ -39,6 +39,11 @@ export interface RouteOption {
   liquidityOk: boolean;
   /** Available liquidity in USDG for this route. */
   liquidityUsdg: number;
+  /**
+   * What leaves the sender for this route. Equals the transfer amount in
+   * deduct mode; in coverFees mode it is the target plus the rail fee.
+   */
+  senderDebitUsdg?: number;
 }
 
 /** Where a quoted number came from — honesty labels for judges and auditors. */
@@ -73,7 +78,13 @@ export type PayoutMode = "phone" | "wallet" | "naira" | "airtime";
 /** Ranked quote returned to the agent / API client. */
 export interface Quote {
   corridor: Corridor;
+  /** What the sender is debited: the amount itself, or the grossed-up
+   *  amount when `coverFees` is set. */
   amountInUsdg: number;
+  /** The recipient amount that was requested (coverFees only). */
+  requestedUsdg?: number;
+  /** True when the fee rides on top instead of coming out of the principal. */
+  coverFees?: boolean;
   /** Best route first. */
   routes: RouteOption[];
   /** Which exit leg the routes are priced for. */

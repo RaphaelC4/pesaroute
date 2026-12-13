@@ -12,7 +12,7 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **489 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
+| `npm test` | **497 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
 | `http://localhost:3000/deck` | **pitch deck** — 8 slides (hook, problem, agent, architecture, USDG×Arbitrum, proof, market, ask); Ctrl+P exports a PDF | 5 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
@@ -71,6 +71,10 @@ sister receiving shilling for rent.
 **Other apps plug in too (x402, machine-payable):**
 
 ```
+GET  /v1/agent/plan   free: the agent's 3-tool trace (thought + observation + data)
+GET  /v1/quote        free: ranked routes, gas/FX provenance, ?coverFees=1
+POST /v1/assess       free: fraud verdict, fail-closed for wallets
+
 POST /v1/transfers   recipient = "+2547…" | "ng:0123…" | "air:+234…" | "0x…"
 → 402 { payTo, asset: "USDG", amount: 50000 }        ← exact x402 terms (0.05 USDG)
 → client pays on-chain, retries with X-Payment-Signature: <tx hash>
@@ -142,7 +146,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **489 tests**: 97 engine + 360 API + 32 contracts — `npm test`
+- **497 tests**: 99 engine + 366 API + 32 contracts — `npm test`
 - **Restart survival**: kill the API mid-flight, boot it on the same state file —
   transfers, level-B approvals and replay protection intact (`persistence.test.ts`)
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
@@ -164,7 +168,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 489 tests — engine + api + contracts
+npm test                # 497 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:stack       # API on :3000 + every mock rail .env points at
                         # → open http://localhost:3000 (the UI)
@@ -184,7 +188,17 @@ instead of guessing.
 (a header, no chain payment — the card says so). With `PAY_RPC` set the 0.05 USDG
 fee is verified on-chain, which is the real x402 proof. The fee is the product's
 toll per API call, not a percentage: 0.025% on a $200 send, 5% on a $1 one — and
-$1 is below the rail's ~$1.01 break-even, so the router refuses it either way.
+$1 is below the rail's ~$1.01 break-even in deduct mode — the ~$0.95 fixed
+cost comes out of the principal, so the router refuses it. Tick **I cover the
+fee** in the Send form (API: `?coverFees=1` on `/v1/quote` and
+`/v1/agent/plan`) and the fee rides on top: a $1 send costs the sender ~$2.00
+and the recipient still gets $1 worth. The tape prints `you send` next to
+`rail fee on top`, so nobody has to guess.
+
+**Seeing the agent:** `GET /v1/agent/plan` runs the same three tools the CLI
+agent uses (`get_quote → assess_risk → execute`) and returns each step's
+thought, observation and data. The Send page renders that trace as the
+**AGENT PLAN** card before it calls `/v1/transfers`.
 
 ## Status
 
@@ -199,7 +213,7 @@ M-PESA STK), reverse corridor KES→NGN, x402 verification, receipts/anchoring, 
 suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
 **pitch deck** (8 slides at `GET /deck`, print-to-PDF),
 **durable state** (SQLite — restart-proof transfers + replay protection) —
-**489 tests green**.
+**497 tests green**.
 ✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
 **first live `ResultCode 0` payout → `PAID` (M-PESA `ULA030GWHY`, Dec 10
 2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service

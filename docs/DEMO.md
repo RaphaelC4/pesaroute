@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 489 green
+npm test                     # confirm 497 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:stack            # terminal 2 — API + UI on :3000 + every mock rail
                              # (NairaLine 3155, AirtimeLine 3156) so no payout
@@ -139,7 +139,10 @@ the way a user would:
 - that is a registered sandbox MSISDN; the API knows its SIM is two days old,
   so risk lands on REVIEW without any scripted input (and it is 1,900, not
   2,000 — Daraja caps a single payout at ~250,000 KES)
-- three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
+- the **AGENT PLAN** card prints first: step 1 `get_quote` prices all 3 routes
+  (with the rejected ones and their price gaps), step 2 `assess_risk` returns
+  the verdict, step 3 `execute` prepares the signable transfer. Then one
+  `POST /v1/transfers` tool card fires for the money call itself
 - the x402 card asks for 0.05 USDG → **pay 0.05 USDG · from wallet** → `202`
 - the tape (beside the form) prints: verdict REVIEW (45/100), route, payout timeline
 - click **✓ human approve (level-B)** → **submit M-PESA payout** → the real
@@ -147,12 +150,14 @@ the way a user would:
   (**simulate ResultURL callback → PAID** sits there for the moment before
   the callback lands — accepted ≠ paid, it never marks itself done)
 - wallet exit (sender's wallet — three popups, no hash pasting): amount **20**
-  (the quote refuses anything under ~$1.01 — the rail's fixed cost),
   recipient **0x2222…** → pay the 0.05 USDG fee → `QUEUED` → press
   **fund escrow · $20.00 USDG** → approve USDG → createQuote → the agent
   signs settle() and pays the recipient → tape **PAID**. The manual
   **Operator:** disclosure stays for a CLI-verified settle tx, not for the
   sender.
+- small-send beat: leave amount **1** and tick **I cover the fee** → the agent
+  quotes a 2.003 USDG debit, the recipient gets **129.39 KES**, and the tape
+  prints `you send 2.003 · rail fee on top` next to `recipient keeps $1`.
 - back on **Home**, the Recent activity row reads **Delivered** (plain
   language, live status) — click any row to reopen its receipt on the
   **Receipt** page
@@ -321,5 +326,6 @@ Back to camera:
 - Don't claim a consumer cash-out app is integrated — show the wallet exit and
   say the fiat leg is a credential swap
 - Don't show real keys, ever
-- Don't send $1 "to keep it small": the router refuses it (the rail costs
-  ~$0.95). Use 20–200 — the fee is a percentage of *that*, not a bug.
+- Don't send $1 in deduct mode: the router refuses it (the rail costs
+  ~$0.95). Tick **I cover the fee** for a small-send beat, or use 20–200 —
+  the fee is a percentage of *that*, not a bug.

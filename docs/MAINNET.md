@@ -17,14 +17,19 @@ open in a block explorer.
 | x402 fee per API call | $0.05 USDG | yes — goes to *your* treasury |
 | Gas for approve + createQuote + settle + payout | ~$0.05–$0.20 | no — gas |
 
-So a full run costs **roughly $1 of real spend** if you already hold a little
-ETH and USDG on Arbitrum One, and the USDG principal comes back to you. Start
-with **$20**, not $200.
+So a full run costs **roughly $1–$2 of real spend** if you already hold a little
+ETH and USDG on Arbitrum One. Start with **$20**, not $200.
+
+Tick **I cover the fee** in the Send form and the recipient gets the full $20
+(your debit is ~$21: the rail fee rides on top). Leave it unticked and the
+~$0.95 rail cost comes out of the $20 instead.
 
 Why not $1: every route carries a ~$0.95 fixed cost (the rail, bridge and
-payout), so the router refuses sends under ~$1.01 — that floor has nothing to
-do with the x402 fee. $20 is the smallest amount that behaves like a real
-remittance.
+payout), so the router refuses sends under ~$1.01 in deduct mode — that floor
+has nothing to do with the x402 fee. With **I cover the fee** even $1 works
+(the recipient gets 129.39 KES; you pay ~$2.00, because a fixed rail cost
+dominates a tiny principal). $20 is the smallest amount that behaves like a
+real remittance.
 
 Why Arbitrum One and not Ethereum L1: the same deploy on Ethereum mainnet is
 $20–$100+. Arbitrum One is cents, and USDG is natively issued there.

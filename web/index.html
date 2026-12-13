@@ -500,6 +500,61 @@
   .tool .ms{color:var(--dim);width:56px;text-align:right;flex:none;font-size:11px}
   .tool .detail{color:var(--muted);font-size:11.5px;padding:0 12px 9px;word-break:break-word}
 
+  /* "I cover the fee" — sender-pays mode, so small sends still deliver */
+  .coverfees{
+    display:flex;align-items:flex-start;gap:8px;margin-top:11px;cursor:pointer;
+    font-family:var(--sans);font-size:12.5px;line-height:1.45;color:var(--muted);
+  }
+  .coverfees input{
+    appearance:none;-webkit-appearance:none;width:15px;height:15px;flex:none;margin-top:1px;
+    border:1px solid var(--line2);border-radius:4px;background:var(--panel);cursor:pointer;
+  }
+  .coverfees input:checked{background:var(--amber);border-color:var(--amber)}
+  .coverfees input:checked::after{
+    content:"";display:block;width:4px;height:8px;margin:1px auto 0;
+    border:solid var(--on-amber);border-width:0 2px 2px 0;transform:rotate(45deg);
+  }
+  .coverfees b{color:var(--ink-soft);font-weight:650}
+
+  /* agent plan — the tool loop printed as steps, not just HTTP rows */
+  .agentcard{
+    align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:12px;
+    background:var(--panel2);padding:14px 15px 12px;
+    animation:rise .26s cubic-bezier(.2,.7,.3,1) both;
+  }
+  .a-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+  .a-title{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.16em;color:var(--amber)}
+  .a-mode{
+    font-family:var(--mono);font-size:10px;color:var(--muted);border:1px solid var(--line);
+    border-radius:20px;padding:2px 7px;white-space:nowrap;
+  }
+  .a-goal{font-family:var(--sans);font-size:13px;color:var(--ink-soft);line-height:1.45;margin-bottom:11px}
+  .a-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+  .a-step{
+    display:flex;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;
+    background:var(--bg);animation:astep .34s cubic-bezier(.2,.7,.3,1) both;
+  }
+  @keyframes astep{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+  .a-step.refused{border-color:var(--red);background:var(--red-dim)}
+  .a-step.skipped{opacity:.55}
+  .a-n{
+    font-family:var(--mono);font-size:11px;font-weight:700;color:var(--amber);
+    width:20px;height:20px;border-radius:50%;flex:none;display:grid;place-items:center;
+    border:1px solid var(--amber);background:var(--amber-dim);
+  }
+  .a-step.refused .a-n{color:var(--red);border-color:var(--red);background:transparent}
+  .a-body{min-width:0;flex:1}
+  .a-top{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+  .a-tool{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ink)}
+  .a-status{
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;
+    padding:1px 6px;border-radius:3px;color:var(--green);background:var(--green-dim);
+  }
+  .a-status.refused{color:var(--red);background:var(--red-dim)}
+  .a-status.skipped{color:var(--muted);background:var(--hover)}
+  .a-thought{font-family:var(--sans);font-size:12px;color:var(--muted);line-height:1.45;margin-bottom:3px}
+  .a-obs{font-family:var(--mono);font-size:11.5px;color:var(--ink-soft);line-height:1.45;word-break:break-word}
+
   /* action cards (x402, payout…) */
   .card{
     align-self:stretch;max-width:100%;border:1px solid var(--line2);border-radius:14px;
@@ -1070,7 +1125,7 @@ try {
                 </div>
 
                 <div class="ffield">
-                  <label for="amount">Amount in USDG</label>
+                  <label for="amount" id="amountLabel">Amount in USDG</label>
                   <div class="amtwrap">
                     <span class="cur" aria-hidden="true">$</span>
                     <input class="finput" id="amount" type="number" min="1" step="1" placeholder="0" aria-label="Amount in USDG" title="Amount (USDG)">
@@ -1081,6 +1136,10 @@ try {
                     <button type="button" data-amt="200">$200</button>
                     <button type="button" data-amt="500">$500</button>
                   </div>
+                  <label class="coverfees" for="coverFees">
+                    <input type="checkbox" id="coverFees">
+                    <span><b>I cover the fee</b> &mdash; the recipient gets the full amount, the rail fee rides on top</span>
+                  </label>
                 </div>
 
                 <div class="fhelper">
@@ -1254,6 +1313,9 @@ let lastRoute = null;
  *  its provenance — the tape shows what the agent rejected and why. */
 let lastRoutes = [];
 let lastEvidence = null;
+/** Fee mode + debit of the last quote — the tape shows whether the sender
+ *  covered the rail fee (coverFees) and what actually left the wallet. */
+let lastQuoteMeta = null;
 /** Active corridor — the pay-with pill sets it (M-PESA KES → reverse,
  *  NGN bank → forward); quote/assess/create follow it. NGN_KES is phase 1,
  *  KES_NGN is the reverse corridor (spoke #5). */
@@ -1290,6 +1352,36 @@ const STATUS_TEXT = {
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/**
+ * The agent's run, printed as steps: why it took the step, and what the tool
+ * actually returned. `/v1/agent/plan` executes the same three tools the CLI
+ * agent uses, so this is a decision record — not decoration.
+ */
+function agentCard(plan) {
+  const el = document.createElement("div");
+  el.className = "agentcard";
+  const mode = plan.mode === "llm" ? "LLM" : "deterministic";
+  const steps = (plan.steps || []).map((s, i) => {
+    const st = s.status === "refused" ? "refused" : s.status === "skipped" ? "skipped" : "done";
+    return `<li class="a-step ${st}" style="animation-delay:${i * 90}ms">
+      <span class="a-n">${esc(s.n)}</span>
+      <div class="a-body">
+        <div class="a-top"><span class="a-tool">${esc(s.tool)}</span><span class="a-status ${st}">${esc(st)}</span></div>
+        <div class="a-thought">${esc(s.thought)}</div>
+        <div class="a-obs">${esc(s.observation)}</div>
+      </div>
+    </li>`;
+  }).join("");
+  el.innerHTML =
+    `<div class="a-head"><span class="a-title">AGENT PLAN</span>` +
+    `<span class="a-mode">${esc(mode)} &middot; ${(plan.steps || []).length} steps</span></div>` +
+    `<div class="a-goal">${esc(plan.goal)}</div>` +
+    `<ol class="a-steps">${steps}</ol>`;
+  stream.appendChild(el);
+  scrollDown();
+  return el;
 }
 /** Minimal **bold** + `code` rendering on already-escaped text. */
 function rich(s) {
@@ -1459,7 +1551,9 @@ function specFromInputs() {
   }
   if (!Number.isFinite(amountUsdg) || amountUsdg <= 0) return null;
   if (!recipient) return null;
-  return { amountUsdg, recipient, corridor: activeCorridor };
+  // coverFees: the amount the user typed is what the RECIPIENT gets; the
+  // agent/quote grosses the sender's debit up (fees on top).
+  return { amountUsdg, recipient, corridor: activeCorridor, coverFees: $("coverFees") && $("coverFees").checked };
 }
 /* ── send form: 10kobo-style tabs — the recipient format IS the exit ── */
 function tabForRecipient(r) {
@@ -1536,12 +1630,21 @@ function updateSendHelp() {
   const l = $("fHelpL"), r = $("fHelpR");
   if (!l || !r) return;
   const v = Number($("amount").value);
+  const cover = $("coverFees") && $("coverFees").checked;
+  const lab = $("amountLabel");
+  if (lab) lab.textContent = cover ? "Amount the recipient gets (USDG)" : "Amount in USDG";
+  const amountEl = $("amount");
+  if (amountEl) amountEl.setAttribute("aria-label", cover ? "Amount the recipient gets in USDG" : "Amount in USDG");
   if (!Number.isFinite(v) || v <= 0) {
-    l.textContent = "Type an amount to see what it costs";
-  } else if (v < 2) {
+    l.textContent = cover
+      ? "Recipient gets the full amount — the rail fee is added on top"
+      : "Type an amount to see what it costs";
+  } else if (cover) {
+    l.textContent = "Recipient gets $" + v + " — rail fee added on top (the quote shows your exact debit)";
+  } else if (v < 2 && $("coverFees")) {
     // The cheapest route carries a ~$0.95 fixed cost, so sub-$2 sends are
-    // refused at the quote. Say so before the 400, not after.
-    l.textContent = "$" + v + " is below the ~$1.01 break-even — the rail's ~$0.95 fixed cost dominates";
+    // refused at the quote. Point at the real fix instead of a dead end.
+    l.textContent = "$" + v + " is below the ~$1.01 break-even — tick \u201cI cover the fee\u201d to send it";
   } else if (ngnRate) {
     l.textContent = "You send \u2248 \u20a6" + Math.round(v * ngnRate).toLocaleString("en-US");
   } else {
@@ -1568,6 +1671,7 @@ async function runFlow(spec) {
   lastRoute = null;
   lastRoutes = [];
   lastEvidence = null;
+  lastQuoteMeta = null;
   lastReceiptHash = null;
   tapeActions.hidden = true;
   tapeActions.innerHTML = "";
@@ -1582,73 +1686,98 @@ async function runFlow(spec) {
   try {
     const payout = recipientTypeOf(spec.recipient);
 
-    // 1 ── quote: cheapest route, with gas evidence
-    // recipient rides along so the server prices airtime in the SIM's
-    // currency (air:+234 → NGN, air:+254 → KES)
-    const qp = `/v1/quote?corridor=${encodeURIComponent(spec.corridor || "NGN_KES")}&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}&recipient=${encodeURIComponent(spec.recipient)}`;
-    const q = await api(qp);
-    if (q.net) { tool("GET", qp, 0, q.ms, "network unreachable"); say("err", "API unreachable — is `npm run dev:api` running on :3000?"); return; }
-    if (q.status !== 200) {
-      tool("GET", qp, q.status, q.ms, q.body && q.body.error);
-      say("err", q.status === 400
-        ? `No route can cover this: \`${q.body.error}\``
-        : `Quote refused (${q.status})${q.body && q.body.failClosed ? " — fail-closed, chain evidence unreadable" : ""}.`);
+    // 1 ── agent plan: the same 3 tools the CLI agent runs, executed in
+    //        process and returned as a step trace. The browser used to show
+    //        only HTTP calls, which made the agent invisible.
+    // coverFees: `amount` is what the recipient gets; the rail fee is
+    // grossed up on top (small sends are possible).
+    const planUrl =
+      `/v1/agent/plan?corridor=${encodeURIComponent(spec.corridor || "NGN_KES")}` +
+      `&amount=${encodeURIComponent(spec.amountUsdg)}&payout=${payout}` +
+      `&recipient=${encodeURIComponent(spec.recipient)}` +
+      (spec.coverFees ? "&coverFees=1" : "");
+    const p = await api(planUrl);
+    if (p.net) {
+      tool("GET", planUrl, 0, p.ms, "network unreachable");
+      say("err", "API unreachable — is `npm run dev:api` running on :3000?");
       return;
     }
-    const route = (q.body.routes || [])[0];
-    tool("GET", qp, 200, q.ms, `cheapest of ${q.body.routes.length} route(s) · gas evidence: ${q.body.evidenceSource || "static"}`);
+    if (p.status !== 200) {
+      tool("GET", planUrl, p.status, p.ms, p.body && (p.body.error || p.body.hint));
+      say("err", p.status === 400
+        ? `That request can't run: **${p.body.error}**${p.body.hint ? " — " + p.body.hint : ""}.`
+        : `Agent plan refused (${p.status}).`);
+      return;
+    }
+    const plan = p.body;
+    tool("GET", planUrl, 200, p.ms,
+      `${plan.mode} agent · ${(plan.steps || []).length} tools · ${plan.ok ? "ready to sign" : "stopped"}`);
+    agentCard(plan);
+
+    if (!plan.ok) {
+      const why = (plan.refused && plan.refused.message) || "the agent stopped";
+      say("err",
+        `Agent stopped: **${why}** — nothing was charged.` +
+        (!spec.coverFees
+          ? " Tick **I cover the fee** to put the rail charge on top so a small send still pays the recipient."
+          : ""));
+      return;
+    }
+
+    const quote = plan.quote || {};
+    const route = (quote.routes || [])[0];
     if (!route) { say("err", "Router returned no routes."); return; }
+    // coverFees: the plan quoted what the recipient gets; the transfer must
+    // charge the grossed-up debit so the same payout survives re-quoting.
+    if (quote.coverFees) {
+      spec = { ...spec, amountUsdg: quote.amountInUsdg };
+      say("bot",
+        `Fee on top: the recipient gets **$${quote.requestedUsdg}**, ` +
+        `your debit is **${quote.amountInUsdg} USDG** (rail ${route.totalCostUsdg} USDG) — ` +
+        "the 0.05 USDG API toll is separate.");
+    }
     // currency of the exit leg: naira exit and NGN airtime pay out naira —
     // the currency follows the SIM on airtime
     const outCur = payout === "naira" || (payout === "airtime" && /^air:\+234/.test(spec.recipient)) ? "NGN" : "KES";
     quoteOutCur = outCur;
-    lastFx = (q.body && q.body.evidence && q.body.evidence.fx) || null;
-    renderRoute(route, q.body.routes, q.body.evidence);
-    const alts = (q.body.routes || []).filter((r) => r.id !== route.id);
+    lastFx = (quote.evidence && quote.evidence.fx) || null;
+    renderRoute(route, quote.routes, quote.evidence, {
+      coverFees: !!quote.coverFees,
+      debit: quote.amountInUsdg,
+      requested: quote.requestedUsdg,
+    });
+    const alts = (quote.routes || []).filter((r) => r.id !== route.id);
     const runner = alts.filter((r) => r.liquidityOk !== false)[0];
     say("bot",
-      `Agent picked **${route.label}** — cheapest of ${q.body.routes.length}: ` +
+      `Agent picked **${route.label}** — cheapest of ${quote.routes.length}: ` +
       `${route.totalCostUsdg} USDG, ~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.` +
       (runner
         ? ` Runner-up: ${runner.label} at +${(Number(runner.totalCostUsdg) - Number(route.totalCostUsdg)).toFixed(4)} USDG.`
         : ""));
 
-    // 2 ── free risk pre-check (know before you pay)
-    const ap = "/v1/assess";
-    const a = await post(ap, spec);
-    if (a.status !== 200) {
-      tool("POST", ap, a.status, a.ms, a.body && (a.body.error || a.body.reason));
-      if (a.status === 400 && a.body.error === "invalid_recipient") {
-        say("bot",
-          "That recipient doesn't look valid — **nothing was charged**. " +
-          "Hint: " + (a.body.hint || ""));
-      } else if (a.status === 503) {
-        say("err", `Safety check unavailable: **${a.body.reason}** — we never guess, so the transfer stays stopped.`);
-      } else {
-        say("err", `Assessment failed (${a.status}).`);
-      }
-      return;
-    }
-    const verdict = a.body.verdict;
-    tool("POST", ap, 200, a.ms, `${verdict} · score ${a.body.riskScore} · evidence: ${a.body.evidenceSource}`);
-    renderRisk(a.body);
+    // 2 ── risk verdict from the same plan run (assess_risk step)
+    const risk = plan.risk;
+    if (!risk) { say("err", "Agent plan returned no risk verdict — stopping, nothing was charged."); return; }
+    renderRisk(risk);
 
-    if (verdict === "BLOCK") {
+    if (risk.verdict === "BLOCK") {
       say("bot",
-        `**We can't send this one** — ${a.body.reasons.join("; ")}. ` +
+        `**We can't send this one** — ${risk.reasons.join("; ")}. ` +
         "Nothing was charged.");
       return;
     }
-    if (verdict === "REVIEW") {
+    if (risk.verdict === "REVIEW") {
       say("bot",
-        `**Needs your approval** — ${a.body.reasons.join("; ")}. ` +
+        `**Needs your approval** — ${risk.reasons.join("; ")}. ` +
         "Everything else is ready; the payout waits for your one signature.");
     } else {
-      say("bot", `**Safety check passed** — ${a.body.action}`);
+      say("bot", `**Safety check passed** — ${risk.action || "Proceed to execute"}`);
     }
 
     // 3 ── execute: x402 gate (402 → pay → retry)
-    await execute(spec, null, route);
+    const body = { ...spec };
+    delete body.coverFees; // the grossed debit is the amount now
+    await execute(body, null, route);
   } finally {
     setBusy(false);
   }
@@ -2076,10 +2205,11 @@ function doFundFlow() {
 }
 
 /* ── receipt tape ─────────────────────────────────────────── */
-function renderRoute(route, routes, evidence) {
+function renderRoute(route, routes, evidence, meta) {
   lastRoute = route;
   lastRoutes = routes || [route];
   lastEvidence = evidence || null;
+  lastQuoteMeta = meta || null;
   // route preview shows up on the tape as soon as it's known
   if (!current) {
     tapeHost.innerHTML = tapeSkeleton();
@@ -2091,6 +2221,7 @@ function renderRoute(route, routes, evidence) {
     preview: true,
     routes: lastRoutes,
     evidence: lastEvidence,
+    meta: lastQuoteMeta,
   });
 }
 
@@ -2105,6 +2236,7 @@ function renderRisk(risk) {
     preview: !current,
     routes: current ? undefined : lastRoutes,
     evidence: current ? undefined : lastEvidence,
+    meta: current ? undefined : lastQuoteMeta,
   });
 }
 
@@ -2169,7 +2301,7 @@ function railLabel(recipientType) {
         : "on-chain USDG";
 }
 
-function fillTapeSections({ route, risk, preview, routes, evidence }) {
+function fillTapeSections({ route, risk, preview, routes, evidence, meta }) {
   let body = document.getElementById("tapeBody");
   if (!body) { tapeHost.innerHTML = tapeSkeleton(); body = document.getElementById("tapeBody"); }
 
@@ -2188,9 +2320,14 @@ function fillTapeSections({ route, risk, preview, routes, evidence }) {
   if (route) {
     const gas = evidence && evidence.gas;
     const fx = evidence && evidence.fx;
+    const onTop = meta && meta.coverFees;
     parts.push(`<div class="t-sec"><div class="t-lab">how it gets there</div>
       <div class="t-grid">
         <span class="k">provider</span><span class="v">${esc(route.label)}</span>
+        ${onTop
+          ? `<span class="k">you send</span><span class="v">${esc(meta.debit)} USDG <span style="font-weight:400;color:var(--muted)">· rail fee on top</span></span>
+             <span class="k">recipient keeps</span><span class="v">${esc(meta.requested)} USDG worth</span>`
+          : ""}
         <span class="k">total cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
         <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} ${outCurrency(route, current)}</span>
         <span class="k">arrives in</span><span class="v">~${esc(route.etaSeconds)}s</span>
@@ -3900,6 +4037,8 @@ function boot() {
     updateFormState();
   };
   $("amount").oninput = updateFormState;
+  // sender-pays mode flips the amount's meaning + the break-even warning
+  if ($("coverFees")) $("coverFees").onchange = updateFormState;
   $("bankAcc").oninput = () => { syncRecipientFromBank(); updateExitPick(); updateFormState(); };
   $("bankCode").oninput = () => { syncRecipientFromBank(); updateExitPick(); updateFormState(); };
   document.querySelectorAll("#amtChips button").forEach((b) => {
