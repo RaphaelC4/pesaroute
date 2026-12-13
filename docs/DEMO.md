@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 486 green
+npm test                     # confirm 489 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:stack            # terminal 2 — API + UI on :3000 + every mock rail
                              # (NairaLine 3155, AirtimeLine 3156) so no payout
@@ -33,6 +33,13 @@ hosted checkout. It does need internet: the payment page is real.
 Optional pre-roll: the 8-slide deck lives at `http://localhost:3000/deck`
 (Ctrl+P → PDF if you want to hand judges a copy) — walk slides 1, 4 and 6
 before you start the live demo, then close it and run the beats below.
+
+> **Say the sandbox out loud, once, as a strength.** Every payout beat below is
+> a *real integration* in sandbox mode: real OAuth, real request, real async
+> callback, real state machine. The only thing missing is a licensed shortcode,
+> which is a contract, not code. One line — "real Daraja API, sandbox
+> credentials; production is a credential swap" — and never apologise for it.
+> The after-the-win mainnet run is `docs/MAINNET.md` (Arbitrum One, ~$1).
 
 ---
 
@@ -112,9 +119,11 @@ curl -s -X POST localhost:3000/api/daraja/callback \
 curl -s localhost:3000/v1/transfers/<transfer-id> | head -20   # PAID + M-PESA tx id
 ```
 
-> "Accepted by M-PESA isn't paid — we wait for the callback that says so.
-> No callback, no 'PAID'. The scorer's verdict, the payout state, the
-> receipt: nothing gets marked done on a guess."
+> "This is Safaricom's real Daraja API — real OAuth, a real B2C payment
+> request, a real ResultURL callback — in sandbox because production needs a
+> licensed shortcode. Accepted by M-PESA isn't paid: we wait for the callback
+> that says so. No callback, no 'PAID'. The scorer's verdict, the payout
+> state, the receipt: nothing gets marked done on a guess."
 
 ## Beat 3c — the console (15s)
 
@@ -213,6 +222,35 @@ our poll is the authority. Test mode, so the transfer settles instantly.
 > checkout, we poll for the exact credit, and only then does the transfer
 > move. No callback URL, no trust: the amount has to match."
 
+## Beat 3f — the off-ramp: cash out to your own account (15s)
+
+The question every judge asks: "cool, but how does the money reach *me*?" The
+app already answers it — the **wallet exit pays a wallet you own**, and the fiat
+leg is wherever you already cash out.
+
+- **Send** → tab **Crypto wallet** → recipient = **a wallet you own** (a second
+  account, or the same one), amount **1** → pay 0.05 USDG → **fund escrow ·
+  $1.00 USDG** → approve → createQuote → tape **PAID**. The principal is now in
+  a wallet you control, not ours.
+- Cash out where you already hold crypto. On mainnet (`docs/MAINNET.md`) that
+  wallet is your exchange's Arbitrum One deposit address: sell the USDG there
+  and withdraw to your bank. No CAC, no business onboarding, no provider
+  signup — the app's job ends at *your* wallet.
+
+> "That is the last mile, and it is already built: the escrow pays a wallet the
+> user controls. The fiat step belongs to whatever app they already cash out
+> with — an exchange, Seedless, any wallet that pays a Nigerian bank. When a
+> licensed payout API signs, it drops in behind the same route: the provider is
+> an adapter, not an architecture."
+
+**Do not** claim a consumer app is integrated — it isn't, and a judge will ask.
+The honest, strong sentence is: *"the demo proves the money movement; the fiat
+leg is a credential swap."*
+
+Operator note: this beat needs `ESCROW_ADDRESS`, `SETTLE_RPC` and
+`SETTLE_PRIVATE_KEY` (docs/TESTNET.md § Wallet exit). On testnet it costs
+nothing; the real-money version is `docs/MAINNET.md`.
+
 ## Beat 4 — Break it (20s)
 
 ```bash
@@ -259,8 +297,9 @@ curl -s localhost:3000/v1/transfers/<wallet-transfer-id> | head -20
 Back to camera:
 
 > "Naira in, shilling out, forty seconds, settled in USDG on Robinhood Chain
-> and Arbitrum. Autonomous decisioning, human authorisation. Judges: start at
-> the README."
+> and Arbitrum. Four exits, two corridors, one pipeline — and every rail is an
+> adapter, so going live is a credential swap, not a rewrite. Autonomous
+> decisioning, human authorisation. Judges: start at the README."
 
 ---
 
@@ -274,5 +313,9 @@ Back to camera:
 ## Don'ts
 
 - Don't edit out the 402 — the payment flow *is* the demo
-- Don't claim M-PESA sandbox is live (it isn't yet — say "sandbox next")
+- Don't call the sandbox "live" — say "real API, sandbox credentials" and move
+  on. Don't apologise either: every rail here is an integration a licensed
+  operator turns on with a credential swap.
+- Don't claim a consumer cash-out app is integrated — show the wallet exit and
+  say the fiat leg is a credential swap
 - Don't show real keys, ever
