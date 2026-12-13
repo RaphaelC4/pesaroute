@@ -789,11 +789,61 @@
     .chip.usdg{display:none}
   }
   @media (max-width:640px){
-    .shell{grid-template-rows:52px auto auto}
+    /* header row is brand + wallet/theme only; the nav moves to the bottom */
+    .shell{
+      grid-template-columns:auto 1fr auto;
+      grid-template-areas:"brand brand foot" "top top top" "pages pages pages";
+      grid-template-rows:52px auto auto;
+      padding-bottom:calc(64px + env(safe-area-inset-bottom));
+    }
     .topbar{top:52px;gap:8px;padding:0 10px}
     .corridorChip,.health span{font-size:11.5px}
-    .nav button{padding:8px 9px;font-size:13px;gap:0}
-    .nav button span{display:none}
+
+    /* context strip: corridor left, api health right, and it scrolls away
+       instead of pinning 54px of dead space under the header */
+    .topbar{
+      position:static;height:38px;justify-content:space-between;
+      gap:10px;padding:0 14px;border-top:none;
+    }
+    .topbar .grow{display:none}
+
+    /* wallet cluster: address · copy · connect · theme on one 32px baseline.
+       The avatar is decoration with no action, so it goes on phones. */
+    .sb-foot{align-items:center;gap:6px;padding-right:12px}
+    .walletrow,.userrow{display:contents}
+    .userrow .avatar{display:none}
+    .walletrow .wv{
+      flex:0 0 auto;text-align:left;min-width:0;max-width:112px;
+      display:flex;align-items:center;height:32px;padding:0 9px;
+      font-size:11px;border:1px solid var(--line2);border-radius:9px;background:var(--panel);
+    }
+    .walletrow .wv.idle{display:none}
+    .walletrow button:not(.iconbtn){height:32px;padding:0 12px;font-size:12px;border-radius:9px}
+    .walletrow button.iconbtn{border:none;background:none;padding:0;color:var(--muted)}
+    .iconbtn{width:32px;height:32px;padding:0}
+    .iconbtn svg{width:16px;height:16px}
+
+    /* nav → bottom tab bar: icon over a real label, thumb-sized targets */
+    .nav{
+      position:fixed;left:0;right:0;bottom:0;top:auto;z-index:40;
+      flex-direction:row;align-items:stretch;justify-content:space-between;gap:0;
+      padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+      border-top:1px solid var(--line);overflow:visible;
+      background:var(--topbar-bg);backdrop-filter:blur(10px);
+    }
+    .nav button{
+      position:relative;flex:1 1 0;flex-direction:column;justify-content:center;
+      gap:4px;padding:6px 2px;border-radius:10px;text-align:center;
+      font-size:10.5px;font-weight:600;letter-spacing:.01em;
+    }
+    .nav button span{display:block}
+    .nav button svg{width:20px;height:20px}
+    .nav button.on{background:none;color:var(--ink);font-weight:700}
+    .nav button.on svg{stroke:var(--amber)}
+    .nav button.on::before{
+      content:"";position:absolute;top:0;left:24%;right:24%;height:2px;
+      border-radius:2px;background:var(--amber);
+    }
     .pagein{padding:24px 16px 44px}
     .pagein h1{font-size:26px}
     .tiles{grid-template-columns:1fr}
