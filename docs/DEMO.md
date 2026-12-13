@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 428 green
+npm test                     # confirm 450 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
@@ -110,7 +110,7 @@ on **Home**: greeting, four tiles, today's rate, recent activity. Click
 
 - three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
 - the x402 card asks for 0.05 USDG → **pay 0.05 USDG · from wallet** → `202`
-- the tape (beside the chat) prints: verdict REVIEW (45/100), route, payout timeline
+- the tape (beside the form) prints: verdict REVIEW (45/100), route, payout timeline
 - click **✓ human approve (level-B)** → **submit M-PESA payout** → the real
   Daraja ResultURL callback flips the tape to **PAID**, M-PESA tx id shows
   (**simulate ResultURL callback → PAID** sits there for the moment before

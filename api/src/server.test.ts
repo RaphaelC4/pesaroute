@@ -306,13 +306,16 @@ describe("api", () => {
     assert.equal(r.status, 404);
   });
 
-  it("GET / serves the product UI (one page: chat + receipt)", async () => {
+  it("GET / serves the product UI (one page: form + receipt tape)", async () => {
     const r = await fetch(`${base}/`);
     assert.equal(r.status, 200);
     assert.match(r.headers.get("content-type") ?? "", /text\/html/);
     const html = await r.text();
     assert.match(html, /PesaRoute/);
-    assert.match(html, /chat/i, "UI must have the chat pane");
+    assert.match(html, /page-send/, "UI must have the send form");
+    assert.match(html, /receiptPane/, "UI must have the receipt tape");
+    assert.match(html, /Nothing is sent until you check the details and approve\./,
+      "UI must carry the approval footer");
   });
 
   it("GET /deck serves the 8-slide pitch deck", async () => {

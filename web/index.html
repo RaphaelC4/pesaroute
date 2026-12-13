@@ -349,14 +349,33 @@
     padding:10px 15px;color:var(--muted);
   }
 
-  /* ── send page: chat | receipt tape ────────────────────── */
+  /* ── send page: form (left) | live output (right) ──────── */
   .sendgrid{
     flex:1;min-height:0;display:grid;
-    grid-template-columns:minmax(0,1.3fr) minmax(330px,.85fr);
+    grid-template-columns:minmax(0,1.12fr) minmax(350px,.92fr);
   }
+  .formcol{
+    min-height:0;overflow-y:auto;padding:30px 30px 44px;
+    border-right:1px solid var(--line);
+  }
+  .formcol::-webkit-scrollbar{width:11px}
+  .formcol::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
+  .formcol::-webkit-scrollbar-track{background:transparent}
+  .forminner{max-width:610px}
+  .send-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .send-head h1{
+    font-family:var(--sans);font-size:32px;line-height:1.16;letter-spacing:-.022em;
+    font-weight:700;color:var(--ink);margin-top:9px;
+  }
+  .avail{
+    font-family:var(--mono);font-size:12.5px;color:var(--muted);
+    border:1px solid var(--line);border-radius:999px;background:var(--panel);
+    padding:6px 13px;white-space:nowrap;
+  }
+  .outcol{display:flex;flex-direction:column;min-height:0;min-width:0}
   #sendTapeSlot{
-    min-height:0;overflow-y:auto;padding:24px 22px 32px;
-    background:var(--grad-receipt);
+    flex:1 1 46%;min-height:150px;overflow-y:auto;padding:20px 20px 28px;
+    background:var(--grad-receipt);border-top:1px solid var(--line);
   }
   #sendTapeSlot::-webkit-scrollbar{width:11px}
   #sendTapeSlot::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
@@ -390,15 +409,14 @@
     line-height:1.7;
   }
   .act-empty span{display:block;font-size:11.5px;color:var(--dim);letter-spacing:.01em;margin-top:5px}
-  /* ── chat pane ───────────────────────────────────────── */
-  .chat{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
-  .stream{
-    flex:1;overflow-y:auto;padding:26px 26px 12px;
+  /* ── live output column: HTTP tool cards over the tape ─── */
+  .outcol .stream{
+    flex:1 1 54%;min-height:130px;overflow-y:auto;padding:24px 22px 12px;
     display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth;
   }
-  .stream::-webkit-scrollbar{width:10px}
-  .stream::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
-  .stream::-webkit-scrollbar-track{background:transparent}
+  .outcol .stream::-webkit-scrollbar{width:10px}
+  .outcol .stream::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
+  .outcol .stream::-webkit-scrollbar-track{background:transparent}
 
   .msg{max-width:78%;animation:rise .28s cubic-bezier(.2,.7,.3,1) both}
   @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
@@ -506,11 +524,75 @@
   .fund-row.flash .pw-opts{animation:flashrow 1.1s ease-out}
   @keyframes flashrow{0%,60%{box-shadow:0 0 0 4px var(--ring)}100%{box-shadow:none}}
 
-  /* composer */
-  .composer{
-    border-top:1px solid var(--line);background:var(--composer-bg);
-    padding:13px 20px 17px;backdrop-filter:blur(6px);
+  /* ── form card — labelled fields, quick amounts, helper row ── */
+  .sendtabs{margin-top:20px;width:100%;flex-wrap:wrap}
+  .sendtabs button{font-size:13px;padding:8px 14px;white-space:nowrap;flex:1 1 auto}
+  .fcard{
+    margin-top:16px;border:1px solid var(--line);border-radius:16px;
+    background:var(--panel);padding:20px 20px 22px;box-shadow:var(--shadow-card);
   }
+  .fintro{
+    font-family:var(--sans);font-size:13.5px;line-height:1.6;color:var(--muted);
+    margin-bottom:16px;
+  }
+  .ffield{margin-bottom:14px}
+  .ffield[hidden]{display:none}
+  .ffield > label{
+    display:block;font-family:var(--sans);font-size:12.5px;font-weight:600;
+    letter-spacing:.02em;color:var(--ink);margin-bottom:7px;
+  }
+  .finput{
+    width:100%;font-family:var(--mono);font-size:14px;background:var(--panel2);
+    border:1px solid var(--line2);color:var(--ink);padding:11px 13px;
+    border-radius:9px;outline:none;transition:.15s;
+  }
+  .finput:focus{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
+  .finput::placeholder{color:var(--dim)}
+  .frow{display:flex;gap:10px;align-items:flex-start}
+  .frow .ffield{flex:1;min-width:0;margin-bottom:0}
+  .fhint{
+    font-family:var(--sans);font-size:11.5px;color:var(--dim);
+    margin-top:7px;line-height:1.55;
+  }
+  /* amount with an inline currency prefix */
+  .amtwrap{
+    display:flex;align-items:center;background:var(--panel2);
+    border:1px solid var(--line2);border-radius:9px;transition:.15s;overflow:hidden;
+  }
+  .amtwrap:focus-within{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
+  .amtwrap .cur{
+    font-family:var(--mono);font-size:14px;font-weight:700;color:var(--muted);
+    padding:0 3px 0 13px;user-select:none;
+  }
+  .amtwrap .finput{border:none;background:none;box-shadow:none;padding:11px 13px 11px 7px}
+  .amtwrap .finput:focus{box-shadow:none}
+  .amtchips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+  .amtchips button{
+    font-family:var(--mono);font-size:12.5px;padding:6px 13px;border-radius:999px;
+    border:1px solid var(--line);color:var(--muted);background:var(--panel);
+  }
+  .amtchips button:hover{color:var(--amber);border-color:var(--amber);transform:none}
+  /* split helper row: what it costs on the left, the live rate on the right */
+  .fhelper{
+    display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+    font-family:var(--sans);font-size:12.5px;color:var(--muted);
+    border-top:1px dashed var(--line);margin-top:16px;padding-top:12px;
+  }
+  .fhelper .r{font-family:var(--mono);color:var(--ink-soft);text-align:right}
+  .exitline{font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:8px}
+  .exitline b{color:var(--amber)}
+  .fcard .fund-row{margin-top:15px}
+  .ffoot{
+    font-family:var(--sans);font-size:12.5px;color:var(--muted);
+    text-align:center;margin-top:15px;letter-spacing:.01em;
+  }
+  button.full{width:100%;padding:12px 18px;border-radius:11px;font-size:14.5px}
+  .sendchips{margin-top:26px}
+
+  /* ── deposit page: Add money ───────────────────────────── */
+  .depwrap{max-width:640px}
+  .deptabs{margin-top:22px;width:100%;flex-wrap:wrap}
+  .deptabs button{font-size:13px;padding:8px 14px;white-space:nowrap;flex:1 1 auto}
   /* example chips — grouped into labelled rows so eleven buttons don't
      read as one undifferentiated wall */
   .chips{display:flex;flex-direction:column;gap:7px;margin-bottom:11px}
@@ -526,20 +608,6 @@
     color:var(--muted);background:var(--panel);
   }
   .chips button:hover{color:var(--amber);border-color:var(--amber);transform:none}
-  .inputs{display:flex;gap:9px}
-  .inputs input{
-    font-family:var(--mono);font-size:13.5px;background:var(--panel);
-    border:1px solid var(--line2);color:var(--ink);padding:11px 13px;
-    border-radius:9px;outline:none;transition:.15s;
-  }
-  .inputs input:focus{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
-  #amount{width:100px;flex:none}
-  #recipient{flex:1;min-width:0}
-  .inputs button{padding:11px 18px}
-  .composer-note{
-    font-family:var(--sans);font-size:12.5px;color:var(--muted);margin-top:10px;
-    letter-spacing:.01em;text-align:center;
-  }
 
   /* ── receipt tape — one node, home to the Send and Receipt pages ── */
   .tape-col{min-width:0}
@@ -695,9 +763,9 @@
     .pagein{padding:28px 20px 48px}
     .pagein h1{font-size:28px}
     .sendgrid{display:flex;flex-direction:column;min-height:0}
-    .chat{border-right:none;border-bottom:1px solid var(--line)}
-    .stream{max-height:58vh}
-    #sendTapeSlot{overflow:visible;padding:20px 18px 30px}
+    .formcol{border-right:none;border-bottom:1px solid var(--line);overflow:visible;padding:24px 20px 32px}
+    .outcol .stream{flex:none;max-height:58vh}
+    #sendTapeSlot{flex:none;overflow:visible;padding:20px 18px 30px}
     .chip.usdg{display:none}
   }
   @media (max-width:640px){
@@ -715,13 +783,13 @@
     .seg{width:100%}
     .seg button{flex:1;padding:9px 6px}
     .search{min-width:100%}
-    .inputs{flex-wrap:wrap}
-    #amount{width:100%;flex:auto}
-    .inputs button{width:100%}
-    .stream{padding:18px 14px 12px}
+    .formcol{padding:20px 15px 28px}
+    .fcard{padding:16px 15px 18px}
+    .sendtabs button,.deptabs button{padding:8px 10px;font-size:12.5px}
+    .frow{flex-direction:column;gap:12px}
+    .outcol .stream{padding:18px 14px 12px}
     #sendTapeSlot{padding:18px 14px 28px}
     #receiptSlot{padding:24px 14px 48px}
-    .composer{padding:12px 14px 16px}
     .panel{padding:17px 16px 19px}
     .tile{padding:14px 15px 13px}
   }
@@ -776,6 +844,9 @@ try {
       </button>
       <button type="button" data-page="send" title="Send">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4 3 11.2l7.2 2.6L12.8 21z"/><path d="M10.2 13.8 21 4"/></svg><span>Send</span>
+      </button>
+      <button type="button" data-page="deposit" title="Deposit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></svg><span>Deposit</span>
       </button>
       <button type="button" data-page="activity" title="Activity">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.6-6.5L13.6 18 16 12h5"/></svg><span>Activity</span>
@@ -880,26 +951,86 @@ try {
       <!-- ══ Send ══ -->
       <section class="page" id="page-send" aria-label="Send">
         <div class="sendgrid" id="sendGrid">
-          <section class="chat">
-            <div class="stream" id="stream"></div>
-            <div class="composer">
-              <div class="chips" id="chips"></div>
-              <div class="fund-row" id="fundRow">
-                <span class="pw-lab">pay with</span>
-                <div class="pw-opts" id="fundOpts">
-                  <button type="button" data-fund="USDG" class="on">USDG &middot; x402</button>
-                  <button type="button" data-fund="NGN">&#8358; NGN bank</button>
-                  <button type="button" data-fund="KES">M-PESA STK &middot; KES</button>
+          <section class="formcol">
+            <div class="forminner">
+              <div class="send-head">
+                <div>
+                  <div class="eyebrow">NEW TRANSFER</div>
+                  <h1>Send</h1>
                 </div>
+                <div class="avail" id="sendAvail">Available: &mdash;</div>
               </div>
-              <form class="inputs" id="composer" autocomplete="off">
-                <input id="amount" type="number" min="1" step="1" value="200" aria-label="Amount in USDG" title="Amount (USDG)">
-                <input id="recipient" type="text" placeholder="phone number &mdash; e.g. +254708374149" aria-label="Recipient">
-                <button type="submit" id="sendBtn">SEND &rarr;</button>
+
+              <div class="seg sendtabs" id="sendTabs" role="group" aria-label="Send method">
+                <button type="button" data-tab="phone" class="on">Phone &middot; M-PESA</button>
+                <button type="button" data-tab="bank">Bank account</button>
+                <button type="button" data-tab="wallet">Crypto wallet</button>
+                <button type="button" data-tab="airtime">Airtime &amp; data</button>
+              </div>
+
+              <form class="fcard" id="sendForm" autocomplete="off">
+                <p class="fintro" id="fIntro">A Kenyan number, M-PESA cash out &mdash; the fastest exit on this corridor.</p>
+
+                <div class="ffield" id="fldRecipient">
+                  <label for="recipient" id="fLab">Recipient's phone number</label>
+                  <input class="finput" id="recipient" type="text" placeholder="+254708374149 &mdash; or 0712 345 678" aria-label="Recipient phone number">
+                  <div class="exitline" id="exitLine" hidden>recipient gets <b id="exitPick">M-PESA in Kenya</b></div>
+                </div>
+
+                <div class="ffield" id="fldBank" hidden>
+                  <div class="frow">
+                    <div class="ffield">
+                      <label for="bankAcc">Account number</label>
+                      <input class="finput" id="bankAcc" type="text" inputmode="numeric" maxlength="10" placeholder="0123456789" aria-label="Recipient account number">
+                    </div>
+                    <div class="ffield" style="max-width:150px">
+                      <label for="bankCode">Bank code</label>
+                      <input class="finput" id="bankCode" type="text" inputmode="numeric" maxlength="3" placeholder="033" aria-label="CBN bank code">
+                    </div>
+                  </div>
+                  <div class="fhint">3-digit CBN bank code &mdash; 033 = Zenith, 044 = GTBank. The recipient gets naira in that account.</div>
+                </div>
+
+                <div class="ffield">
+                  <label for="amount">Amount in USDG</label>
+                  <div class="amtwrap">
+                    <span class="cur" aria-hidden="true">$</span>
+                    <input class="finput" id="amount" type="number" min="1" step="1" placeholder="0" aria-label="Amount in USDG" title="Amount (USDG)">
+                  </div>
+                  <div class="amtchips" id="amtChips" aria-label="Quick amounts">
+                    <button type="button" data-amt="50">$50</button>
+                    <button type="button" data-amt="100">$100</button>
+                    <button type="button" data-amt="200">$200</button>
+                    <button type="button" data-amt="500">$500</button>
+                  </div>
+                </div>
+
+                <div class="fhelper">
+                  <span id="fHelpL">Type an amount to see what it costs</span>
+                  <span class="r" id="fHelpR">&mdash;</span>
+                </div>
+
+                <div class="fund-row" id="fundRow">
+                  <span class="pw-lab">pay with</span>
+                  <div class="pw-opts" id="fundOpts">
+                    <button type="button" data-fund="USDG" class="on">USDG &middot; x402</button>
+                    <button type="button" data-fund="NGN">&#8358; NGN bank</button>
+                    <button type="button" data-fund="KES">M-PESA STK &middot; KES</button>
+                  </div>
+                </div>
+
+                <button type="submit" id="sendBtn" class="primary full" disabled>Continue</button>
               </form>
-              <div class="composer-note"><span id="exitLine" hidden>recipient gets <b id="exitPick">M-PESA in Kenya</b> &middot; </span>you approve once before anything moves</div>
+
+              <div class="ffoot">Nothing is sent until you check the details and approve.</div>
+
+              <div class="sendchips">
+                <div class="chips" id="chips"></div>
+              </div>
             </div>
           </section>
+          <section class="outcol">
+            <div class="stream" id="stream"></div>
           <div id="sendTapeSlot">
             <!-- the tape is one node: it lives here while you send, and
                  moves to the Receipt page when a receipt is opened -->
@@ -914,6 +1045,48 @@ try {
               <div class="tape-actions" id="tapeActions" hidden></div>
               <div id="verifyOut"></div>
             </div>
+          </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ══ Deposit (Add money) ══ -->
+      <section class="page" id="page-deposit" aria-label="Deposit">
+        <div class="pagein">
+          <div class="depwrap">
+            <div class="eyebrow">FUND YOUR NEXT SEND</div>
+            <h1>Add money</h1>
+            <p class="lede">Pick how you'll pay and how much &mdash; we carry it straight into your
+              next transfer. Nothing is collected before that transfer exists.</p>
+
+            <div class="seg deptabs" id="depTabs" role="group" aria-label="Funding method">
+              <button type="button" data-dep="NGN" class="on">Bank transfer</button>
+              <button type="button" data-dep="USDG">USDG wallet</button>
+              <button type="button" data-dep="KES">M-PESA STK</button>
+            </div>
+
+            <form class="fcard" id="depForm" autocomplete="off">
+              <p class="fintro" id="depIntro">Paystack's hosted checkout &mdash; you get a one-time
+                naira account, and we poll for the exact credit before the transfer moves.</p>
+
+              <div class="ffield">
+                <label for="depAmount" id="depLab">Amount in naira</label>
+                <div class="amtwrap">
+                  <span class="cur" id="depCur" aria-hidden="true">&#8358;</span>
+                  <input class="finput" id="depAmount" type="number" min="1" step="1" placeholder="50000" aria-label="Amount to add">
+                </div>
+                <div class="amtchips" id="depChips" aria-label="Quick amounts"></div>
+              </div>
+
+              <div class="fhelper">
+                <span id="depHelpL">Type an amount to see what it costs</span>
+                <span class="r" id="depHelpR">&mdash;</span>
+              </div>
+
+              <button type="submit" id="depGo" class="primary full" disabled>Continue to send</button>
+            </form>
+
+            <div class="ffoot">Accepted is not funded &mdash; money moves only when the credit is confirmed.</div>
           </div>
         </div>
       </section>
@@ -1212,15 +1385,104 @@ function specFromInputs() {
   if (!recipient) return null;
   return { amountUsdg, recipient, corridor: activeCorridor };
 }
+/* ── send form: 10kobo-style tabs — the recipient format IS the exit ── */
+function tabForRecipient(r) {
+  const t = recipientTypeOf(r);
+  return t === "naira" ? "bank" : t === "wallet" ? "wallet" : t === "airtime" ? "airtime" : "phone";
+}
+const SEND_TABS = {
+  phone: {
+    lab: "Recipient's phone number",
+    ph: "+254708374149 \u2014 or 0712 345 678",
+    aria: "Recipient phone number",
+    intro: "A Kenyan number, M-PESA cash out \u2014 the fastest exit on this corridor.",
+  },
+  bank: {
+    intro: "Naira to their bank account \u2014 account number plus the 3-digit CBN bank code.",
+  },
+  wallet: {
+    lab: "Recipient's wallet address",
+    ph: "0x\u2026 40 hex characters",
+    aria: "Recipient wallet address",
+    intro: "USDG lands in their wallet on Robinhood Chain or Arbitrum \u2014 no bank, no SIM.",
+  },
+  airtime: {
+    lab: "Recipient's phone number",
+    ph: "air:+254712345678 \u2014 or air:+2348031234567",
+    aria: "Recipient airtime number",
+    intro: "Prepaid top-up: air:+254\u2026 credits a Kenyan SIM in KES, air:+234\u2026 sends airtime home in NGN.",
+  },
+};
+let sendTab = "phone";
+
+function setTab(t) {
+  if (!SEND_TABS[t]) t = "phone";
+  sendTab = t;
+  document.querySelectorAll("#sendTabs button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.tab === t));
+  const d = SEND_TABS[t];
+  const isBank = t === "bank";
+  $("fldRecipient").hidden = isBank;
+  $("fldBank").hidden = !isBank;
+  if (isBank) {
+    syncBankFromRecipient();
+  } else {
+    $("fLab").textContent = d.lab;
+    $("recipient").placeholder = d.ph;
+    $("recipient").setAttribute("aria-label", d.aria);
+  }
+  $("fIntro").textContent = d.intro;
+}
+
+/** The bank tab composes the engine's `ng:NUBAN:CODE` from two fields. */
+function syncBankFromRecipient() {
+  const m = $("recipient").value.trim().match(/^ng:(\d{10}):(\d{3})$/);
+  $("bankAcc").value = m ? m[1] : "";
+  $("bankCode").value = m ? m[2] : "";
+}
+function syncRecipientFromBank() {
+  const a = ($("bankAcc").value.match(/\d/g) || []).join("").slice(0, 10);
+  const c = ($("bankCode").value.match(/\d/g) || []).join("").slice(0, 3);
+  $("recipient").value = a.length === 10 && c.length === 3 ? `ng:${a}:${c}` : "";
+}
+
+/** Continue stays disabled until there is a real amount AND a real recipient. */
+function updateFormState() {
+  const btn = $("sendBtn");
+  if (btn) btn.disabled = busy || !specFromInputs();
+  updateSendHelp();
+}
+
+/** Left: what this send costs in naira. Right: the live quote rate. */
+function updateSendHelp() {
+  const l = $("fHelpL"), r = $("fHelpR");
+  if (!l || !r) return;
+  const v = Number($("amount").value);
+  if (!Number.isFinite(v) || v <= 0) {
+    l.textContent = "Type an amount to see what it costs";
+  } else if (ngnRate) {
+    l.textContent = "You send \u2248 \u20a6" + Math.round(v * ngnRate).toLocaleString("en-US");
+  } else {
+    l.textContent = "rate loading\u2026";
+  }
+  r.textContent = ngnRate
+    ? "\u20a6" + ngnRate.toLocaleString("en-US") + " per $1"
+    : "rate loading\u2026";
+}
+
 function fillInputs(spec) {
   $("amount").value = spec.amountUsdg;
   $("recipient").value = spec.recipient;
+  const t = tabForRecipient(spec.recipient);
+  if (t !== sendTab) setTab(t);
+  if (t === "bank") syncBankFromRecipient();
   updateExitPick();
+  updateFormState();
 }
 function setBusy(b) {
   busy = b;
-  $("sendBtn").disabled = b;
-  document.querySelectorAll(".chips button").forEach((x) => (x.disabled = b));
+  updateFormState();
+  document.querySelectorAll(".chips button, .amtchips button").forEach((x) => (x.disabled = b));
 }
 
 /* ── pipeline ─────────────────────────────────────────────── */
@@ -2246,9 +2508,13 @@ async function doVerify() {
  *  the money being collected. */
 async function loadRate() {
   const rev = activeCorridor === "KES_NGN";
-  const r = await api(`/v1/quote?corridor=${activeCorridor}&amount=1`);
+  // amount=200, not 1: sub-break-even quotes are refused with a 400 by
+  // design (the cheapest route costs more than $1), and this call only
+  // needs the FX evidence — 200 is the canonical amount both corridors price.
+  const r = await api(`/v1/quote?corridor=${activeCorridor}&amount=200`);
   const fx = r.status === 200 && r.body && r.body.evidence && r.body.evidence.fx;
   if (fx && fx.usdgToNgn) ngnRate = Number(fx.usdgToNgn);
+  if (fx && fx.usdgToKes) kesRate = Number(fx.usdgToKes);
   const src = fx
     ? `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`
     : "";
@@ -2283,6 +2549,9 @@ async function loadRate() {
     $("rateSrc").textContent = "";
   }
   void readBalance(); // the naira line under the balance follows the rate
+  paintAvail(); // the Send header + both helper rows quote from THIS rate
+  updateSendHelp();
+  updateDep();
 }
 
 function shortRecip(v) {
@@ -2564,7 +2833,7 @@ function saveReceiptImage() {
 }
 
 /* ═══ shell: pages, theme, greeting ═══════════════════════════ */
-const PAGES = ["home", "send", "activity", "receipt"];
+const PAGES = ["home", "send", "deposit", "activity", "receipt"];
 
 /** Sidebar navigation. The receipt tape is ONE node: it rides along to
  *  the Receipt page (full width) and back to the Send page (beside the
@@ -2577,7 +2846,10 @@ function go(page) {
     const on = p === page;
     const was = el.classList.contains("on");
     el.classList.toggle("on", on);
-    if (on && !was) el.scrollTop = 0;
+    // reset BOTH scrollers: the page element scrolls on desktop, but at
+    // <=980 the body is the scroll container — a stale position would
+    // land the new page mid-view, under the sticky header
+    if (on && !was) { el.scrollTop = 0; window.scrollTo(0, 0); }
   });
   document.querySelectorAll(".nav button").forEach((b) => {
     const on = b.dataset.page === page;
@@ -2642,6 +2914,22 @@ const DEFAULT_CHAIN = "0x66eee";
 let walletAddr = null;
 /** USDG → NGN from the last quote — the naira line under the balance. */
 let ngnRate = null;
+/** USDG → KES from the last quote — reverse corridor + STK funding. */
+let kesRate = null;
+/** Real USDG balance read off-chain, null until a wallet reads it. */
+let walletBalUsd = null;
+
+/** Send page header: what the connected wallet can spend, naira alongside. */
+function paintAvail() {
+  const el = $("sendAvail");
+  if (!el) return;
+  if (!walletAddr) { el.textContent = "Available: connect a wallet"; return; }
+  if (walletBalUsd == null) { el.textContent = "Available: — · —"; return; }
+  const usd = "$" + walletBalUsd.toLocaleString("en-US",
+    { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ngn = ngnRate ? " · ₦" + Math.round(walletBalUsd * ngnRate).toLocaleString("en-US") : "";
+  el.textContent = "Available: " + usd + ngn;
+}
 
 function shortAddr(a) { return a.slice(0, 6) + "…" + a.slice(-4); }
 
@@ -2657,6 +2945,7 @@ function paintWallet() {
     if (cp) cp.hidden = true;
     if (usd) usd.textContent = "—";
     if (ngn) ngn.textContent = "connect a wallet to see it in naira";
+    paintAvail();
     return;
   }
   v.textContent = shortAddr(walletAddr);
@@ -2664,6 +2953,7 @@ function paintWallet() {
   v.title = walletAddr + " — click the icon to copy";
   if (btn) btn.hidden = true;
   if (cp) cp.hidden = false;
+  paintAvail();
 }
 
 function rpc(method, params) {
@@ -2700,17 +2990,20 @@ async function readBalance() {
   const c = CHAINS[chainId];
   if (!c) {
     usd.textContent = "—";
+    walletBalUsd = null;
     if (ngn) {
       ngn.innerHTML = 'on the wrong network — <button type="button" class="linkbtn" id="netSwitch">switch network</button>';
       const b = $("netSwitch");
       if (b) b.onclick = () => void switchChain(DEFAULT_CHAIN);
     }
+    paintAvail();
     return;
   }
   try {
     const data = "0x70a08231" + walletAddr.slice(2).toLowerCase().padStart(64, "0");
     const res = await rpc("eth_call", [{ to: c.token, data }, "latest"]);
     const bal = Number(BigInt(res || "0x0")) / Math.pow(10, c.decimals);
+    walletBalUsd = bal;
     usd.textContent = "$" + bal.toLocaleString("en-US",
       { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (ngn) {
@@ -2718,9 +3011,12 @@ async function readBalance() {
         ? "In naira: ₦" + Math.round(bal * ngnRate).toLocaleString("en-US")
         : "In naira: rate loading…";
     }
+    paintAvail();
   } catch {
     usd.textContent = "—";
+    walletBalUsd = null;
     if (ngn) ngn.textContent = "balance unreadable on this network";
+    paintAvail();
   }
 }
 
@@ -2903,6 +3199,84 @@ function copyWallet() {
   }).catch(() => { /* clipboard blocked */ });
 }
 
+/* ── deposit page: Add money → stages the next send ─────── */
+const DEP = {
+  NGN: {
+    cur: "\u20a6", lab: "Amount in naira", ph: "50000",
+    intro: "Paystack's hosted checkout \u2014 you get a one-time naira account, and we poll for the exact credit before the transfer moves.",
+    chips: [[50000, "\u20a650,000"], [100000, "\u20a6100,000"], [200000, "\u20a6200,000"], [500000, "\u20a6500,000"]],
+    fund: "NGN",
+  },
+  USDG: {
+    cur: "$", lab: "Amount in USDG", ph: "200",
+    intro: "Pay from your wallet on Robinhood Chain or Arbitrum \u2014 one signature, no middleman.",
+    chips: [[50, "$50"], [100, "$100"], [200, "$200"], [500, "$500"]],
+    fund: "USDG",
+  },
+  KES: {
+    cur: "K", lab: "Amount in shillings", ph: "5000",
+    intro: "An STK push to your Safaricom number \u2014 approve it on your phone and the shillings are confirmed to the transfer.",
+    chips: [[5000, "K5,000"], [10000, "K10,000"], [20000, "K20,000"], [50000, "K50,000"]],
+    fund: "KES",
+  },
+};
+let depCur = "NGN";
+
+function setDepTab(t) {
+  if (!DEP[t]) t = "NGN";
+  depCur = t;
+  document.querySelectorAll("#depTabs button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.dep === t));
+  const d = DEP[t];
+  $("depCur").textContent = d.cur;
+  $("depLab").textContent = d.lab;
+  $("depAmount").placeholder = d.ph;
+  $("depIntro").textContent = d.intro;
+  $("depAmount").value = ""; // the currency changed - an old number would lie
+  const host = $("depChips");
+  host.textContent = "";
+  d.chips.forEach(([v, lab]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = lab;
+    b.onclick = () => {
+      if (busy) return;
+      $("depAmount").value = v;
+      updateDep();
+    };
+    host.appendChild(b);
+  });
+  updateDep();
+}
+
+/** Deposit helper row: the USDG it becomes on the left, the rate used right. */
+function updateDep() {
+  const l = $("depHelpL"), r = $("depHelpR"), btn = $("depGo");
+  if (!l || !r || !btn) return;
+  const v = Number($("depAmount").value);
+  const ok = Number.isFinite(v) && v > 0;
+  if (!ok) {
+    l.textContent = "Type an amount to see what it costs";
+  } else if (depCur === "NGN") {
+    l.textContent = ngnRate
+      ? "\u2248 $" + (v / ngnRate).toFixed(2) + " USDG goes to your send"
+      : "rate loading\u2026";
+  } else if (depCur === "KES") {
+    l.textContent = kesRate
+      ? "\u2248 $" + (v / kesRate).toFixed(2) + " USDG goes to your send"
+      : "rate loading\u2026";
+  } else {
+    l.textContent = ngnRate
+      ? "\u2248 \u20a6" + Math.round(v * ngnRate).toLocaleString("en-US") + " at today's rate"
+      : "rate loading\u2026";
+  }
+  r.textContent = depCur === "KES"
+    ? (kesRate ? "K" + kesRate.toFixed(2) + " per $1" : "rate loading\u2026")
+    : (ngnRate ? "\u20a6" + ngnRate.toLocaleString("en-US") + " per $1" : "rate loading\u2026");
+  const rateOk = depCur === "USDG" ? true : depCur === "NGN" ? !!ngnRate : !!kesRate;
+  btn.disabled = busy || !ok || !rateOk;
+}
+
 /* ── boot ─────────────────────────────────────────────────── */
 function boot() {
   // chips — grouped rows (CHIP_GROUPS); every label is the run-of-show's
@@ -2962,10 +3336,31 @@ function boot() {
   // product they were looking at. Everything the run-of-show references
   // (tool cards, risk score, action buttons) is always on.
 
-  // composer
-  $("recipient").oninput = updateExitPick;
+  // send form — tabs pick the exit, Continue runs the pipeline
+  document.querySelectorAll("#sendTabs button").forEach((b) => {
+    b.onclick = () => {
+      const t = b.dataset.tab;
+      if (t === sendTab) return;
+      const r = $("recipient").value.trim();
+      if (r && tabForRecipient(r) !== t) { $("recipient").value = ""; updateExitPick(); }
+      setTab(t);
+      updateFormState();
+    };
+  });
+  $("recipient").oninput = () => { updateExitPick(); updateFormState(); };
+  $("amount").oninput = updateFormState;
+  $("bankAcc").oninput = () => { syncRecipientFromBank(); updateExitPick(); updateFormState(); };
+  $("bankCode").oninput = () => { syncRecipientFromBank(); updateExitPick(); updateFormState(); };
+  document.querySelectorAll("#amtChips button").forEach((b) => {
+    b.onclick = () => {
+      if (busy) return;
+      $("amount").value = b.dataset.amt;
+      updateFormState();
+    };
+  });
   updateExitPick();
-  $("composer").onsubmit = (e) => {
+  updateFormState();
+  $("sendForm").onsubmit = (e) => {
     e.preventDefault();
     if (busy) return;
     const spec = specFromInputs();
@@ -2973,6 +3368,34 @@ function boot() {
     say("me", `send ${spec.amountUsdg} USDG → ${spec.recipient}`);
     runFlow(spec);
   };
+
+  // deposit — stage amount + funding method, then continue into Send
+  document.querySelectorAll("#depTabs button").forEach((b) => {
+    b.onclick = () => { if (busy) return; setDepTab(b.dataset.dep); };
+  });
+  $("depAmount").oninput = updateDep;
+  $("depForm").onsubmit = (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const v = Number($("depAmount").value);
+    if (!Number.isFinite(v) || v <= 0) return;
+    const usdg = Math.round(
+      (depCur === "USDG" ? v : depCur === "NGN" ? v / (ngnRate || 0) : v / (kesRate || 0)) * 100,
+    ) / 100;
+    if (!(usdg > 0)) return;
+    setFund(DEP[depCur].fund);
+    $("amount").value = usdg;
+    updateExitPick();
+    updateFormState();
+    go("send");
+    scrollDown();
+    say("bot", `Staged **$${usdg.toFixed(2)} USDG** from ${
+      depCur === "NGN" ? "a naira bank transfer" : depCur === "KES" ? "M-PESA STK" : "your USDG wallet"
+    } \u2014 enter the recipient, check the details, then Continue.`);
+    const rec = $("recipient");
+    if (rec && !rec.value) rec.focus();
+  };
+  setDepTab("NGN");
 
   /* ── sidebar: pages, quick actions, theme, wallet ──────── */
   const openSend = (focusFund) => {
@@ -2991,8 +3414,8 @@ function boot() {
   document.querySelectorAll(".nav button").forEach((b) => { b.onclick = () => go(b.dataset.page); });
   $("railSend").onclick = () => openSend(false);
   $("sbSend").onclick = () => openSend(false);
-  $("tileDeposit").onclick = () => openSend(true);
-  $("sbDeposit").onclick = () => openSend(true);
+  $("tileDeposit").onclick = () => go("deposit");
+  $("sbDeposit").onclick = () => go("deposit");
   $("railActivity").onclick = () => {
     go("activity");
     const host = $("activityList2");
@@ -3066,7 +3489,7 @@ function boot() {
     "**PesaRoute** — send money from Nigeria to Kenya in about 40 seconds. " +
     "You approve once; the agent picks the cheapest safe route and does the rest.");
   say("bot",
-    "Enter an amount and the recipient's phone number below — or tap an example to watch it run.");
+    "Pick a method, enter the amount and the recipient \u2014 or tap an example below to watch it run.");
 }
 boot();
 </script>
