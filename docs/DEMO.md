@@ -105,7 +105,7 @@ curl -s localhost:3000/v1/transfers/<transfer-id> | head -20   # PAID + M-PESA t
 ## Beat 3c — the console (15s)
 
 Open `http://localhost:3000` — sidebar on the left (balance card with
-today's rate, Deposit / Send, Home · Send · Activity · Receipt, wallet +
+today's rate, Add money / Send, Home · Send · Activity · Receipt, wallet +
 theme toggle pinned at the bottom), the page area on the right. You land
 on **Home**: greeting, four tiles, today's rate, recent activity. Click
 **Send money**. Leave the pay-with pill on **USDG · x402** and fill the form
