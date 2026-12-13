@@ -19,8 +19,35 @@ import { dirname, join } from "node:path";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const repo = join(HERE, "..", "..");
 const testnetMd = readFileSync(join(repo, "docs", "TESTNET.md"), "utf8");
+const mainnetMd = readFileSync(join(repo, "docs", "MAINNET.md"), "utf8");
 const indexHtml = readFileSync(join(repo, "web", "index.html"), "utf8");
 const serverTs = readFileSync(join(repo, "api", "src", "server.ts"), "utf8");
+
+/** The mainnet table is one column, so parse it on its own. */
+function mainnetTruth(): { id: number; token: string; escrow: string } {
+  const chainRow = mainnetMd.split("\n").find((l) => l.startsWith("| Chain ID |"));
+  assert.ok(chainRow, "MAINNET.md must document a Chain ID row");
+  const idMatch = chainRow.match(/\*\*(\d+)\*\*/);
+  assert.ok(idMatch, "MAINNET.md Chain ID row must bold the chain id");
+
+  const tokenRow = mainnetMd.split("\n").find((l) => l.startsWith("| **USDG**"));
+  assert.ok(tokenRow, "MAINNET.md must document a USDG row");
+  const tokenMatch = tokenRow.match(/`(0x[0-9a-fA-F]{40})`/);
+  assert.ok(tokenMatch, "MAINNET.md USDG row must carry a 20-byte address");
+
+  const escrowRow = mainnetMd
+    .split("\n")
+    .find((l) => l.startsWith("| **RemittanceEscrow**"));
+  assert.ok(escrowRow, "MAINNET.md must document a RemittanceEscrow row");
+  const escrowMatch = escrowRow.match(/`(0x[0-9a-fA-F]{40})`/);
+
+  return {
+    id: Number(idMatch[1]),
+    token: tokenMatch[1],
+    // empty until the runbook records a real deploy
+    escrow: escrowMatch ? escrowMatch[1] : "",
+  };
+}
 
 /** Column order of the Networks table: Robinhood first, Arbitrum second. */
 function groundTruth(): {
@@ -90,15 +117,17 @@ function uiPayNets(): Record<string, string> {
 }
 
 const truth = groundTruth();
+const main = mainnetTruth();
+const mainKey = "0x" + main.id.toString(16);
 const chains = uiChains();
 const payNets = uiPayNets();
 
 describe("UI chain config matches docs/TESTNET.md ground truth", () => {
-  it("CHAINS contains exactly the documented chain IDs", () => {
+  it("CHAINS contains exactly the documented chain IDs (2 testnets + mainnet)", () => {
     const ids = Object.keys(chains).map((h) => parseInt(h, 16)).sort((a, b) => a - b);
-    const want = [truth.robinhoodId, truth.arbitrumId].sort((a, b) => a - b);
+    const want = [truth.robinhoodId, truth.arbitrumId, main.id].sort((a, b) => a - b);
     assert.deepEqual(ids, want,
-      `UI CHAINS ids [${ids}] must equal TESTNET.md ids [${want}] — a wallet asked to switch to a nonexistent chain can never pay`);
+      `UI CHAINS ids [${ids}] must equal the documented ids [${want}] — a wallet asked to switch to a nonexistent chain can never pay`);
   });
 
   it("PAY_NET_CHAIN robinhood-testnet → the real Robinhood chain ID", () => {
@@ -113,6 +142,13 @@ describe("UI chain config matches docs/TESTNET.md ground truth", () => {
     assert.ok(hex, "PAY_NET_CHAIN must map arbitrum-sepolia");
     assert.equal(parseInt(hex, 16), truth.arbitrumId,
       `arbitrum-sepolia maps to ${hex} (${parseInt(hex, 16)}) but the RPC reports ${truth.arbitrumId}`);
+  });
+
+  it("PAY_NET_CHAIN arbitrum-one → the documented mainnet chain ID", () => {
+    const hex = payNets["arbitrum-one"];
+    assert.ok(hex, "PAY_NET_CHAIN must map arbitrum-one");
+    assert.equal(parseInt(hex, 16), main.id,
+      `arbitrum-one maps to ${hex} (${parseInt(hex, 16)}) but docs/MAINNET.md says ${main.id}`);
   });
 
   it("every PAY_NET_CHAIN target exists in CHAINS (balance + switch both work)", () => {
@@ -137,10 +173,40 @@ describe("UI chain config matches docs/TESTNET.md ground truth", () => {
     assert.equal(arb[1].escrow, truth.arbitrumEscrow, "Arbitrum escrow mismatch — funding would revert");
   });
 
+  it("the mainnet entry carries the documented USDG and no invented escrow", () => {
+    const chain = chains[mainKey];
+    assert.ok(chain, `CHAINS must define ${mainKey} (docs/MAINNET.md)`);
+    assert.equal(chain.token, main.token, "Arbitrum One USDG mismatch — payments would be verified against the wrong token");
+    // Until the runbook records a deploy, the UI must keep escrow empty so
+    // fundEscrow() fails closed instead of pointing at a nonexistent contract.
+    assert.equal(chain.escrow, main.escrow,
+      main.escrow
+        ? "CHAINS escrow must equal the address recorded in docs/MAINNET.md"
+        : "docs/MAINNET.md records no deploy — CHAINS escrow must stay empty (fail closed)");
+  });
+
+  it("escrow funding follows the network the 402 advertised", () => {
+    // The 402 acceptance names the chain this node settles on. On a mainnet
+    // node that is not the testnet default, so funding must use it — a
+    // hard-coded DEFAULT_CHAIN would escrow real USDG on the wrong chain.
+    assert.match(indexHtml, /if \(acc\.network\) payNet = String\(acc\.network\)/,
+      "the 402 branch must record acc.network (the settlement chain)");
+
+    const start = indexHtml.indexOf("async function fundEscrow");
+    assert.ok(start > 0, "web/index.html must define fundEscrow");
+    const body = indexHtml.slice(start, indexHtml.indexOf("async function checkSettlement", start));
+    assert.match(body, /PAY_NET_CHAIN\[payNet\]/,
+      "fundEscrow must switch to PAY_NET_CHAIN[payNet], not a fixed testnet default");
+    assert.doesNotMatch(body, /switchChain\(DEFAULT_CHAIN\)/,
+      "a mainnet node would switch the sender back to a testnet");
+  });
+
   it("the API's advertised x402 networks are all mapped in the UI", () => {
-    const advertised = [...serverTs.matchAll(/network:\s*PAY_RPC \? "([^"]+)" : "([^"]+)"/g)].flatMap((m) => [m[1], m[2]]);
-    assert.ok(advertised.length >= 2, "server.ts must advertise its x402 networks");
-    for (const net of advertised) {
+    const m = serverTs.match(
+      /const PAY_NETWORK\s*=\s*process\.env\.PAY_NETWORK\s*\|\|\s*\(PAY_RPC \? "([^"]+)" : "([^"]+)"\)/,
+    );
+    assert.ok(m, "server.ts must derive PAY_NETWORK from env with per-mode defaults");
+    for (const net of [m![1], m![2]]) {
       assert.ok(payNets[net], `server advertises network "${net}" but PAY_NET_CHAIN has no mapping — the UI could never pay it`);
     }
   });

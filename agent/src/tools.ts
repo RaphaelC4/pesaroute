@@ -232,7 +232,7 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
       amountInUsdg: input.amountUsdg,
       payoutMinor: route.amountOutMinor,
       payoutCurrency: rec.type === "airtime" ? rec.currency : rec.type === "naira" ? "NGN" : "KES",
-      chain: "robinhood-testnet",
+      chain: process.env.PAY_NETWORK || "robinhood-testnet",
       risk: { verdict: risk.verdict, riskScore: risk.riskScore, evidenceSource: risk.evidenceSource },
       next:
         "user signs createQuote() → payout operator settles → " +

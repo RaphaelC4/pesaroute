@@ -67,6 +67,13 @@ const RISK_RPC = process.env.RISK_RPC;
  * A dead PAY_RPC means 503 fail-closed — never a blind accept.
  */
 const PAY_RPC = process.env.PAY_RPC;
+/**
+ * The network name the 402 acceptance advertises. The browser maps it through
+ * PAY_NET_CHAIN to a chain ID, so an unmapped value means the UI can never pay.
+ * Defaults keep the old behaviour: testnet x402 with PAY_RPC, demo otherwise.
+ */
+const PAY_NETWORK =
+  process.env.PAY_NETWORK || (PAY_RPC ? "robinhood-testnet" : "arbitrum-sepolia");
 /** USDG token contract on the payment chain — restricts which logs count. */
 const USDG_TOKEN = process.env.USDG_TOKEN;
 /**
@@ -548,7 +555,7 @@ async function handle(
             accepts: [
               {
                 scheme: "exact",
-                network: PAY_RPC ? "robinhood-testnet" : "arbitrum-sepolia",
+                network: PAY_NETWORK,
                 asset: "USDG",
                 payTo: PAY_TO,
                 maxAmountRequired: String(API_PRICE_UNITS), // USDG = 6 decimals

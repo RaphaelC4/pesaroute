@@ -1,0 +1,152 @@
+# Mainnet Runbook — Arbitrum One
+
+Real money. Everything here moves actual ETH (gas) and actual USDG (principal).
+Read the cost table before you start; the whole point of this file is that you
+spend the smallest amount that still proves the product end to end.
+
+Testnet is documented in `docs/TESTNET.md` and is what the hackathon demo runs
+on. This file is the step after that: one real transfer, on a chain judges can
+open in a block explorer.
+
+## What it costs
+
+| Item | Amount | Comes back? |
+|---|---|---|
+| Deploy `RemittanceEscrow` + `MemoAnchor` | ~$0.05–$0.50 of ETH | no — gas |
+| Principal you escrow (1 USDG is enough) | $1.00 | **yes** — lands in the recipient |
+| x402 fee per API call | $0.05 USDG | yes — goes to *your* treasury |
+| Gas for approve + createQuote + settle + payout | ~$0.05–$0.20 | no — gas |
+
+So a full run costs **roughly $1 of real spend** if you already hold a little
+ETH and USDG on Arbitrum One, and the USDG principal comes back to you. Start
+with **1 USDG**, not 20.
+
+Why Arbitrum One and not Ethereum L1: the same deploy on Ethereum mainnet is
+$20–$100+. Arbitrum One is cents, and USDG is natively issued there.
+
+## Facts (ground truth for `api/src/ui-chains.test.ts`)
+
+| | Arbitrum One |
+|---|---|
+| Chain ID | **42161** (`0xa4b1`) |
+| RPC | `https://arb1.arbitrum.io/rpc` |
+| Explorer | `https://arbiscan.io` |
+| Gas token | ETH |
+| **USDG** (6 decimals) | `0x004B506865409877C9fA29bfb1ebA929984B9bbC` |
+| **RemittanceEscrow** | not deployed |
+| **MemoAnchor** | not deployed |
+
+Source: https://docs.paxos.com/guides/stablecoin/usdg/mainnet
+
+> **USDG has 6 decimals.** Every off-chain amount (`API_PRICE_USDG`, balances,
+> escrow units) is `1e6`, never `1e18`.
+
+The two rows above are the documentation this repo's chain test reads. When you
+deploy, replace the `not deployed` cell with the address in **backticks**
+(`` `0x…` ``) — that is the exact shape `api/src/ui-chains.test.ts` parses — and
+paste the same escrow into `web/index.html` → `CHAINS["0xa4b1"].escrow`. Until
+then the UI fails closed: `No escrow address is configured for Arbitrum One.`
+
+## 1. Prerequisites
+
+You need, on **Arbitrum One**:
+
+- a deployer wallet with a few dollars of **ETH** for gas
+- the same wallet holding the **USDG** principal (1 USDG is plenty)
+- a payout operator address — can be the same wallet
+
+Getting USDG there: withdraw USDG directly from an exchange that supports
+Arbitrum One (no bridge, no L1 gas). Bridging from Ethereum works but costs more
+than the entire run.
+
+`.env` (never committed — it is gitignored):
+
+```powershell
+ARBITRUM_ONE_RPC=https://arb1.arbitrum.io/rpc
+USDG_ARBITRUM_ONE=0x004B506865409877C9fA29bfb1ebA929984B9bbC
+PRIVATE_KEY=0x...            # never paste this into chat or a screen recording
+PAYOUT_OPERATOR=0x...        # must equal the settled escrow's payoutOperator
+```
+
+## 2. Deploy
+
+The script refuses to run unless you pass `-Confirm`, because the next thing it
+touches is real value. It prints the deployer, both balances, the addresses, and
+the gas actually spent.
+
+```powershell
+powershell -File scripts/deploy-mainnet.ps1 -Confirm
+```
+
+Manual equivalent:
+
+```powershell
+cd contracts
+$env:USDG_ADDRESS = $env:USDG_ARBITRUM_ONE
+$env:PAYOUT_OPERATOR = "<operator address>"
+forge script script/Deploy.s.sol --rpc-url $env:ARBITRUM_ONE_RPC --broadcast
+```
+
+> Foundry dry-runs by default. Without `--broadcast` you get addresses from a
+> simulation and zero code on-chain.
+
+## 3. Wire it in (two places, same address)
+
+| Where | What |
+|---|---|
+| `.env` | `ESCROW_ADDRESS=<escrow>`, `SETTLE_RPC=$env:ARBITRUM_ONE_RPC`, `SETTLE_PRIVATE_KEY=<operator key>` |
+| `web/index.html` | `CHAINS["0xa4b1"].escrow = "<escrow>"` |
+| `docs/MAINNET.md` | replace `not deployed` in the table above |
+
+The API also needs the payment network it advertises:
+
+```powershell
+PAY_RPC=$env:ARBITRUM_ONE_RPC
+PAY_NETWORK=arbitrum-one
+USDG_TOKEN=$env:USDG_ARBITRUM_ONE
+```
+
+`PAY_NETWORK` is what the 402 acceptance names and what the browser maps to a
+chain in `PAY_NET_CHAIN`. Leave it unset and the API keeps advertising testnet.
+
+## 4. One real transfer
+
+```powershell
+npm run dev:api
+# http://localhost:3000 → Connect → the wallet switches to Arbitrum One
+# Send → amount 1 → pay 0.05 USDG fee → fund escrow $1.00 → PAID
+```
+
+The browser is the sender: it approves USDG and calls `createQuote`. The API
+signs `settle()` (the operator key never ships to the browser), pays the
+recipient, then verifies the `Settled` log and the token `Transfer` on-chain
+before it flips to `PAID`.
+
+To send to your own account, set the recipient to your own wallet address or
+your exchange deposit address. That is the zero-onboarding cash-out: the escrow
+pays *you*, and you sell USDG wherever you already hold crypto.
+
+## 5. Verify on Arbiscan
+
+```powershell
+$env:ETHERSCAN_API_KEY = "<from .env>"
+$enc = cast abi-encode "constructor(address,address)" $env:USDG_ARBITRUM_ONE $env:PAYOUT_OPERATOR
+forge verify-contract <escrow> src/RemittanceEscrow.sol:RemittanceEscrow `
+  --chain 42161 --constructor-args $enc --watch
+forge verify-contract <anchor> src/MemoAnchor.sol:MemoAnchor --chain 42161 --watch
+```
+
+Etherscan V2 is the working endpoint (`api.etherscan.io/v2/api?chainid=42161`).
+A sourcify side-check warning is harmless — etherscan is the verifier of record.
+
+## Guardrails
+
+- **Do not run the demo on mainnet.** The demo is `docs/DEMO.md` on testnet; a
+  live mainnet run is a one-off proof, recorded separately.
+- **One USDG, not twenty.** The escrow moves raw units; a typo is irreversible.
+- **Never record the screen** while `.env` is open, and never log the key. The
+  scripts load it into the process environment only.
+- **The principal is refundable** until `settle()`: the escrow's `refund()`
+  path returns it to the depositor after expiry.
+- If anything looks wrong mid-flight, stop. A transfer stuck in `QUEUED` is the
+  system working as designed — no `PAID` without on-chain proof.

@@ -1671,6 +1671,10 @@ async function execute(spec, paymentHeader, route) {
   if (r.status === 402) {
     const x = (r.body && r.body.x402) || {};
     const acc = (x.accepts && x.accepts[0]) || {};
+    // Remember which chain this node settles on: the escrow funding step
+    // must land on the same one, and on a mainnet node that is not the
+    // testnet default (web/index.html PAY_NET_CHAIN).
+    if (acc.network) payNet = String(acc.network);
     tool("POST", pp, 402, r.ms, x.error || "payment required");
     if (paymentHeader) {
       // retry was rejected — show why, offer a fresh path
@@ -2548,16 +2552,25 @@ async function fundEscrow() {
     }
 
     set("checking network…");
+    // The escrow lives on the network the node advertised when it quoted the
+    // fee. A testnet default would send real USDG to the wrong chain.
+    const wantChain = PAY_NET_CHAIN[payNet] || DEFAULT_CHAIN;
+    if (CHAINS[wantChain] && !CHAINS[wantChain].escrow) {
+      return fail(`No escrow address is configured for ${CHAINS[wantChain].name}. Nothing was sent.`);
+    }
     let chainId = null;
     try { chainId = String(await rpc("eth_chainId")).toLowerCase(); } catch { /* handled below */ }
     let chain = CHAINS[chainId];
-    if (!chain) {
+    if (!chain || chainId !== wantChain) {
       set("switching network…");
-      await switchChain(DEFAULT_CHAIN);
+      await switchChain(wantChain);
       try { chainId = String(await rpc("eth_chainId")).toLowerCase(); } catch { chainId = null; }
       chain = CHAINS[chainId];
-      if (!chain) {
-        return fail("This wallet is not on a supported testnet (Arbitrum Sepolia or Robinhood Testnet). Nothing was sent.");
+      if (!chain || chainId !== wantChain) {
+        return fail(
+          `This wallet is on ${chain ? chain.name : "an unsupported network"} but the escrow is on ` +
+          `${CHAINS[wantChain] ? CHAINS[wantChain].name : wantChain}. Nothing was sent.`,
+        );
       }
     }
     if (!chain.escrow) {
@@ -3393,10 +3406,24 @@ const CHAINS = {
     escrow: "0x924bF9b5292DaA5DD415119cF909a40aEB8B812C",
     decimals: 6,
   },
+  /* Real money. escrow is empty until scripts/deploy-mainnet.ps1 runs -
+     an empty address fails closed in fundEscrow(), it never falls back to
+     the testnet contract (docs/MAINNET.md). */
+  "0xa4b1": {
+    name: "Arbitrum One",
+    rpc: "https://arb1.arbitrum.io/rpc",
+    token: "0x004B506865409877C9fA29bfb1ebA929984B9bbC",
+    escrow: "",
+    decimals: 6,
+    mainnet: true,
+  },
 };
 const DEFAULT_CHAIN = "0x66eee";
 /** Connected account, null until the user says yes. */
 let walletAddr = null;
+/** Network named by the last 402 acceptance ("arbitrum-one", …), so the
+ *  escrow step lands on the same chain the node verifies. Empty until seen. */
+let payNet = "";
 /** USDG → NGN from the last quote — the naira line under the balance. */
 let ngnRate = null;
 /** USDG → KES from the last quote — reverse corridor + STK funding. */
@@ -3509,7 +3536,11 @@ async function readBalance() {
 /** The 402 acceptance names a network — map it to a chain we can pay on.
  *  An unknown network is refused rather than defaulted: paying the wrong
  *  chain would burn the sender's funds and still fail verification. */
-const PAY_NET_CHAIN = { "arbitrum-sepolia": "0x66eee", "robinhood-testnet": "0xb626" };
+const PAY_NET_CHAIN = {
+  "arbitrum-sepolia": "0x66eee",
+  "robinhood-testnet": "0xb626",
+  "arbitrum-one": "0xa4b1",
+};
 /** ERC-20 transfer(address,uint256). */
 const ERC20_TRANSFER = "0xa9059cbb";
 /** ERC-20 approve(address,uint256). */
