@@ -175,6 +175,45 @@
   .dots i.on{background:var(--amber);box-shadow:0 0 7px rgba(240,180,41,.55)}
   .hint{margin-left:auto;text-transform:none;letter-spacing:.04em}
 
+  /* ── phones: every grid stacks, slides scroll ────────── */
+  @media screen and (max-width:860px){
+    .topbar{height:auto;flex-wrap:wrap;gap:6px 10px;padding:8px 12px}
+    .tagline{display:none}
+    .chip{font-size:9.5px;letter-spacing:.08em;padding:3px 7px}
+    .navbar{height:auto;flex-wrap:wrap;gap:6px 12px;padding:7px 12px}
+    .navbar .hint{display:none}
+
+    .slide{justify-content:flex-start;padding:22px 16px 30px}
+    .kicker{font-size:10px;letter-spacing:.15em;margin-bottom:12px;gap:8px}
+    .kicker::after{max-width:48px}
+    h1{font-size:clamp(30px,8.6vw,44px)}
+    h2{font-size:clamp(22px,6.2vw,31px);margin-bottom:10px}
+    .sub{font-size:14.5px;margin-top:12px}
+
+    .cols{gap:11px;margin-top:16px}
+    .c2,.c3,.c4{grid-template-columns:1fr}
+    .exits{grid-template-columns:repeat(2,1fr);gap:8px}
+    .split{grid-template-columns:1fr;gap:16px;margin-top:16px}
+    .card{padding:15px 16px}
+    .card h3{font-size:15.5px}
+    .card p{font-size:13.5px}
+
+    .stats{gap:8px;margin-top:16px}
+    .stat{min-width:0;padding:12px 14px;flex:1 1 calc(50% - 4px)}
+    .stat .n{font-size:18px}
+    .stat .t{font-size:11.5px}
+
+    .flow{flex-direction:column;gap:5px;margin-top:16px}
+    .flow .node{min-width:0}
+    .flow .arrow{padding:0;justify-content:center;transform:rotate(90deg);line-height:1}
+
+    ul.clean{margin-top:12px}
+    ul.clean li{font-size:14px;gap:9px;padding:8px 0}
+    ul.clean li .m{font-size:12.5px}
+
+    .quote{font-size:11.5px;line-height:1.6;padding:12px 14px;margin-top:14px}
+  }
+
   /* print / PDF: one slide per landscape page */
   @media print{
     @page{size:1280px 720px;margin:0}
@@ -452,12 +491,26 @@ CORRIDORS = [NGN_KES, KES_NGN, …]   ← anything else → <b>400</b>
     else if (e.key === "End") go(slides.length - 1);
   });
 
-  // click right/left half of the stage advances/goes back (dots still clickable)
-  document.getElementById("stage").addEventListener("click", function(e){
-    if (e.target.closest(".dots")) return;
+  // click right/left half of the stage advances/goes back (dots still clickable).
+  // On phones a slide scrolls, so a tap must not navigate — a horizontal swipe does.
+  var stage = document.getElementById("stage");
+  function narrow(){ return window.innerWidth <= 860; }
+  stage.addEventListener("click", function(e){
+    if (narrow() || e.target.closest(".dots")) return;
     var r = this.getBoundingClientRect();
     if (e.clientX - r.left > r.width / 2) go(i + 1); else go(i - 1);
   });
+
+  var tx = 0, ty = 0;
+  stage.addEventListener("touchstart", function(e){
+    if (!e.touches.length) return;
+    tx = e.touches[0].clientX; ty = e.touches[0].clientY;
+  }, {passive:true});
+  stage.addEventListener("touchend", function(e){
+    if (!e.changedTouches.length) return;
+    var dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) go(dx < 0 ? i + 1 : i - 1);
+  }, {passive:true});
 
   var h = parseInt((location.hash || "").slice(1), 10);
   if (h >= 1 && h <= slides.length) go(h - 1);
