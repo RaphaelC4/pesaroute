@@ -5,11 +5,11 @@
  * response mapping of createVirtualAccount, charge-event parsing, and
  * x-paystack-signature HMAC verification.
  * Integration (this file's own ports):
- *   3153  mock Paystack rail (src/mocks/paystack.ts)
- *   3154  API with Paystack-shaped PAYIN_NGN_* (sk_test_ secret)
- *   3155  API with NO PAYIN_NGN_* keys at all
+ *   3162  mock Paystack rail (src/mocks/paystack.ts)
+ *   3163  API with Paystack-shaped PAYIN_NGN_* (sk_test_ secret)
+ *   3164  API with NO PAYIN_NGN_* keys at all
  *
- * Ports 3153-3155 are exclusive to this file (3150-3152 are reverse
+ * Ports 3162-3164 are exclusive to this file (3150-3152 are reverse
  * rail's, 3140-3149 naira/airtime/payin's, 3123-3131 the core suites,
  * which run in parallel processes under `node --test`). The live NG→KE
  * demo path is untouched: fresh temp SQLite + temp ledger, exactly like
@@ -75,8 +75,8 @@ describe("payin config — Paystack is selected by the secret key", () => {
 
   it("an explicit PAYIN_NGN_BASE_URL wins (trailing slash stripped)", () => {
     assert.equal(
-      cfg({ PAYIN_NGN_BASE_URL: "http://127.0.0.1:3153/" }).baseUrl,
-      "http://127.0.0.1:3153",
+      cfg({ PAYIN_NGN_BASE_URL: "http://127.0.0.1:3162/" }).baseUrl,
+      "http://127.0.0.1:3162",
     );
   });
 
@@ -201,7 +201,7 @@ describe("createVirtualAccount — Paystack request/response mapping", () => {
 
   it("a network failure throws (fail closed — the API maps it to 503)", async () => {
     const fetchImpl = async () => {
-      throw new Error("connect ECONNREFUSED 127.0.0.1:3153");
+      throw new Error("connect ECONNREFUSED 127.0.0.1:3162");
     };
     await assert.rejects(
       () => createVirtualAccount(cfg(), request, fetchImpl as any),
@@ -309,7 +309,7 @@ describe("initializePaystackCheckout — hosted session request/response mapping
 
   it("a network failure throws (fail closed — the API maps it to 503)", async () => {
     const fetchImpl = async () => {
-      throw new Error("connect ECONNREFUSED 127.0.0.1:3153");
+      throw new Error("connect ECONNREFUSED 127.0.0.1:3162");
     };
     await assert.rejects(
       () => initializePaystackCheckout(cfg(), v, fetchImpl as any),
@@ -565,7 +565,7 @@ async function payinCheck(base: string, id: string) {
 
 /** Flip a mock checkout session's status — the test-side "payer paid". */
 async function simulatePayment(reference: string, over: Record<string, unknown> = {}) {
-  const r = await fetch("http://127.0.0.1:3153/__simulate", {
+  const r = await fetch("http://127.0.0.1:3162/__simulate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reference, status: "success", ...over }),
@@ -608,20 +608,20 @@ async function postCallback(
 }
 
 describe("api pay-in (Paystack) — only a verified charge funds", () => {
-  const apiBase = "http://localhost:3154";
-  const mockBase = "http://127.0.0.1:3153";
-  const db = freshDb("3154");
+  const apiBase = "http://localhost:3163";
+  const mockBase = "http://127.0.0.1:3162";
+  const db = freshDb("3163");
   let apiProc: any;
   let mockProc: any;
 
   before(async () => {
     const { spawn } = await import("node:child_process");
-    mockProc = spawn("node", ["src/mocks/paystack.ts", "3153"], {
+    mockProc = spawn("node", ["src/mocks/paystack.ts", "3162"], {
       cwd: API_CWD(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     await waitUp(`${mockBase}/__requests`, mockProc);
-    apiProc = await spawnApi(3154, db, {
+    apiProc = await spawnApi(3163, db, {
       PAYIN_NGN_API_KEY: PUBLIC,
       PAYIN_NGN_API_SECRET: SECRET,
       PAYIN_NGN_BASE_URL: mockBase,
@@ -902,8 +902,8 @@ describe("api pay-in (Paystack) — only a verified charge funds", () => {
 
 // ── Integration: no keys at all — signed-looking traffic still refused ─
 describe("api pay-in — unconfigured rail refuses Paystack-shaped callbacks", () => {
-  const apiBase = "http://localhost:3155";
-  const db = freshDb("3155");
+  const apiBase = "http://localhost:3164";
+  const db = freshDb("3164");
   let apiProc: any;
 
   before(async () => {
@@ -917,7 +917,7 @@ describe("api pay-in — unconfigured rail refuses Paystack-shaped callbacks", (
       cwd: API_CWD(),
       env: {
         ...env,
-        PORT: "3155",
+        PORT: "3164",
         DATA_DB: db,
         LEDGER_DIR: LEDGER,
         PAY_TO_ADDRESS: "0xTestTreasury",

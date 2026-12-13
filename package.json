@@ -11,6 +11,7 @@
   "scripts": {
     "test": "node --test \"engine/src/*.test.ts\" \"api/src/*.test.ts\" && forge test --root contracts",
     "dev:api": "npm run dev --workspace api",
+    "dev:stack": "node scripts/dev-stack.mjs",
     "engine": "npm run start --workspace engine",
     "agent": "npm run start --workspace agent",
     "test:contracts": "cd contracts && forge test -vv"

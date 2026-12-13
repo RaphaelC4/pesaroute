@@ -163,8 +163,15 @@ pesaroute/
 ```bash
 npm test                # 464 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
-npm run dev:api         # API on :3000 → open http://localhost:3000 (the UI)
+npm run dev:stack       # API on :3000 + every mock rail .env points at
+                        # → open http://localhost:3000 (the UI)
 ```
+
+`npm run dev:api` still works if you only need the API. `npm run dev:stack`
+additionally starts the mock rails behind any `*_BASE_URL` that points at
+loopback (NairaLine 3155, AirtimeLine 3156, pay-in 3157, Daraja 3125), so a
+payout leg cannot fail with `network failure: fetch failed` because a mock was
+not running. External URLs (the Safaricom sandbox) are left alone.
 
 Real LLM: set `OPENAI_API_KEY`. Real chain reads: set `RISK_RPC` / `QUOTE_RPC` /
 `PAY_RPC` (see `.env.example`) — with them set, dead RPCs refuse (503 fail-closed)

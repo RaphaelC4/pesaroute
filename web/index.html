@@ -308,25 +308,52 @@
   .src-line + .src-line{margin-top:7px}
   .src-line b{color:var(--ink);font-weight:700}
 
-  /* ── activity page: filters + search ───────────────────── */
-  .filters{display:flex;gap:11px;flex-wrap:wrap;align-items:center;margin-top:26px}
+  /* ── activity page: direction tabs, search, type + date range ── */
+  #page-activity .pagein{max-width:780px}
+  .filters{display:flex;flex-direction:column;gap:10px;margin-top:26px}
+  .filters .seg{width:100%}
   .seg{
     display:flex;gap:2px;padding:3px;border:1px solid var(--line);
     border-radius:12px;background:var(--panel);flex:none;
   }
   .seg button{
-    border:none;background:none;padding:8px 17px;border-radius:9px;
+    flex:1;border:none;background:none;padding:9px 17px;border-radius:9px;
     font-family:var(--sans);font-size:13.5px;font-weight:600;color:var(--muted);
   }
   .seg button:hover{color:var(--ink);transform:none;border:none;background:none}
   .seg button.on{background:var(--ink);color:var(--bg);font-weight:700}
+  .searchwrap{position:relative;display:flex;align-items:center}
+  .searchwrap svg{
+    position:absolute;left:13px;width:16px;height:16px;pointer-events:none;
+    fill:none;stroke:var(--dim);stroke-width:1.7;stroke-linecap:round;
+  }
   .search{
-    flex:1;min-width:210px;font-family:var(--sans);font-size:14px;
+    flex:1;width:100%;font-family:var(--sans);font-size:14px;
     background:var(--panel);border:1px solid var(--line2);color:var(--ink);
-    padding:11px 14px;border-radius:12px;outline:none;transition:.15s;
+    padding:11px 14px 11px 38px;border-radius:12px;outline:none;transition:.15s;
   }
   .search::placeholder{color:var(--dim)}
   .search:focus{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
+  .frow{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+  .sel,.date{
+    font-family:var(--sans);font-size:13.5px;color:var(--ink);
+    background:var(--panel);border:1px solid var(--line2);border-radius:10px;
+    padding:9px 11px;outline:none;transition:.15s;
+  }
+  .sel{flex:1;min-width:148px}
+  .date{width:148px;flex:none}
+  .sel:focus,.date:focus{border-color:var(--amber);box-shadow:0 0 0 3px var(--ring)}
+  .dlbtn{
+    margin-left:auto;display:inline-flex;align-items:center;gap:7px;flex:none;
+    border:1px solid transparent;background:none;color:var(--ink);
+    font-family:var(--sans);font-size:13.5px;font-weight:600;
+    padding:9px 12px;border-radius:10px;
+  }
+  .dlbtn:hover{background:var(--hover);border-color:var(--line);transform:none;color:var(--ink)}
+  .dlbtn svg{
+    width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round;
+  }
 
   /* empty states — one voice, whether the list or the receipt is blank */
   .empty{
@@ -1074,15 +1101,33 @@ try {
         <div class="pagein">
           <div class="eyebrow">YOUR PAYMENT RECORD</div>
           <h1>Activity</h1>
-          <p class="lede">Follow your money, open a receipt, and check it was not altered.</p>
+          <p class="lede">Follow your money, check a payment and keep its receipt.</p>
 
           <div class="filters">
             <div class="seg" id="actSeg" role="group" aria-label="Filter transfers">
               <button type="button" data-filter="all" class="on">All</button>
-              <button type="button" data-filter="open">In progress</button>
-              <button type="button" data-filter="done">Delivered</button>
+              <button type="button" data-filter="in">Money in</button>
+              <button type="button" data-filter="out">Money out</button>
             </div>
-            <input class="search" id="actSearch" type="search" placeholder="Search by phone number or transfer id" aria-label="Search activity">
+            <div class="searchwrap">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input class="search" id="actSearch" type="search" placeholder="Search by phone number, account or transfer id" aria-label="Search activity">
+            </div>
+            <div class="frow">
+              <select class="sel" id="actType" aria-label="Filter by type">
+                <option value="">All types</option>
+                <option value="phone">M-PESA</option>
+                <option value="naira">Naira bank</option>
+                <option value="airtime">Airtime</option>
+                <option value="wallet">On-chain</option>
+              </select>
+              <input class="date" id="actFrom" type="date" aria-label="From date">
+              <input class="date" id="actTo" type="date" aria-label="To date">
+              <button type="button" class="dlbtn" id="actDownload">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m-4-4 4 4 4-4M5 20h14"/></svg>
+                Download list
+              </button>
+            </div>
           </div>
 
           <div class="activity" id="activityList2" data-activity data-empty="page" data-limit="30">
@@ -2535,7 +2580,10 @@ function whenLabel(ms) {
 /** Ledger receipts (append-only) merged with live status from the store.
  *  Home shows the latest few; the Activity page shows them all, filterable. */
 let actRows = null;      // null = not loaded / unavailable
-let actFilter = "all";   // all | open | done
+let actFilter = "all";   // all | in | out  (direction of the money)
+let actType = "";        // "" | phone | naira | airtime | wallet
+let actFrom = "";        // yyyy-mm-dd, inclusive
+let actTo = "";          // yyyy-mm-dd, inclusive
 let actQuery = "";
 
 async function loadActivity() {
@@ -2561,25 +2609,125 @@ async function loadActivity() {
   if (list.status === 200 && list.body && list.body.transfers) {
     for (const t of list.body.transfers) live.set(String(t.id), t);
   }
-  actRows = rows.map((x) => ({ ...x, liveStatus: (live.get(String(x.id)) || {}).status || x.status }));
+  actRows = rows.map((x) => {
+    const rec = live.get(String(x.id)) || null;
+    return { ...x, liveRec: rec, liveStatus: (rec || {}).status || x.status };
+  });
   paintActivity();
 }
 
-function activityRowHtml(x) {
+/** Direction tabs read the live record, not just the ledger snapshot:
+ *  money in shows what the sender paid, money out what the recipient got.
+ *  Old receipts carry no recipientType, so fall back to the recipient shape. */
+function rowType(x) {
+  const explicit = x.recipientType || (x.liveRec && x.liveRec.recipientType);
+  if (explicit) return explicit;
+  const r = String(x.recipient || "");
+  if (/^ng:\d{10}:\d{3}$/.test(r)) return "naira";
+  if (/^air:/.test(r)) return "airtime";
+  if (/^0x[0-9a-fA-F]{40}$/.test(r)) return "wallet";
+  if (/^\+?\d{9,15}$/.test(r)) return "phone";
+  return "";
+}
+
+/** True when the page is showing a narrowed list — drives the empty copy. */
+function activityFiltered() {
+  return actFilter !== "all" || Boolean(actType) || Boolean(actFrom) || Boolean(actTo) ||
+    Boolean(actQuery.trim());
+}
+
+/** The Activity page's rows: direction, type, date range, search. */
+function pageRows() {
+  let rows = actRows || [];
+  if (actFilter === "in") {
+    rows = rows.filter((x) => x.liveRec && x.liveRec.payWith);
+  } else if (actFilter === "out") {
+    rows = rows.filter((x) => x.liveRec &&
+      (x.liveRec.amountOutKes != null || x.liveRec.amountOutNgn != null));
+  }
+  if (actType) rows = rows.filter((x) => rowType(x) === actType);
+  const from = actFrom ? Date.parse(actFrom + "T00:00:00") : null;
+  const to = actTo ? Date.parse(actTo + "T23:59:59.999") : null;
+  if (from) rows = rows.filter((x) => Number(x.createdAt) >= from);
+  if (to) rows = rows.filter((x) => Number(x.createdAt) <= to);
+  const q = actQuery.trim().toLowerCase();
+  if (q) {
+    rows = rows.filter((x) =>
+      String(x.recipient || "").toLowerCase().includes(q) ||
+      String(x.id || "").toLowerCase().includes(q));
+  }
+  return rows;
+}
+
+/** The amount that matches the active tab: paid in, paid out, or USDG. */
+function activityAmount(x, mode) {
+  const t = x.liveRec || {};
+  const fmt = (v) => Number(v).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (mode === "in" && t.payWith) {
+    const cur = t.payWith.currency === "KES" ? "KES" : "NGN";
+    return `<span class="arow-amt">${cur === "NGN" ? "₦" : ""}${esc(fmt(t.payWith.amountLocal))}<span>${cur}</span></span>`;
+  }
+  if (mode === "out") {
+    if (t.amountOutNgn != null) {
+      return `<span class="arow-amt">₦${esc(fmt(t.amountOutNgn))}<span>NGN</span></span>`;
+    }
+    if (t.amountOutKes != null) {
+      return `<span class="arow-amt">${esc(fmt(t.amountOutKes))}<span>KES</span></span>`;
+    }
+  }
+  return `<span class="arow-amt">${esc(x.amountUsdg)}<span>USDG</span></span>`;
+}
+
+/** Download the current filtered list — client-side, straight from the ledger. */
+function downloadActivity() {
+  const cell = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  const head = ["transfer id", "created (ISO)", "status", "recipient", "rail",
+    "usdg", "paid in", "payout"];
+  const lines = [head.map(cell).join(",")];
+  for (const x of pageRows()) {
+    const t = x.liveRec || {};
+    lines.push([
+      x.id,
+      x.createdAt ? new Date(Number(x.createdAt)).toISOString() : "",
+      t.status || x.liveStatus || x.status || "",
+      x.recipient || "",
+      rowType(x),
+      x.amountUsdg,
+      t.payWith ? `${t.payWith.amountLocal} ${t.payWith.currency}` : "",
+      t.amountOutNgn != null ? `${t.amountOutNgn} NGN`
+        : t.amountOutKes != null ? `${t.amountOutKes} KES` : "",
+    ].map(cell).join(","));
+  }
+  const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = "pesaroute-activity-" + new Date().toISOString().slice(0, 10) + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function activityRowHtml(x, mode) {
   const st = x.liveStatus;
+  const type = rowType(x);
   const active = current && String(current.transfer_id || current.id) === String(x.id);
   const rail =
-    x.recipientType === "phone"
+    type === "phone"
       ? "M-PESA"
-      : x.recipientType === "naira"
+      : type === "naira"
         ? "Naira"
-        : x.recipientType === "airtime"
+        : type === "airtime"
           ? "Airtime"
           : "on-chain";
   const icon =
-    x.recipientType === "phone" ? "☎" : x.recipientType === "naira" ? "₦" : x.recipientType === "airtime" ? "⚡" : "◇";
+    type === "phone" ? "☎" : type === "naira" ? "₦" : type === "airtime" ? "⚡" : "◇";
   const stateLine = st
-    ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, x.recipientType, st))} · ${esc(whenLabel(x.createdAt))}`
+    ? `<i class="sdot ${esc(st)}"></i>${esc(statusText(st, type, st))} · ${esc(whenLabel(x.createdAt))}`
     : `${esc(whenLabel(x.createdAt))} · ${esc(x.risk ? x.risk.verdict : "")}`;
   return `<button type="button" class="arow${active ? " on" : ""}" data-id="${esc(x.id)}"
     title="${esc(x.route ? x.route.label : "")} · ${esc(x.risk ? x.risk.verdict : "")} · ${esc(x.id)}">
@@ -2588,7 +2736,7 @@ function activityRowHtml(x) {
       <span class="arow-t">${esc(shortRecip(x.recipient))} · ${rail}</span>
       <span class="arow-s">${stateLine}</span>
     </span>
-    <span class="arow-amt">${esc(x.amountUsdg)}<span>USDG</span></span>
+    ${activityAmount(x, mode)}
   </button>`;
 }
 
@@ -2598,30 +2746,25 @@ function paintActivity(errTitle, errSub) {
       host.innerHTML = `<div class="act-empty">${esc(errTitle)}<span>${esc(errSub || "")}</span></div>`;
       return;
     }
-    let rows = actRows || [];
-    if (actFilter === "open") {
-      rows = rows.filter((x) => x.liveStatus && x.liveStatus !== "PAID" && x.liveStatus !== "PAYOUT_FAILED");
-    } else if (actFilter === "done") {
-      rows = rows.filter((x) => x.liveStatus === "PAID");
-    }
-    const q = actQuery.trim().toLowerCase();
-    if (q) {
-      rows = rows.filter((x) =>
-        String(x.recipient || "").toLowerCase().includes(q) ||
-        String(x.id || "").toLowerCase().includes(q));
-    }
+    // The page applies its filters; Home is the unfiltered "latest few".
+    const page = host.dataset.empty === "page";
+    const rows = page ? pageRows() : (actRows || []);
     const limit = Number(host.dataset.limit || 6);
     const shown = rows.slice(0, limit);
     if (!shown.length) {
-      const page = host.dataset.empty === "page";
-      host.innerHTML = `<div class="act-empty">${page ? "nothing yet" : "no transfers yet"}<span>${
-        page
-          ? "your transfers show here the moment you send one"
-          : "start a send — they'll appear here"
-      }</span></div>`;
+      if (page && activityFiltered()) {
+        host.innerHTML = `<div class="act-empty">Nothing matches those filters.</div>`;
+      } else {
+        host.innerHTML = `<div class="act-empty">${page ? "nothing yet" : "no transfers yet"}<span>${
+          page
+            ? "your transfers show here the moment you send one"
+            : "start a send — they'll appear here"
+        }</span></div>`;
+      }
       return;
     }
-    host.innerHTML = shown.map(activityRowHtml).join("");
+    const mode = page ? actFilter : "all";
+    host.innerHTML = shown.map((x) => activityRowHtml(x, mode)).join("");
     host.querySelectorAll(".arow").forEach((b) => { b.onclick = () => loadTransfer(b.dataset.id); });
   });
 }
@@ -3364,7 +3507,8 @@ function boot() {
   $("walletCopy").onclick = copyWallet;
   paintWallet();
 
-  // Activity page: status filter + search (both plain client-side)
+  // Activity page: direction tabs, type, date range, search, download —
+  // all client-side over the real ledger + live store (one fetch, above)
   document.querySelectorAll("#actSeg button").forEach((b) => {
     b.onclick = () => {
       actFilter = b.dataset.filter;
@@ -3373,6 +3517,10 @@ function boot() {
     };
   });
   $("actSearch").oninput = () => { actQuery = $("actSearch").value; paintActivity(); };
+  $("actType").onchange = () => { actType = $("actType").value; paintActivity(); };
+  $("actFrom").onchange = () => { actFrom = $("actFrom").value; paintActivity(); };
+  $("actTo").onchange = () => { actTo = $("actTo").value; paintActivity(); };
+  $("actDownload").onclick = () => downloadActivity();
 
   // landing page
   greet();

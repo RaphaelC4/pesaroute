@@ -8,7 +8,9 @@ Prep (before recording):
 ```bash
 npm test                     # confirm 464 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
-npm run dev:api              # terminal 2 — API + UI on :3000
+npm run dev:stack            # terminal 2 — API + UI on :3000 + every mock rail
+                             # (NairaLine 3155, AirtimeLine 3156) so no payout
+                             # can 503 with "network failure: fetch failed"
                              # then open http://localhost:3000 in a browser
                              # beat 3e: PAYIN_NGN_API_KEY + PAYIN_NGN_API_SECRET
                              # in .env (Paystack test keys — never on camera)
