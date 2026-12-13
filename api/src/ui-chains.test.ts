@@ -23,7 +23,14 @@ const indexHtml = readFileSync(join(repo, "web", "index.html"), "utf8");
 const serverTs = readFileSync(join(repo, "api", "src", "server.ts"), "utf8");
 
 /** Column order of the Networks table: Robinhood first, Arbitrum second. */
-function groundTruth(): { robinhoodId: number; arbitrumId: number; robinhoodToken: string; arbitrumToken: string } {
+function groundTruth(): {
+  robinhoodId: number;
+  arbitrumId: number;
+  robinhoodToken: string;
+  arbitrumToken: string;
+  robinhoodEscrow: string;
+  arbitrumEscrow: string;
+} {
   const chainRow = testnetMd.split("\n").find((l) => l.startsWith("| Chain ID |"));
   assert.ok(chainRow, "TESTNET.md must document a Chain ID row");
   const ids = [...chainRow.matchAll(/\*\*(\d+)\*\*/g)].map((m) => Number(m[1]));
@@ -34,11 +41,18 @@ function groundTruth(): { robinhoodId: number; arbitrumId: number; robinhoodToke
   const tokens = [...tokenRow.matchAll(/`(0x[0-9a-fA-F]+)`/g)].map((m) => m[1]);
   assert.equal(tokens.length, 2, "tUSDG row must list both tokens");
 
+  const escrowRow = testnetMd.split("\n").find((l) => l.startsWith("| **RemittanceEscrow**"));
+  assert.ok(escrowRow, "TESTNET.md must document a RemittanceEscrow row");
+  const escrows = [...escrowRow.matchAll(/`(0x[0-9a-fA-F]+)`/g)].map((m) => m[1]);
+  assert.equal(escrows.length, 2, "RemittanceEscrow row must list both chains");
+
   return {
     robinhoodId: ids[0],
     arbitrumId: ids[1],
     robinhoodToken: tokens[0],
     arbitrumToken: tokens[1],
+    robinhoodEscrow: escrows[0],
+    arbitrumEscrow: escrows[1],
   };
 }
 
@@ -49,13 +63,18 @@ function uiObject(name: string): string {
   return m[1];
 }
 
-/** Parse `"key": { ... }` chain entries: key → { name, token }. */
-function uiChains(): Record<string, { name: string; token: string }> {
+/** Parse `"key": { ... }` chain entries: key → { name, token, escrow }. */
+function uiChains(): Record<string, { name: string; token: string; escrow: string }> {
   const body = uiObject("CHAINS");
-  const out: Record<string, { name: string; token: string }> = {};
+  const out: Record<string, { name: string; token: string; escrow: string }> = {};
   for (const m of body.matchAll(/"(0x[0-9a-fA-F]+)":\s*\{([\s\S]*?)\n  \}/g)) {
     const token = m[2].match(/token:\s*"(0x[0-9a-fA-F]+)"/);
-    out[m[1].toLowerCase()] = { name: m[1], token: token ? token[1] : "" };
+    const escrow = m[2].match(/escrow:\s*"(0x[0-9a-fA-F]+)"/);
+    out[m[1].toLowerCase()] = {
+      name: m[1],
+      token: token ? token[1] : "",
+      escrow: escrow ? escrow[1] : "",
+    };
   }
   assert.ok(Object.keys(out).length >= 2, "CHAINS must define both testnet chains");
   return out;
@@ -108,6 +127,14 @@ describe("UI chain config matches docs/TESTNET.md ground truth", () => {
     assert.ok(rh && arb, "both documented chains must be present");
     assert.equal(rh[1].token, truth.robinhoodToken, "Robinhood tUSDG token mismatch");
     assert.equal(arb[1].token, truth.arbitrumToken, "Arbitrum tUSDG token mismatch");
+  });
+
+  it("CHAINS escrow addresses match the documented RemittanceEscrow", () => {
+    const rh = Object.entries(chains).find(([, v]) => parseInt(v.name, 16) === truth.robinhoodId);
+    const arb = Object.entries(chains).find(([, v]) => parseInt(v.name, 16) === truth.arbitrumId);
+    assert.ok(rh && arb, "both documented chains must be present");
+    assert.equal(rh[1].escrow, truth.robinhoodEscrow, "Robinhood escrow mismatch — funding would revert");
+    assert.equal(arb[1].escrow, truth.arbitrumEscrow, "Arbitrum escrow mismatch — funding would revert");
   });
 
   it("the API's advertised x402 networks are all mapped in the UI", () => {

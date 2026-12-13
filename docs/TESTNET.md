@@ -186,25 +186,41 @@ the same transfer produces the same id everywhere):
 Balances after: deployer 80 USDG per chain (100 faucet − 20 escrowed + 20
 released by settle), escrow 0.
 
-### The API's settlement callback
+### Wallet exit: escrow in, agent settles out
 
-A wallet transfer in the API stays `QUEUED` until the payout operator reports
-the `settle()` tx:
+A wallet transfer in the API stays `QUEUED` until the principal is escrowed
+and the agent settles it. The API signs `settle()` itself with
+`SETTLE_PRIVATE_KEY` (falls back to `PRIVATE_KEY`) — that key's address
+**must equal the deployed escrow's `payoutOperator`**, or `settle()` reverts
+`not operator`. It never ships to the browser.
 
 ```bash
-# one-time env: ESCROW_ADDRESS (above) + SETTLE_RPC (or PAY_RPC)
-curl -s -X POST localhost:3000/v1/transfers/<id>/settle \
+# one-time env: ESCROW_ADDRESS (above) + SETTLE_RPC (or PAY_RPC) + USDG_TOKEN
+#                + SETTLE_PRIVATE_KEY (operator key, server-side only)
+
+# 1. the sender's wallet already called approve() + createQuote(); record it
+curl -s -X POST localhost:3000/v1/transfers/<id>/escrow \
   -H "Content-Type: application/json" \
-  -d '{"txHash":"0x98172bd1ea6e54991772a2fadf338175d5818edbb1e6f2013af64c1cf7b5b2d9"}'
-# → status PAID, settlement.quoteId / amountIn / recipient
+  -d '{"createQuoteTx":"0x<createQuote-tx>"}'
+# → escrow.quoteId, status QUEUED
+
+# 2. no body: the agent signs settle(), pays the recipient, verifies both
+curl -s -X POST localhost:3000/v1/transfers/<id>/settle \
+  -H "Content-Type: application/json" -d '{}'
+# → status PAID, settlement.quoteId / amountIn / recipient, payout.txHash
 ```
 
-Verification (fail-closed on RPC failure): receipt `status == 0x1`, a
-`Settled(quoteId,routeId,amountIn,amountOut)` log from `ESCROW_ADDRESS`,
-then `quotes(quoteId)` must show the transfer's wallet as `recipient`,
-`amountIn` equal to the transfer's USDG (6 decimals), and `settled == true`.
-A well-formed tx that fails any check returns `409 settlement_not_verified`
-and the transfer stays `QUEUED`.
+`/escrow` verification (fail-closed on RPC failure): receipt `status == 0x1`,
+a `QuoteCreated` log from `ESCROW_ADDRESS` whose recipient and `amountIn`
+match the transfer, then `quotes(quoteId)` must agree and still show
+`settled == false`. Auto-settle verification: a `Settled(...)` log plus
+`quotes(quoteId)` showing the transfer's wallet as recipient, that amount,
+and `settled == true`; then a token `Transfer` from the operator to the
+recipient for exactly the principal. A well-formed tx that fails any check
+returns `409` and the transfer stays `QUEUED`.
+
+The manual `{"txHash":"0x…"}` shape still works as a verify-only operator
+escape hatch — no sender ever pastes a hash.
 
 ## M-PESA Daraja (the phone-exit payout leg)
 

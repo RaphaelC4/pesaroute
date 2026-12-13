@@ -12,7 +12,7 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **464 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, verified escrow settlement, receipts, restart-survival, contracts | 1 min |
+| `npm test` | **486 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
 | `http://localhost:3000/deck` | **pitch deck** — 8 slides (hook, problem, agent, architecture, USDG×Arbitrum, proof, market, ask); Ctrl+P exports a PDF | 5 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
@@ -112,7 +112,9 @@ Judging criteria → our answer:
 - **Both reserved slots** ✅ Robinhood Chain (primary settlement) *and* Arbitrum (liquidity leg)
 
 **Autonomy stance:** level-B — *"Autonomous decisioning, human authorisation."* The agent
-decides route and risk; the human signs once; no key ever lives in the agent. Fail-closed:
+decides route and risk; a human signs off a REVIEW. The wallet exit's operator key
+lives server-side, never in the browser: it releases escrow to the operator, then
+the principal to the recipient, and both txs are verified before PAID. Fail-closed:
 if we cannot verify, we do not send.
 
 ## Straight answers (what judges ask)
@@ -134,12 +136,12 @@ if we cannot verify, we do not send.
   KES→NGN corridor shipped as config + tests on the same pipeline.
 - **"Sandbox today — then what?"** Same code path in production: live Daraja,
   production RPCs in `PAY_RPC`/`RISK_RPC`, the payout operator key in an HSM
-  (the API already assumes the agent never holds keys). USDG settlement and
-  anchoring are chain-agnostic — already proven on two testnets.
+  (today it is a server-side `SETTLE_PRIVATE_KEY` — the browser never sees it).
+  USDG settlement and anchoring are chain-agnostic — already proven on two testnets.
 
 ## Proof
 
-- **464 tests**: 97 engine + 335 API + 32 contracts — `npm test`
+- **486 tests**: 97 engine + 357 API + 32 contracts — `npm test`
 - **Restart survival**: kill the API mid-flight, boot it on the same state file —
   transfers, level-B approvals and replay protection intact (`persistence.test.ts`)
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
@@ -161,7 +163,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 464 tests — engine + api + contracts
+npm test                # 486 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:stack       # API on :3000 + every mock rail .env points at
                         # → open http://localhost:3000 (the UI)
@@ -180,15 +182,17 @@ instead of guessing.
 ## Status
 
 ✅ **Testnets:** `RemittanceEscrow` + `MemoAnchor` deployed on Robinhood testnet
-(46630) *and* Arbitrum Sepolia (421614) — full tUSDG round-trip (approve →
-createQuote → settle) **passed on both chains**: [docs/TESTNET.md](docs/TESTNET.md).
+(46630) *and* Arbitrum Sepolia (421614). The API now signs the wallet exit
+itself: sender `approve` → `createQuote` → `POST /escrow` → agent `settle` +
+recipient payout, all three txs verified `0x1` on Robinhood testnet
+(transfer `1a5c5df2`, quote `0x33325743…`): [docs/TESTNET.md](docs/TESTNET.md).
 ✅ Contracts, engine, agent, API, all four exits (M-PESA · naira bank ·
 airtime KES/NGN · wallet), fiat pay-in (₦ Paystack bank transfer +
 M-PESA STK), reverse corridor KES→NGN, x402 verification, receipts/anchoring, break-it
 suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
 **pitch deck** (8 slides at `GET /deck`, print-to-PDF),
 **durable state** (SQLite — restart-proof transfers + replay protection) —
-**464 tests green**.
+**486 tests green**.
 ✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
 **first live `ResultCode 0` payout → `PAID` (M-PESA `ULA030GWHY`, Dec 10
 2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service

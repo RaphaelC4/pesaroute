@@ -12,7 +12,7 @@
  * Run: npm run dev -w @pesaroute/api
  */
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { getQuotes, getQuotesAsync, USDG_TO_NGN, FX } from "../../engine/src/router.ts";
 import { assessRisk } from "../../engine/src/risk.ts";
@@ -24,6 +24,8 @@ import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
 import { verifySettlement } from "./settle.ts";
+import { verifyQuoteCreation, verifyErc20Transfer } from "./escrow.ts";
+import { castSend, settlePrivateKeyFromEnv, SignerUnavailableError } from "./signer.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStkCallback } from "./mpesa.ts";
 import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
@@ -78,6 +80,18 @@ const ESCROW_ADDRESS =
   process.env.ESCROW_ADDRESS || "0x924bF9b5292DaA5DD415119cF909a40aEB8B812C";
 const SETTLE_RPC = process.env.SETTLE_RPC || PAY_RPC || "";
 /**
+ * Server-side key that signs settle() and the recipient payout. Falls back
+ * to PRIVATE_KEY so a single-operator deployment needs no second secret.
+ * Never leaves this process; the browser never sees it.
+ */
+const SETTLE_PRIVATE_KEY = settlePrivateKeyFromEnv();
+/** Foundry cast binary for the signing shell-out. */
+const CAST_BIN = process.env.CAST_BIN || "cast";
+/** The operator address (the key's account) — payout logs must come from it. */
+const PAYOUT_OPERATOR = process.env.PAYOUT_OPERATOR;
+/** A second /settle for the same transfer while the first is signing. */
+const settlingInFlight = new Set<string>();
+/**
  * When set, /v1/quote reads real eth_gasPrice and labels it in the
  * response evidence. Dead RPC → 503 fail-closed, never a modelled number
  * dressed up as a chain read.
@@ -130,6 +144,26 @@ const transfers = new Map<string, Transfer>(
 function putTransfer(t: Transfer): void {
   transfers.set(t.id, t);
   getStateStore().saveTransfer(t);
+}
+
+/** A deterministic 32-byte id from a route label ("arb_curve" → bytes32). */
+function routeIdBytes32(label: string): string {
+  const utf8Hex = Buffer.from(label, "utf8").toString("hex");
+  if (utf8Hex.length <= 64) return "0x" + utf8Hex.padEnd(64, "0");
+  return "0x" + createHash("sha256").update(label, "utf8").digest("hex");
+}
+
+/**
+ * The escrow quote's routeId for a transfer. New records carry it; older
+ * ones get it from their signed receipt (the locked route that created
+ * them), and a receipt-less leftover falls back to the transfer id hash —
+ * still a stable bytes32, never a made-up rate.
+ */
+function routeIdFor(t: Transfer): string {
+  if (t.routeId && /^0x[0-9a-fA-F]{64}$/.test(t.routeId)) return t.routeId;
+  const route = getReceipt(t.id)?.route?.id;
+  if (route) return routeIdBytes32(route);
+  return "0x" + createHash("sha256").update(t.id, "utf8").digest("hex");
 }
 
 function json(res: import("node:http").ServerResponse, status: number, body: unknown) {
@@ -189,6 +223,9 @@ async function handle(
       // Whether this node can prove a wallet escrow release on-chain. The UI
       // says so up front instead of leaving the sender on an endless wait.
       settlement: Boolean(SETTLE_RPC && ESCROW_ADDRESS),
+      // Whether it can also sign settle() + the recipient payout. A node
+      // that verifies but cannot sign must not invite anyone to escrow.
+      signing: Boolean(SETTLE_RPC && ESCROW_ADDRESS && USDG_TOKEN && SETTLE_PRIVATE_KEY),
     });
   }
 
@@ -649,6 +686,9 @@ async function handle(
       ...(rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
         ? { amountOutNgn: best.amountOutMinor }
         : { amountOutKes: best.amountOutMinor }),
+      // the escrow quote's routeId — bytes32, so the sender's wallet can
+      // call createQuote() without guessing a hash from a label
+      routeId: routeIdBytes32(best.id),
       ...(payWithInfo ? { payWith: payWithInfo } : {}),
       ...(payInCur
         ? {
@@ -714,6 +754,8 @@ async function handle(
       ...(rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
         ? { amountOutNgn: best.amountOutMinor }
         : { amountOutKes: best.amountOutMinor }),
+      // bytes32 route id the sender's createQuote() must carry
+      routeId: transfers.get(id)!.routeId ?? routeIdFor(transfers.get(id)!),
       route: best,
       risk,
       evidenceSource: receipt.evidenceSource,
@@ -771,7 +813,8 @@ async function handle(
   if (req.method === "GET" && url.pathname === "/v1/transfers") {
     if (!isAuthorized(req)) return refuseAuth(res);
     const all = Array.from(transfers.values())
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .map((t) => ({ ...t, routeId: routeIdFor(t) }));
     return json(res, 200, { count: all.length, transfers: all });
   }
 
@@ -781,7 +824,7 @@ async function handle(
     if (!isAuthorized(req)) return refuseAuth(res);
     const t = transfers.get(statusMatch[1]);
     if (!t) return json(res, 404, { error: "transfer not found" });
-    return json(res, 200, t);
+    return json(res, 200, { ...t, routeId: routeIdFor(t) });
   }
 
   // ── Human approval (level-B autonomy gate) ────────────────
@@ -1109,11 +1152,131 @@ async function handle(
     }
   }
 
-  // ── Wallet settlement callback (on-chain USDG exit) ────────
-  // The operator releases escrowed USDG with RemittanceEscrow.settle() and
-  // reports that tx here. The API verifies the Settled event AND the quote
-  // (recipient, amount, settled flag) against the chain before flipping
-  // QUEUED → PAID. Step 3 of the flow: payout operator → chain → transfer.
+  // ── Wallet escrow funding (the principal really moved) ──────
+  // The sender's wallet approve()s USDG and calls createQuote(); this route
+  // proves that tx against the escrow before recording the quote. Nothing
+  // here moves money — it only refuses to believe a hash that doesn't prove
+  // the transfer's own principal is escrowed.
+  const escrowMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/escrow$/);
+  if (req.method === "POST" && escrowMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
+    const id = escrowMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (t.recipientType !== "wallet") {
+      return json(res, 409, {
+        error: "not_a_wallet_transfer",
+        message: "Only wallet exits escrow a quote — rail exits use /payout",
+      });
+    }
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    const createQuoteTx = String(body?.createQuoteTx ?? "");
+    if (!/^0x[0-9a-fA-F]{64}$/.test(createQuoteTx)) {
+      return json(res, 400, {
+        error: "invalid_tx_hash",
+        message: "Body must carry { createQuoteTx: 0x… 64 hex characters }",
+      });
+    }
+
+    // Idempotent for the same funding tx; a second, different quote can
+    // never overwrite the one this transfer is already bound to.
+    if (t.escrow) {
+      if (t.escrow.createQuoteTx.toLowerCase() === createQuoteTx.toLowerCase()) {
+        return json(res, 200, {
+          transfer_id: id,
+          status: t.status,
+          escrow: t.escrow,
+          note: "already recorded",
+        });
+      }
+      return json(res, 409, {
+        error: "escrow_already_recorded",
+        message: "This transfer is already bound to a different escrow quote",
+        escrow: t.escrow,
+      });
+    }
+    if (t.status !== "QUEUED") {
+      return json(res, 409, {
+        error: `transfer is ${t.status}`,
+        message: "Only QUEUED wallet transfers can be escrowed",
+      });
+    }
+    if (!SETTLE_RPC || !ESCROW_ADDRESS) {
+      return json(res, 503, {
+        error: "escrow_verification_unavailable",
+        failClosed: true,
+        reason: "ESCROW_ADDRESS and SETTLE_RPC (or PAY_RPC) are not configured",
+        message: "Escrow not recorded: the chain cannot be read",
+      });
+    }
+
+    const units = BigInt(Math.round(t.amountUsdg * 1e6));
+    const guard = await failClosed("escrow verification", () =>
+      verifyQuoteCreation(
+        {
+          rpc: createRpc(SETTLE_RPC),
+          escrow: ESCROW_ADDRESS,
+          recipient: t.recipient,
+          amountUsdgUnits: units,
+        },
+        createQuoteTx,
+      ),
+    );
+    if (!guard.ok) {
+      return json(res, 503, {
+        error: "escrow_verification_unavailable",
+        failClosed: true,
+        reason: guard.reason,
+        message: "Escrow not recorded: the chain could not be read",
+      });
+    }
+    if (!guard.value.ok) {
+      return json(res, 409, {
+        error: "escrow_not_verified",
+        reason: guard.value.reason,
+        message: "Not recorded — this tx does not prove the principal was escrowed for this transfer",
+      });
+    }
+
+    const q = guard.value.details;
+    if (q.expiresAt * 1000 <= Date.now()) {
+      return json(res, 409, {
+        error: "escrow_expired",
+        reason: `quote expired at ${new Date(q.expiresAt * 1000).toISOString()}`,
+        message: "The quote expired before it could be settled — fund a fresh quote",
+      });
+    }
+
+    const escrow = {
+      quoteId: q.quoteId,
+      createQuoteTx,
+      sender: q.sender,
+      amountIn: q.amountIn,
+      amountOut: q.amountOut,
+      routeId: q.routeId,
+      expiresAt: q.expiresAt,
+      recordedAt: Date.now(),
+    };
+    putTransfer({ ...t, escrow });
+    return json(res, 200, {
+      transfer_id: id,
+      status: t.status,
+      escrow,
+      note: "createQuote verified on-chain — the principal is escrowed",
+    });
+  }
+
+  // ── Wallet settlement (on-chain USDG exit) ─────────────────
+  // Two shapes, same route:
+  //   { txHash }  → verify-only (manual operator escape hatch, unchanged)
+  //   {} / empty  → the agent signs settle(), then pays the recipient, and
+  //                 verifies both before flipping QUEUED → PAID.
+  // The x402 fee is a separate treasury payment and is never part of this.
   const settleMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/settle$/);
   if (req.method === "POST" && settleMatch) {
     if (!isAuthorized(req)) return refuseAuth(res);
@@ -1132,7 +1295,17 @@ async function handle(
     } catch {
       return json(res, 400, { error: "invalid JSON" });
     }
-    const txHash = String(body?.txHash ?? "");
+
+    const hasManualTx =
+      body !== null && typeof body === "object" && Object.prototype.hasOwnProperty.call(body, "txHash");
+
+    if (!hasManualTx) {
+      // Agent auto-settle: the API holds the operator key server-side and
+      // releases the escrow itself, then pays the wallet recipient.
+      return await autoSettleTransfer(t, res);
+    }
+
+    const txHash = String(body.txHash ?? "").trim();
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
       return json(res, 400, {
         error: "invalid_tx_hash",
@@ -1893,6 +2066,228 @@ async function handle(
   }
 
   return json(res, 404, { error: "not found" });
+}
+
+/**
+ * Agent auto-settle — the API itself completes a funded wallet exit.
+ *
+ * Preconditions are all fail-closed: a quote must be recorded, the node
+ * must be able to read the chain, verify the token transfer, and sign.
+ * Steps, in order, each proved before the next:
+ *
+ *   1. settle(quoteId) signed by the operator key → settleTx persisted the
+ *      moment it is mined, so a crash before payout can be retried without
+ *      signing twice,
+ *   2. settle() verified on-chain with the existing verifier,
+ *   3. USDG.transfer(recipient, principal) signed by the same key,
+ *   4. the token Transfer verified on-chain,
+ *   5. the transfer flips to PAID with both proofs.
+ *
+ * Any throw leaves the transfer QUEUED (with settleTx recorded if step 1
+ * landed) and answers 503 failClosed. Nothing here touches the x402 fee.
+ */
+async function autoSettleTransfer(
+  initial: Transfer,
+  res: import("node:http").ServerResponse,
+): Promise<void> {
+  const id = initial.id;
+
+  if (initial.status === "PAID") {
+    return json(res, 200, {
+      transfer_id: id,
+      status: "PAID",
+      escrow: initial.escrow,
+      settlement: initial.walletSettlement,
+      ...(initial.walletPayout ? { payout: initial.walletPayout } : {}),
+      note: "already processed",
+    });
+  }
+  if (initial.status !== "QUEUED") {
+    return json(res, 409, {
+      error: `transfer is ${initial.status}`,
+      message: "Only QUEUED wallet transfers can be settled",
+    });
+  }
+  if (!initial.escrow) {
+    return json(res, 409, {
+      error: "escrow_not_funded",
+      fund: `POST /v1/transfers/${id}/escrow`,
+      message:
+        "The principal was never escrowed, so there is no quote to settle. " +
+        `The sender's wallet funds it first: POST /v1/transfers/${id}/escrow (approve USDG, then createQuote).`,
+    });
+  }
+  const escrow = initial.escrow;
+  if (!SETTLE_RPC || !ESCROW_ADDRESS) {
+    return json(res, 503, {
+      error: "settlement_verification_unavailable",
+      failClosed: true,
+      reason: "ESCROW_ADDRESS and SETTLE_RPC (or PAY_RPC) are not configured",
+      message: "Settlement not attempted: the chain cannot be read",
+    });
+  }
+  if (!USDG_TOKEN) {
+    return json(res, 503, {
+      error: "payout_verification_unavailable",
+      failClosed: true,
+      reason: "USDG_TOKEN is not configured",
+      message: "Settlement not attempted: the payout token cannot be verified",
+    });
+  }
+  if (!SETTLE_PRIVATE_KEY) {
+    return json(res, 503, {
+      error: "settlement_signing_unavailable",
+      failClosed: true,
+      reason: "SETTLE_PRIVATE_KEY / PRIVATE_KEY is not configured",
+      message: "Settlement not attempted: this node cannot sign the release",
+    });
+  }
+  if (settlingInFlight.has(id)) {
+    return json(res, 409, {
+      error: "settlement_in_progress",
+      message: "A settlement for this transfer is already in flight",
+    });
+  }
+
+  settlingInFlight.add(id);
+  try {
+    let t = initial;
+    const units = BigInt(Math.round(t.amountUsdg * 1e6));
+    const signerCfg = { rpc: SETTLE_RPC, privateKey: SETTLE_PRIVATE_KEY, castBin: CAST_BIN };
+
+    // 1. settle(quoteId) — skip signing when a previous attempt landed.
+    let settleTx = escrow.settleTx;
+    if (!settleTx) {
+      const sent = await castSend(signerCfg, ESCROW_ADDRESS, "settle(bytes32)", [escrow.quoteId]);
+      if (sent.status !== "0x1") {
+        return json(res, 503, {
+          error: "settlement_failed",
+          failClosed: true,
+          reason: `settle() reverted on-chain (status ${sent.status}, tx ${sent.txHash})`,
+          message: "Settlement not recorded — the transfer remains QUEUED",
+        });
+      }
+      settleTx = sent.txHash;
+      putTransfer({ ...t, escrow: { ...escrow, settleTx } });
+      t = transfers.get(id)!;
+    }
+
+    // 2. verify the release proves THIS transfer's quote.
+    const settleGuard = await failClosed("settlement verification", () =>
+      verifySettlement(
+        {
+          rpc: createRpc(SETTLE_RPC),
+          escrow: ESCROW_ADDRESS,
+          recipient: t.recipient,
+          amountUsdgUnits: units,
+        },
+        settleTx,
+      ),
+    );
+    if (!settleGuard.ok) {
+      return json(res, 503, {
+        error: "settlement_verification_unavailable",
+        failClosed: true,
+        reason: settleGuard.reason,
+        message: "Settlement signed but not verified: the chain could not be read",
+      });
+    }
+    if (!settleGuard.value.ok) {
+      return json(res, 409, {
+        error: "settlement_not_verified",
+        reason: settleGuard.value.reason,
+        settleTx,
+        message: "Not marked paid — this settle() tx does not prove the escrow released this transfer",
+      });
+    }
+    const settlement = {
+      ...settleGuard.value.details,
+      txHash: settleTx,
+      recordedAt: Date.now(),
+    };
+
+    // 3. pay the recipient — the released principal, exactly.
+    const paid = await castSend(signerCfg, USDG_TOKEN, "transfer(address,uint256)", [
+      t.recipient,
+      units.toString(),
+    ]);
+    if (paid.status !== "0x1") {
+      return json(res, 503, {
+        error: "payout_failed",
+        failClosed: true,
+        reason: `payout reverted on-chain (status ${paid.status}, tx ${paid.txHash})`,
+        settleTx,
+        message: "Escrow released but the recipient payout failed — retry /settle",
+      });
+    }
+
+    // 4. verify the recipient actually received it.
+    const payoutGuard = await failClosed("payout verification", () =>
+      verifyErc20Transfer(
+        { rpc: createRpc(SETTLE_RPC), token: USDG_TOKEN },
+        paid.txHash,
+        {
+          ...(PAYOUT_OPERATOR ? { from: PAYOUT_OPERATOR } : {}),
+          to: t.recipient,
+          amountUnits: units,
+        },
+      ),
+    );
+    if (!payoutGuard.ok) {
+      return json(res, 503, {
+        error: "payout_verification_unavailable",
+        failClosed: true,
+        reason: payoutGuard.reason,
+        settleTx,
+        payoutTx: paid.txHash,
+        message: "Payout signed but not verified: the chain could not be read",
+      });
+    }
+    if (!payoutGuard.value.ok) {
+      return json(res, 409, {
+        error: "payout_not_verified",
+        reason: payoutGuard.value.reason,
+        settleTx,
+        payoutTx: paid.txHash,
+        message: "Not marked paid — this tx does not prove the recipient received the principal",
+      });
+    }
+    const payout = { ...payoutGuard.value.details, recordedAt: Date.now() };
+
+    // 5. both proofs in hand — flip QUEUED → PAID.
+    putTransfer({
+      ...t,
+      status: "PAID",
+      escrow: { ...escrow, settleTx },
+      walletSettlement: settlement,
+      walletPayout: payout,
+    });
+    return json(res, 200, {
+      transfer_id: id,
+      status: "PAID",
+      escrow: { ...escrow, settleTx },
+      settlement,
+      payout,
+      note: "agent settled the escrow and paid the recipient — both verified on-chain",
+    });
+  } catch (err) {
+    if (err instanceof SignerUnavailableError) {
+      return json(res, 503, {
+        error: "settlement_signing_unavailable",
+        failClosed: true,
+        reason: err.message,
+        message: "Settlement not attempted: this node cannot sign the release",
+      });
+    }
+    return json(res, 503, {
+      error: "settlement_failed",
+      failClosed: true,
+      reason: (err as Error).message,
+      message: "Settlement did not complete — the transfer remains QUEUED (settle tx is recorded if it landed)",
+    });
+  } finally {
+    settlingInFlight.delete(id);
+  }
 }
 
 /**

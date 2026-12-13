@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 464 green
+npm test                     # confirm 486 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:stack            # terminal 2 — API + UI on :3000 + every mock rail
                              # (NairaLine 3155, AirtimeLine 3156) so no payout
@@ -55,7 +55,9 @@ Camera catches the loop:
 - 💥 drama: a blocklisted SIM comes back → **REFUSED**
 
 > "Three tools, real evidence — chain reads for wallets, SIM signals for phones —
-> and the money only moves when the human signs once. The agent never holds a key."
+> and the money only moves when the human signs once. The LLM agent never holds
+> a key: the wallet exit's operator key is server-side, and it only ever releases
+> escrow to the operator, then to the recipient."
 
 ## Beat 3 — The x402 API (25s)
 
@@ -75,6 +77,18 @@ curl -s localhost:3000/v1/transfers -H "Content-Type: application/json" \
   -H "X-Payment-Signature: <second-tx-hash>" \
   -d '{"amountUsdg":200,"recipient":"0712345678","phoneAgeDays":800}' | head -30
 # → recipientType: "phone", evidenceSource: "phone-signals", exit: M-PESA
+
+# 4. wallet exit: the sender's wallet escrows the principal itself —
+#    approve(escrow, 200 USDG), then createQuote(recipient, 200, KES-minor,
+#    routeId, ttl). The API verifies that tx before recording the quote:
+curl -s -X POST localhost:3000/v1/transfers/<wallet-transfer-id>/escrow \
+  -H "Content-Type: application/json" -d '{"createQuoteTx":"0x<createQuote-tx>"}' | head -20
+# → escrow.quoteId 0x…, status: QUEUED
+
+# 5. the API signs settle() itself, pays the recipient, and verifies both:
+curl -s -X POST localhost:3000/v1/transfers/<wallet-transfer-id>/settle \
+  -H "Content-Type: application/json" -d '{}' | head -20
+# → status: PAID, settlement.quoteId 0x…, payout.txHash 0x…
 ```
 
 > "Other apps pay for this API in USDG — x402. The server doesn't trust the
@@ -123,12 +137,19 @@ the way a user would:
   Daraja ResultURL callback flips the tape to **PAID**, M-PESA tx id shows
   (**simulate ResultURL callback → PAID** sits there for the moment before
   the callback lands — accepted ≠ paid, it never marks itself done)
+- wallet exit (sender's wallet — three popups, no hash pasting): amount **1**,
+  recipient **0x2222…** → pay the 0.05 USDG fee → `QUEUED` → press
+  **fund escrow · $1.00 USDG** → approve USDG → createQuote → the agent
+  signs settle() and pays the recipient → tape **PAID**. The manual
+  **Operator:** disclosure stays for a CLI-verified settle tx, not for the
+  sender.
 - back on **Home**, the Recent activity row reads **Delivered** (plain
   language, live status) — click any row to reopen its receipt on the
   **Receipt** page
 
 > "Same loop the API does, but you can watch every decision print as a
-> receipt. One human signature in the middle — the agent never holds a key."
+> receipt. One human signature in the middle — the agent prepares, a human
+> authorises."
 
 ## Beat 3d — the corridor flips (15s)
 
@@ -217,16 +238,18 @@ cd contracts && LEDGER_FILE=../api/data/pending-anchors.json \
 cast call <anchor-address> "isAnchored(bytes32)(bool)" <hash> --rpc-url http://127.0.0.1:8545
 # → true
 
-# wallet exit: the payout operator reports its settle() tx; the API reads the
-# chain and only then flips QUEUED → PAID (Settled event + quote recipient/amount)
-curl -s -X POST localhost:3000/v1/transfers/<wallet-transfer-id>/settle \
-  -H "Content-Type: application/json" -d '{"txHash":"0x<settle-tx>"}' | head -20
-# → status: PAID, settlement.quoteId 0x…
+# wallet exit: the sender's wallet approve()s USDG and createQuote()s; the
+# API signs settle() itself, pays the recipient, and verifies both on-chain
+# before flipping QUEUED → PAID. No sender-side hash is ever pasted.
+curl -s localhost:3000/v1/transfers/<wallet-transfer-id> | head -20
+# → escrow.quoteId 0x…, walletSettlement.quoteId 0x…, walletPayout.txHash 0x…
+# (the Operator: disclosure in the UI is the manual /settle {"txHash"} path)
 ```
 
-> In the console a wallet transfer's tape shows **waiting for the payout
-> operator's settle() tx** and flips to PAID by itself when the callback's
-> proof verifies. No proof, no PAID.
+> In the console a wallet transfer's tape shows **fund escrow · $X USDG**
+> while unfunded, then **escrowed · quote 0x… · the agent is settling**, and
+> flips to **PAID** by itself once the agent's settle() and recipient payout
+> both verify. No proof, no PAID.
 
 > "Every decision becomes a canonical receipt, hashed and anchored on-chain.
 > Change one byte and verification screams TAMPERED."

@@ -32,6 +32,11 @@ export interface Transfer {
   amountOutKes?: number;
   /** NGN the recipient gets on the naira exit (USDG-hub off-ramp spoke). */
   amountOutNgn?: number;
+  /**
+   * The chosen route as bytes32 (the escrow quote's routeId). Written at
+   * creation; older transfers derive it from their receipt when served.
+   */
+  routeId?: string;
   createdAt: number;
   /** Level-B human approval (present only when a REVIEW was approved). */
   approvedBy?: string;
@@ -59,6 +64,40 @@ export interface Transfer {
     submittedAt: number;
     providerReference?: string;
     resultDesc?: string;
+  };
+  /**
+   * Wallet exit — the sender's escrow funding. The principal (amountUsdg)
+   * is held by RemittanceEscrow until the API settles it; the x402 fee is a
+   * separate payment to the treasury and never part of this record.
+   */
+  escrow?: {
+    quoteId: string;
+    createQuoteTx: string;
+    sender: string;
+    /** 6-decimal USDG units, decimal string. */
+    amountIn: string;
+    /** KES minor units, decimal string. */
+    amountOut: string;
+    routeId: string;
+    /** Unix seconds. */
+    expiresAt: number;
+    recordedAt: number;
+    /** Written immediately after settle() is mined (before the payout leg). */
+    settleTx?: string;
+  };
+  /**
+   * Wallet exit — the verified operator → recipient USDG transfer that
+   * completes the payout leg. Written only after the API reads the token's
+   * Transfer event back from the chain.
+   */
+  walletPayout?: {
+    txHash: string;
+    blockNumber: string;
+    from: string;
+    to: string;
+    /** 6-decimal USDG units, decimal string. */
+    amount: string;
+    recordedAt: number;
   };
   /**
    * Wallet exit — the verified escrow settlement that turns QUEUED into

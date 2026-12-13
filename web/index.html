@@ -1177,6 +1177,8 @@ let busy = false;
 let current = null;
 /** null = not asked yet; false = this node cannot prove an escrow release. */
 let settlementReady = null;
+/** null = not asked yet; false = this node cannot sign settle() + payout. */
+let signingReady = null;
 /** Currency of the last quote's exit leg (fresh-quote tape previews). */
 let quoteOutCur = "KES";
 /** FX evidence of the last quote — the pay-with selector shows modelled
@@ -2195,6 +2197,7 @@ function timelineSteps(t) {
     }
   } else {
     const ws = t.walletSettlement;
+    const esc = t.escrow;
     const done = t.status === "PAID";
     if (t.status === "REVIEW") {
       steps.push({ label: "human approval (level-B)", state: "now", note: "payout locked until a human signs once" });
@@ -2202,18 +2205,27 @@ function timelineSteps(t) {
       steps.push({ label: "human approval (level-B)", state: "done", note: `signed by ${t.approvedBy}` });
     }
     steps.push({
-      label: "escrow settlement (on-chain USDG)",
-      state: ws || done ? "done" : "now",
-      note: ws
-        ? `settle() verified · tx ${String(ws.txHash).slice(0, 10)}…`
-        : "waiting for the payout operator's settle() tx — verified before PAID",
+      label: "escrow funding (sender's wallet)",
+      state: esc || done ? "done" : "now",
+      note: esc
+        ? `quote ${String(esc.quoteId).slice(0, 10)}… · principal in escrow`
+        : "approve USDG + createQuote — one button",
     });
     steps.push({
-      label: "payout leg complete (operator release)",
-      state: done ? "done" : "pending",
-      note: done
-        ? "settle() releases the escrow after the wallet payout completes"
-        : "the operator reports the tx only after paying the wallet",
+      label: "settle() by the agent",
+      state: ws || done ? "done" : esc ? "now" : "pending",
+      note: ws
+        ? `settle() verified · tx ${String(ws.txHash).slice(0, 10)}…`
+        : esc
+          ? "the API signs as operator, then verifies on-chain"
+          : "runs after the escrow lands",
+    });
+    steps.push({
+      label: "recipient paid on-chain",
+      state: t.walletPayout || done ? "done" : "pending",
+      note: t.walletPayout
+        ? `USDG transfer verified · tx ${String(t.walletPayout.txHash).slice(0, 10)}…`
+        : "operator → recipient, verified before PAID",
     });
     steps.push({ label: "receipt anchored (MemoAnchor)", state: "pending", note: "anchor() posts the SHA-256 memo hash" });
   }
@@ -2315,23 +2327,38 @@ function renderActions() {
       btns.push(`<button class="primary" id="actPayout">retry payout</button>`);
     }
   } else if (t.status === "QUEUED") {
-    // Wallet exit: the payout operator releases the escrow, and the API
-    // verifies that settle() tx on-chain by itself (this tape polls). The
-    // sender never pastes a hash — the only manual form is the operator's.
-    const note = settlementReady === false
-      ? "This node has no escrow configured (ESCROW_ADDRESS / SETTLE_RPC), so it cannot verify a wallet exit here."
-      : "The payout operator releases the escrow on-chain — this tape verifies that settle() tx itself and flips to PAID. Nothing to paste.";
-    btns.push(
-      `<div class="settlewait" style="flex:1 1 100%">${esc(note)}</div>`,
-      `<button id="actCheckSettle">check settlement</button>`,
-      `<details class="opsettle" style="flex:1 1 100%">
-        <summary>Operator: verify an existing settle() tx</summary>
-        <div class="hashform">
-          <input id="settleHash" placeholder="settle() tx (0x… 64 characters)" spellcheck="false" aria-label="Escrow settlement transaction">
-          <button class="primary" id="actSettle">verify settlement</button>
-        </div>
-      </details>`,
-    );
+    // Wallet exit: the sender funds the escrow with one click (approve +
+    // createQuote). The agent then signs settle() and pays the recipient —
+    // this tape verifies both on-chain by itself, so the sender never
+    // pastes a hash. The only manual form is the operator's escape hatch.
+    const principal = Number(t.amountUsdg).toLocaleString("en-US",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (t.escrow) {
+      btns.push(
+        `<div class="settlewait" style="flex:1 1 100%">Escrowed · quote <b>${esc(String(t.escrow.quoteId).slice(0, 12))}…</b> — the agent is settling and paying the recipient. Nothing to paste.</div>`,
+        `<button id="actCheckSettle">check settlement</button>`,
+        operatorSettleForm(),
+      );
+    } else if (settlementReady === false) {
+      btns.push(
+        `<div class="settlewait" style="flex:1 1 100%">${esc("This node has no escrow configured (ESCROW_ADDRESS / SETTLE_RPC), so it cannot verify a wallet exit here.")}</div>`,
+        `<button id="actCheckSettle">check settlement</button>`,
+        operatorSettleForm(),
+      );
+    } else if (signingReady === false) {
+      btns.push(
+        `<div class="settlewait" style="flex:1 1 100%">${esc("This node can verify the escrow but has no settlement key (SETTLE_PRIVATE_KEY), so it cannot settle. Nothing was sent — hold your USDG.")}</div>`,
+        `<button id="actCheckSettle">check settlement</button>`,
+        operatorSettleForm(),
+      );
+    } else {
+      btns.push(
+        `<div class="settlewait" style="flex:1 1 100%">Escrow the <b>$${esc(principal)} principal</b> — the 0.05 USDG API fee is already paid. You approve USDG, the agent settles and pays the recipient.</div>`,
+        `<button class="primary" id="actFundEscrow">fund escrow · $${esc(principal)} USDG</button>`,
+        `<button id="actCheckSettle">check settlement</button>`,
+        operatorSettleForm(),
+      );
+    }
   }
   btns.push(`<button id="actRefresh">refresh status</button>`);
   if (t.receiptHash) btns.push(`<button id="actVerify">verify receipt integrity</button>`);
@@ -2347,6 +2374,7 @@ function renderActions() {
   on("actPayout", doPayout);
   on("actCallback", doCallback);
   on("actSettle", doSettle);
+  on("actFundEscrow", () => void fundEscrow());
   on("actCheckSettle", () => void checkSettlement());
   on("actRefresh", doRefresh);
   on("actVerify", doVerify);
@@ -2397,8 +2425,216 @@ async function doApprove() {
   } finally { setBusy(false); }
 }
 
+/** The operator's manual settle() form — an escape hatch for the run of
+ *  show, not the sender's job. Hidden behind a disclosure on purpose. */
+function operatorSettleForm() {
+  return `<details class="opsettle" style="flex:1 1 100%">
+        <summary>Operator: verify an existing settle() tx</summary>
+        <div class="hashform">
+          <input id="settleHash" placeholder="settle() tx (0x… 64 characters)" spellcheck="false" aria-label="Escrow settlement transaction">
+          <button class="primary" id="actSettle">verify settlement</button>
+        </div>
+      </details>`;
+}
+
+/** bytes32 hex or null — the API now carries routeId on every transfer. */
+function bytes32Of(v) {
+  const hex = String(v || "").toLowerCase().replace(/^0x/, "");
+  return /^[0-9a-f]{64}$/.test(hex) ? "0x" + hex : null;
+}
+
+function txHashOrNull(v) {
+  const s = String(v || "");
+  return /^0x[0-9a-fA-F]{64}$/.test(s) ? s : null;
+}
+
+/**
+ * The sender's one button: fund the escrow, then let the agent finish.
+ *
+ * Read balance → approve(escrow, principal) → createQuote(recipient,
+ * principal, KES minor units, routeId, 900s) → POST /escrow → POST /settle
+ * with no body. The API signs settle() and the recipient payout itself and
+ * verifies both; this tape polls and flips to PAID. The x402 fee was a
+ * separate treasury payment — it is never part of the escrowed principal.
+ */
+async function fundEscrow() {
+  if (!current) return;
+  const id = current.transfer_id || current.id;
+  const btn = document.getElementById("actFundEscrow");
+  const label = btn ? btn.textContent : "fund escrow";
+  let done = false;
+  const set = (txt) => { if (btn) btn.textContent = txt; };
+  const fail = (text) => {
+    say("err", text);
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  };
+
+  const recipient = String(current.recipient || "");
+  const units = BigInt(Math.round(Number(current.amountUsdg) * 1e6));
+  const kes = Number(current.amountOutKes);
+  const amountOut = Number.isFinite(kes) ? BigInt(Math.round(kes * 100)) : 0n;
+  const routeId = bytes32Of(current.routeId);
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
+    return fail("This transfer has no wallet address to escrow for. Nothing was sent.");
+  }
+  if (units <= 0n) return fail("This transfer has no principal to escrow. Nothing was sent.");
+  if (amountOut <= 0n) {
+    return fail("This transfer has no locked KES payout to quote against. Nothing was sent.");
+  }
+  if (!routeId) {
+    return fail("This transfer carries no routeId — refresh the tape and try again. Nothing was sent.");
+  }
+  if (!window.ethereum) {
+    return fail("No browser wallet detected — install MetaMask or Rabby. Nothing was sent.");
+  }
+
+  setBusy(true);
+  try {
+    if (!walletAddr) {
+      set("connecting wallet…");
+      await connectWallet();
+      if (!walletAddr) return fail("Wallet not connected — nothing was sent.");
+    }
+
+    set("checking network…");
+    let chainId = null;
+    try { chainId = String(await rpc("eth_chainId")).toLowerCase(); } catch { /* handled below */ }
+    let chain = CHAINS[chainId];
+    if (!chain) {
+      set("switching network…");
+      await switchChain(DEFAULT_CHAIN);
+      try { chainId = String(await rpc("eth_chainId")).toLowerCase(); } catch { chainId = null; }
+      chain = CHAINS[chainId];
+      if (!chain) {
+        return fail("This wallet is not on a supported testnet (Arbitrum Sepolia or Robinhood Testnet). Nothing was sent.");
+      }
+    }
+    if (!chain.escrow) {
+      return fail(`No escrow address is configured for ${chain.name}. Nothing was sent.`);
+    }
+
+    set("checking USDG balance…");
+    let bal = 0n;
+    try {
+      const res = await rpc("eth_call", [{
+        to: chain.token,
+        data: "0x70a08231" + pad32(walletAddr),
+      }, "latest"]);
+      bal = BigInt(res || "0x0");
+    } catch {
+      return fail(`Could not read your USDG balance on ${chain.name} — nothing was sent.`);
+    }
+    if (bal < units) {
+      return fail(
+        `Insufficient USDG on ${chain.name}: you hold **${(Number(bal) / 10 ** chain.decimals).toLocaleString("en-US")}** ` +
+        `and the escrow needs **${current.amountUsdg} USDG**. The 0.05 USDG fee is separate and already paid. Nothing was sent.`,
+      );
+    }
+
+    set("approving…");
+    let approveHash = null;
+    try {
+      approveHash = txHashOrNull(await rpc("eth_sendTransaction", [{
+        from: walletAddr, to: chain.token, value: "0x0",
+        data: ERC20_APPROVE + pad32(chain.escrow) + pad32(units.toString(16)),
+      }]));
+    } catch (err) {
+      return fail(`Wallet declined the USDG approval (${(err && (err.code || err.message)) || "rejected"}). Nothing was sent.`);
+    }
+    if (!approveHash) return fail("The wallet returned an unexpected approval id — nothing was escrowed.");
+
+    set("waiting for approval…");
+    const approveRc = await waitReceipt(approveHash);
+    if (!approveRc) {
+      return fail(`Approval tx \`${approveHash.slice(0, 14)}…\` is still pending — wait for it, then fund again. Nothing was escrowed.`);
+    }
+    if (approveRc.status && approveRc.status !== "0x1") {
+      return fail(`Approval reverted on ${chain.name} — nothing was escrowed.`);
+    }
+
+    set("escrowing…");
+    let quoteHash = null;
+    try {
+      quoteHash = txHashOrNull(await rpc("eth_sendTransaction", [{
+        from: walletAddr, to: chain.escrow, value: "0x0",
+        data:
+          QUOTE_CREATE +
+          pad32(recipient) +
+          pad32(units.toString(16)) +
+          pad32(amountOut.toString(16)) +
+          pad32(routeId) +
+          pad32(BigInt(900).toString(16)),
+      }]));
+    } catch (err) {
+      return fail(`Wallet declined the escrow quote (${(err && (err.code || err.message)) || "rejected"}). Nothing was escrowed.`);
+    }
+    if (!quoteHash) return fail("The wallet returned an unexpected quote id — nothing was escrowed.");
+
+    set("waiting for the quote…");
+    const quoteRc = await waitReceipt(quoteHash);
+    if (!quoteRc) {
+      return fail(`createQuote tx \`${quoteHash.slice(0, 14)}…\` is still pending — wait for it, then fund again.`);
+    }
+    if (quoteRc.status && quoteRc.status !== "0x1") {
+      return fail(`createQuote reverted on ${chain.name} — nothing was escrowed.`);
+    }
+
+    set("verifying…");
+    const r = await post(`/v1/transfers/${id}/escrow`, { createQuoteTx: quoteHash });
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/escrow`, r.status, r.ms,
+      r.status === 200
+        ? `quote ${String(r.body.escrow.quoteId).slice(0, 10)}… verified`
+        : r.body && (r.body.reason || r.body.error));
+    if (r.status !== 200) {
+      return fail(
+        `Escrow funded but not recorded (${r.status}): **${(r.body && (r.body.reason || r.body.message || r.body.error)) || "refused"}**. ` +
+        `The quote exists on-chain — refresh the tape before funding again.`,
+      );
+    }
+    current = { ...current, ...r.body, transfer_id: r.body.transfer_id || current.transfer_id };
+
+    set("settling…");
+    const slow = setTimeout(() => { if (!done) set("paying recipient…"); }, 12000);
+    let s;
+    try {
+      s = await post(`/v1/transfers/${id}/settle`, {});
+    } finally {
+      clearTimeout(slow);
+    }
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/settle`, s.status, s.ms,
+      s.status === 200 ? "agent signed settle() + payout" : s.body && (s.body.reason || s.body.error));
+    if (s.status !== 200) {
+      await refreshTape();
+      return fail(
+        `Escrow funded and verified, but the agent could not settle yet (${s.status}): ` +
+        `**${(s.body && (s.body.reason || s.body.message || s.body.error)) || "refused"}**. ` +
+        `The principal is safe in escrow — the agent's settle + payout is the only remaining step.`,
+      );
+    }
+
+    done = true;
+    current = {
+      ...current,
+      ...s.body,
+      ...(s.body.settlement ? { walletSettlement: s.body.settlement } : {}),
+      ...(s.body.payout ? { walletPayout: s.body.payout } : {}),
+      transfer_id: s.body.transfer_id || current.transfer_id,
+    };
+    if (btn) btn.textContent = "paid";
+    renderTape();
+    say("bot",
+      `**Paid** — the agent signed settle() on quote \`${String(s.body.settlement.quoteId).slice(0, 12)}…\` ` +
+      `and sent **${current.amountUsdg} USDG** to \`${shortAddr(recipient)}\`. Both txs are verified on-chain; the tape is **PAID**.`);
+    void loadActivity();
+  } finally {
+    setBusy(false);
+    if (!done && btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
 /** Sender-side check for a wallet exit: re-read the tape. The API verifies
- *  the operator's settle() tx itself, so there is nothing to paste. */
+ *  the settlement and payout itself, so there is nothing to paste. */
 async function checkSettlement() {
   if (settlementReady === false) {
     say("err",
@@ -2409,8 +2645,11 @@ async function checkSettlement() {
   await refreshTape();
   if (current && current.status === "QUEUED") {
     say("bot",
-      "Still **QUEUED**. The tape flips to **PAID** on its own the moment the payout operator's " +
-      "settle() tx is mined and verifies against the escrow quote.");
+      current.escrow
+        ? `Still **QUEUED**. Quote \`${String(current.escrow.quoteId).slice(0, 12)}…\` is escrowed — the ` +
+          "agent signs settle(), then pays the recipient. The tape flips to **PAID** when both verify on-chain."
+        : "Still **QUEUED**. The principal is not escrowed yet — use **fund escrow** above. " +
+          "The 0.05 USDG fee is already paid; the escrow is the transfer itself.");
   }
 }
 
@@ -3094,12 +3333,14 @@ const CHAINS = {
     name: "Arbitrum Sepolia",
     rpc: "https://sepolia-rollup.arbitrum.io/rpc",
     token: "0xFFC95faa3d63Cde504a05B567C600B78C0b41892",
+    escrow: "0x924bF9b5292DaA5DD415119cF909a40aEB8B812C",
     decimals: 6,
   },
   "0xb626": {
     name: "Robinhood Testnet",
     rpc: "https://rpc.testnet.chain.robinhood.com",
     token: "0x7E955252E15c84f5768B83c41a71F9eba181802F",
+    escrow: "0x924bF9b5292DaA5DD415119cF909a40aEB8B812C",
     decimals: 6,
   },
 };
@@ -3221,6 +3462,10 @@ async function readBalance() {
 const PAY_NET_CHAIN = { "arbitrum-sepolia": "0x66eee", "robinhood-testnet": "0xb626" };
 /** ERC-20 transfer(address,uint256). */
 const ERC20_TRANSFER = "0xa9059cbb";
+/** ERC-20 approve(address,uint256). */
+const ERC20_APPROVE = "0x095ea7b3";
+/** RemittanceEscrow createQuote(address,uint256,uint256,bytes32,uint256). */
+const QUOTE_CREATE = "0xfda9516b";
 
 function pad32(hex) {
   return String(hex).replace(/^0x/i, "").toLowerCase().padStart(64, "0");
@@ -3630,6 +3875,7 @@ function boot() {
     const r = await api("/health");
     const ok = r.status === 200;
     if (ok && r.body && typeof r.body.settlement === "boolean") settlementReady = r.body.settlement;
+    if (ok && r.body && typeof r.body.signing === "boolean") signingReady = r.body.signing;
     dot.className = "dot " + (ok ? "ok" : "bad");
     htext.textContent = ok ? "api live" : "api down";
   }
