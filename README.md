@@ -20,7 +20,7 @@
 | `npm run dev:api`, then `curl localhost:3000/v1/transfers` | **x402**: 402 quote → pay 0.05 USDG on-chain → retry with tx hash → 202 with on-chain proof | 30 s |
 | Read [docs/BREAK_IT.md](docs/BREAK_IT.md) | every attack we tried, the defence that stops it, and our honest limitations | 3 min |
 | Read [docs/JUDGING.md](docs/JUDGING.md) | rubric mapping + prize/milestone mechanics | 2 min |
-| Read [docs/MAINNET.md](docs/MAINNET.md) | the real-money run: Arbitrum One deploy + one USDG transfer, ~$1 | 5 min |
+| Read [docs/MAINNET.md](docs/MAINNET.md) | the real-money run: Arbitrum One deploy + one $20 transfer, ~$1 of spend | 5 min |
 
 No `npm install` — zero runtime dependencies. Node ≥ 24 (native TS + built-in SQLite) + Foundry.
 
@@ -179,6 +179,12 @@ not running. External URLs (the Safaricom sandbox) are left alone.
 Real LLM: set `OPENAI_API_KEY`. Real chain reads: set `RISK_RPC` / `QUOTE_RPC` /
 `PAY_RPC` (see `.env.example`) — with them set, dead RPCs refuse (503 fail-closed)
 instead of guessing.
+
+**No funded wallet?** Leave `PAY_RPC` empty: the 402 then offers a **demo nonce**
+(a header, no chain payment — the card says so). With `PAY_RPC` set the 0.05 USDG
+fee is verified on-chain, which is the real x402 proof. The fee is the product's
+toll per API call, not a percentage: 0.025% on a $200 send, 5% on a $1 one — and
+$1 is below the rail's ~$1.01 break-even, so the router refuses it either way.
 
 ## Status
 

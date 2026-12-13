@@ -1250,6 +1250,10 @@ let fundCur = "USDG";
 /** Last quoted route — the tape keeps showing it after assess (current is
  *  still null until the transfer exists, which would otherwise wipe it). */
 let lastRoute = null;
+/** Every candidate the router priced for that quote, cheapest first, plus
+ *  its provenance — the tape shows what the agent rejected and why. */
+let lastRoutes = [];
+let lastEvidence = null;
 /** Active corridor — the pay-with pill sets it (M-PESA KES → reverse,
  *  NGN bank → forward); quote/assess/create follow it. NGN_KES is phase 1,
  *  KES_NGN is the reverse corridor (spoke #5). */
@@ -1534,6 +1538,10 @@ function updateSendHelp() {
   const v = Number($("amount").value);
   if (!Number.isFinite(v) || v <= 0) {
     l.textContent = "Type an amount to see what it costs";
+  } else if (v < 2) {
+    // The cheapest route carries a ~$0.95 fixed cost, so sub-$2 sends are
+    // refused at the quote. Say so before the 400, not after.
+    l.textContent = "$" + v + " is below the ~$1.01 break-even — the rail's ~$0.95 fixed cost dominates";
   } else if (ngnRate) {
     l.textContent = "You send \u2248 \u20a6" + Math.round(v * ngnRate).toLocaleString("en-US");
   } else {
@@ -1558,6 +1566,8 @@ async function runFlow(spec) {
   // hybridise with this run's quote/assess
   current = null;
   lastRoute = null;
+  lastRoutes = [];
+  lastEvidence = null;
   lastReceiptHash = null;
   tapeActions.hidden = true;
   tapeActions.innerHTML = "";
@@ -1593,10 +1603,15 @@ async function runFlow(spec) {
     const outCur = payout === "naira" || (payout === "airtime" && /^air:\+234/.test(spec.recipient)) ? "NGN" : "KES";
     quoteOutCur = outCur;
     lastFx = (q.body && q.body.evidence && q.body.evidence.fx) || null;
-    renderRoute(route);
+    renderRoute(route, q.body.routes, q.body.evidence);
+    const alts = (q.body.routes || []).filter((r) => r.id !== route.id);
+    const runner = alts.filter((r) => r.liquidityOk !== false)[0];
     say("bot",
-      `Best route found: **${route.label}** — costs ${route.totalCostUsdg} USDG, ` +
-      `arrives in ~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.`);
+      `Agent picked **${route.label}** — cheapest of ${q.body.routes.length}: ` +
+      `${route.totalCostUsdg} USDG, ~${route.etaSeconds}s, recipient gets **${route.amountOutMinor} ${outCur}**.` +
+      (runner
+        ? ` Runner-up: ${runner.label} at +${(Number(runner.totalCostUsdg) - Number(route.totalCostUsdg)).toFixed(4)} USDG.`
+        : ""));
 
     // 2 ── free risk pre-check (know before you pay)
     const ap = "/v1/assess";
@@ -1722,6 +1737,9 @@ function withPayWith(spec, payCur) {
 function render402(spec, acc, x, route) {
   goStale(); // only the newest payment card may be acted on
   const amt = Number(spec.amountUsdg) || 0;
+  const feeUnits = Number(acc.maxAmountRequired || 50000) / 1e6;
+  const feePct = amt > 0 ? (feeUnits / amt) * 100 : 0;
+  const feePctText = feePct >= 1 ? feePct.toFixed(1) + "%" : feePct.toFixed(3) + "%";
   const fx = lastFx || {};
   const ngnRate = Number(fx.usdgToNgn) || null;
   const kesRate = Number(fx.usdgToKes) || null;
@@ -1736,7 +1754,7 @@ function render402(spec, acc, x, route) {
   const el = card(`
     <h4><span class="dot" style="background:var(--amber)"></span>x402 payment required</h4>
     <dl class="kv">
-      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.05 USDG"} (exact)</dd>
+      <dt>price</dt><dd class="amber">${acc.maxAmountRequired ? (Number(acc.maxAmountRequired) / 1e6) + " USDG" : "0.05 USDG"} (exact)${amt > 0 ? ` · ${feePctText} of this send` : ""}</dd>
       <dt>asset</dt><dd>${esc(acc.asset || "USDG")} · 6 decimals</dd>
       <dt>pay to</dt><dd>${esc(acc.payTo || "—")}</dd>
       <dt>network</dt><dd>${esc(acc.network || "—")}</dd>
@@ -2058,14 +2076,22 @@ function doFundFlow() {
 }
 
 /* ── receipt tape ─────────────────────────────────────────── */
-function renderRoute(route) {
+function renderRoute(route, routes, evidence) {
   lastRoute = route;
+  lastRoutes = routes || [route];
+  lastEvidence = evidence || null;
   // route preview shows up on the tape as soon as it's known
   if (!current) {
     tapeHost.innerHTML = tapeSkeleton();
     $("tapeStamp").textContent = "quoted";
   }
-  fillTapeSections({ route, risk: current && current.risk, preview: true });
+  fillTapeSections({
+    route,
+    risk: current && current.risk,
+    preview: true,
+    routes: lastRoutes,
+    evidence: lastEvidence,
+  });
 }
 
 function renderRisk(risk) {
@@ -2073,7 +2099,13 @@ function renderRisk(risk) {
     if (!tapeHost.querySelector(".tape")) tapeHost.innerHTML = tapeSkeleton();
     $("tapeStamp").textContent = "assessed";
   }
-  fillTapeSections({ route: (current && current.route) || lastRoute, risk, preview: !current });
+  fillTapeSections({
+    route: (current && current.route) || lastRoute,
+    risk,
+    preview: !current,
+    routes: current ? undefined : lastRoutes,
+    evidence: current ? undefined : lastEvidence,
+  });
 }
 
 function tapeSkeleton() {
@@ -2137,7 +2169,7 @@ function railLabel(recipientType) {
         : "on-chain USDG";
 }
 
-function fillTapeSections({ route, risk, preview }) {
+function fillTapeSections({ route, risk, preview, routes, evidence }) {
   let body = document.getElementById("tapeBody");
   if (!body) { tapeHost.innerHTML = tapeSkeleton(); body = document.getElementById("tapeBody"); }
 
@@ -2154,13 +2186,36 @@ function fillTapeSections({ route, risk, preview }) {
   }
 
   if (route) {
+    const gas = evidence && evidence.gas;
+    const fx = evidence && evidence.fx;
     parts.push(`<div class="t-sec"><div class="t-lab">how it gets there</div>
       <div class="t-grid">
         <span class="k">provider</span><span class="v">${esc(route.label)}</span>
         <span class="k">total cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
         <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} ${outCurrency(route, current)}</span>
         <span class="k">arrives in</span><span class="v">~${esc(route.etaSeconds)}s</span>
+        ${gas ? `<span class="k">gas read</span><span class="v" style="font-weight:400">${esc(gas.gwei)} gwei · ${esc(gas.source)}</span>` : ""}
+        ${fx ? `<span class="k">fx</span><span class="v" style="font-weight:400">1 USDG = ${esc(fx.usdgToKes)} KES · ${esc(fx.source)}</span>` : ""}
       </div></div>`);
+
+    // Every route the router priced, not just the winner: the agent chose the
+    // cheapest viable one, and a judge should be able to see what it rejected.
+    const alts = (routes || []).filter((r) => r.id !== route.id);
+    if (alts.length) {
+      const chosen = Number(route.totalCostUsdg) || 0;
+      const row = (r) => {
+        const delta = (Number(r.totalCostUsdg) || 0) - chosen;
+        const why = delta > 0 ? `+${delta.toFixed(4)} USDG` : "same cost";
+        return `<span class="k">runner-up</span>` +
+          `<span class="v" style="font-weight:400">${esc(r.label)} · ${esc(r.totalCostUsdg)} USDG · ` +
+          `~${esc(r.etaSeconds)}s · ${esc(why)}</span>`;
+      };
+      parts.push(`<div class="t-sec"><div class="t-lab">routes considered</div>
+        <div class="t-grid">
+          <span class="k">chosen</span><span class="v" style="font-weight:400">${esc(route.label)} · ${esc(route.totalCostUsdg)} USDG · ~${esc(route.etaSeconds)}s · cheapest viable</span>
+          ${alts.map(row).join("")}
+        </div></div>`);
+    }
   }
 
   if (current) {

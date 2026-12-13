@@ -146,9 +146,10 @@ the way a user would:
   Daraja ResultURL callback flips the tape to **PAID**, M-PESA tx id shows
   (**simulate ResultURL callback → PAID** sits there for the moment before
   the callback lands — accepted ≠ paid, it never marks itself done)
-- wallet exit (sender's wallet — three popups, no hash pasting): amount **1**,
+- wallet exit (sender's wallet — three popups, no hash pasting): amount **20**
+  (the quote refuses anything under ~$1.01 — the rail's fixed cost),
   recipient **0x2222…** → pay the 0.05 USDG fee → `QUEUED` → press
-  **fund escrow · $1.00 USDG** → approve USDG → createQuote → the agent
+  **fund escrow · $20.00 USDG** → approve USDG → createQuote → the agent
   signs settle() and pays the recipient → tape **PAID**. The manual
   **Operator:** disclosure stays for a CLI-verified settle tx, not for the
   sender.
@@ -229,8 +230,9 @@ app already answers it — the **wallet exit pays a wallet you own**, and the fi
 leg is wherever you already cash out.
 
 - **Send** → tab **Crypto wallet** → recipient = **a wallet you own** (a second
-  account, or the same one), amount **1** → pay 0.05 USDG → **fund escrow ·
-  $1.00 USDG** → approve → createQuote → tape **PAID**. The principal is now in
+  account, or the same one), amount **20** (anything under ~$1.01 is refused:
+  the rail's fixed cost is ~$0.95) → pay 0.05 USDG → **fund escrow · $20.00
+  USDG** → approve → createQuote → tape **PAID**. The principal is now in
   a wallet you control, not ours.
 - Cash out where you already hold crypto. On mainnet (`docs/MAINNET.md`) that
   wallet is your exchange's Arbitrum One deposit address: sell the USDG there
@@ -319,3 +321,5 @@ Back to camera:
 - Don't claim a consumer cash-out app is integrated — show the wallet exit and
   say the fiat leg is a credential swap
 - Don't show real keys, ever
+- Don't send $1 "to keep it small": the router refuses it (the rail costs
+  ~$0.95). Use 20–200 — the fee is a percentage of *that*, not a bug.

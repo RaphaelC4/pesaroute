@@ -13,13 +13,18 @@ open in a block explorer.
 | Item | Amount | Comes back? |
 |---|---|---|
 | Deploy `RemittanceEscrow` + `MemoAnchor` | ~$0.05–$0.50 of ETH | no — gas |
-| Principal you escrow (1 USDG is enough) | $1.00 | **yes** — lands in the recipient |
+| Principal you escrow ($20 is enough) | $20.00 | **yes** — lands in the recipient |
 | x402 fee per API call | $0.05 USDG | yes — goes to *your* treasury |
 | Gas for approve + createQuote + settle + payout | ~$0.05–$0.20 | no — gas |
 
 So a full run costs **roughly $1 of real spend** if you already hold a little
 ETH and USDG on Arbitrum One, and the USDG principal comes back to you. Start
-with **1 USDG**, not 20.
+with **$20**, not $200.
+
+Why not $1: every route carries a ~$0.95 fixed cost (the rail, bridge and
+payout), so the router refuses sends under ~$1.01 — that floor has nothing to
+do with the x402 fee. $20 is the smallest amount that behaves like a real
+remittance.
 
 Why Arbitrum One and not Ethereum L1: the same deploy on Ethereum mainnet is
 $20–$100+. Arbitrum One is cents, and USDG is natively issued there.
@@ -52,7 +57,7 @@ then the UI fails closed: `No escrow address is configured for Arbitrum One.`
 You need, on **Arbitrum One**:
 
 - a deployer wallet with a few dollars of **ETH** for gas
-- the same wallet holding the **USDG** principal (1 USDG is plenty)
+- the same wallet holding the **USDG** principal ($20 is plenty)
 - a payout operator address — can be the same wallet
 
 Getting USDG there: withdraw USDG directly from an exchange that supports
@@ -114,7 +119,7 @@ chain in `PAY_NET_CHAIN`. Leave it unset and the API keeps advertising testnet.
 ```powershell
 npm run dev:api
 # http://localhost:3000 → Connect → the wallet switches to Arbitrum One
-# Send → amount 1 → pay 0.05 USDG fee → fund escrow $1.00 → PAID
+# Send → amount 20 → pay 0.05 USDG fee → fund escrow $20.00 → PAID
 ```
 
 The browser is the sender: it approves USDG and calls `createQuote`. The API
@@ -143,7 +148,7 @@ A sourcify side-check warning is harmless — etherscan is the verifier of recor
 
 - **Do not run the demo on mainnet.** The demo is `docs/DEMO.md` on testnet; a
   live mainnet run is a one-off proof, recorded separately.
-- **One USDG, not twenty.** The escrow moves raw units; a typo is irreversible.
+- **Twenty, not two hundred.** The escrow moves raw units; a typo is irreversible.
 - **Never record the screen** while `.env` is open, and never log the key. The
   scripts load it into the process environment only.
 - **The principal is refundable** until `settle()`: the escrow's `refund()`
