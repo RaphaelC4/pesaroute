@@ -184,8 +184,9 @@ function build(
   // corridor field stays NGN_KES (demo corridor) but the exit leg is USDG→NGN.
   // Airtime follows the SIM: +254 tops up in KES (corridor rate), +234
   // tops up in NGN (USDG→NGN) — naira is the home currency of the hub.
+  // The wallet exit pays USDG on-chain, so its rate is 1: no FX, no KES.
   const isNgnExit = payout === "naira" || (payout === "airtime" && airtimeCurrency === "NGN");
-  const outRate = isNgnExit ? USDG_TO_NGN : rate;
+  const outRate = payout === "wallet" ? 1 : isNgnExit ? USDG_TO_NGN : rate;
 
   const built = VENUES.map((v) => {
     const floatCost =

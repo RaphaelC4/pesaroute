@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 497 green
+npm test                     # confirm 498 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:stack            # terminal 2 — API + UI on :3000 + every mock rail
                              # (NairaLine 3155, AirtimeLine 3156) so no payout
@@ -152,9 +152,10 @@ the way a user would:
 - wallet exit (sender's wallet — three popups, no hash pasting): amount **20**
   recipient **0x2222…** → pay the 0.05 USDG fee → `QUEUED` → press
   **fund escrow · $20.00 USDG** → approve USDG → createQuote → the agent
-  signs settle() and pays the recipient → tape **PAID**. The manual
-  **Operator:** disclosure stays for a CLI-verified settle tx, not for the
-  sender.
+  signs settle() and pays the recipient → tape **PAID** with
+  `recipient gets 19.02 USDG` (the ~$0.98 rail cost stays with the operator;
+  no FX on the on-chain exit). The manual **Operator:** disclosure stays for
+  a CLI-verified settle tx, not for the sender.
 - small-send beat: leave amount **1** and tick **I cover the fee** → the agent
   quotes a 2.003 USDG debit, the recipient gets **129.39 KES**, and the tape
   prints `you send 2.003 · rail fee on top` next to `recipient keeps $1`.

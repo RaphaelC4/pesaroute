@@ -185,6 +185,10 @@ describe("api", () => {
     assert.ok(body.transfer_id);
     assert.ok(body.route);
     assert.equal(body.risk.verdict, "PASS");
+    // The on-chain exit pays USDG, not KES: the quote's net is 199.02, and
+    // the 202 must carry it so the sender's wallet can lock it in createQuote.
+    assert.ok(body.amountOutUsdg > 190 && body.amountOutUsdg < 200, `net USDG: ${body.amountOutUsdg}`);
+    assert.equal(body.amountOutKes, undefined, "a wallet payout has no KES leg");
   });
 
   it("POST /v1/transfers accepts a coverFees grossed debit and pays the requested $1", async () => {

@@ -171,6 +171,19 @@ describe("router", () => {
     }
   });
 
+  it("wallet mode pays USDG, not KES: no FX on the on-chain exit", () => {
+    const q = getQuotes("NGN_KES", 200, { payout: "wallet" });
+    for (const r of q.routes) {
+      // recipient gets (200 − cost) USDG, ~199 — KES would be ~25,700
+      assert.ok(r.amountOutMinor < 1000, `${r.id} must be priced in USDG, not KES`);
+      const want = 200 - r.totalCostUsdg;
+      assert.ok(
+        Math.abs(r.amountOutMinor - want) < 0.02,
+        `${r.id}: ${r.amountOutMinor} USDG vs expected ${want}`,
+      );
+    }
+  });
+
   it("wallet mode is cheaper: no M-PESA float fee", () => {
     const phone = getQuotes("NGN_KES", 200, { payout: "phone" });
     const wallet = getQuotes("NGN_KES", 200, { payout: "wallet" });

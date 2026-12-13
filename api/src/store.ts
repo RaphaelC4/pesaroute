@@ -32,6 +32,8 @@ export interface Transfer {
   amountOutKes?: number;
   /** NGN the recipient gets on the naira exit (USDG-hub off-ramp spoke). */
   amountOutNgn?: number;
+  /** USDG the recipient gets on the on-chain wallet exit (no FX). */
+  amountOutUsdg?: number;
   /**
    * The chosen route as bytes32 (the escrow quote's routeId). Written at
    * creation; older transfers derive it from their receipt when served.

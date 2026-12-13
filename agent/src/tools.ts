@@ -241,7 +241,7 @@ export async function execute(input: ExecuteInput): Promise<ToolResult> {
       amountInUsdg: quote.amountInUsdg,
       ...(quote.requestedUsdg !== undefined ? { requestedUsdg: quote.requestedUsdg } : {}),
       payoutMinor: route.amountOutMinor,
-      payoutCurrency: rec.type === "airtime" ? rec.currency : rec.type === "naira" ? "NGN" : "KES",
+      payoutCurrency: rec.type === "airtime" ? rec.currency : rec.type === "naira" ? "NGN" : rec.type === "wallet" ? "USDG" : "KES",
       chain: process.env.PAY_NETWORK || "robinhood-testnet",
       risk: { verdict: risk.verdict, riskScore: risk.riskScore, evidenceSource: risk.evidenceSource },
       next:

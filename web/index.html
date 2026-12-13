@@ -1625,12 +1625,13 @@ function updateFormState() {
   updateSendHelp();
 }
 
-/** Left: what this send costs in naira. Right: the live quote rate. */
+/** Left: what this send costs in the recipient's currency. Right: the live rate. */
 function updateSendHelp() {
   const l = $("fHelpL"), r = $("fHelpR");
   if (!l || !r) return;
   const v = Number($("amount").value);
   const cover = $("coverFees") && $("coverFees").checked;
+  const wallet = sendTab === "wallet";
   const lab = $("amountLabel");
   if (lab) lab.textContent = cover ? "Amount the recipient gets (USDG)" : "Amount in USDG";
   const amountEl = $("amount");
@@ -1641,6 +1642,13 @@ function updateSendHelp() {
       : "Type an amount to see what it costs";
   } else if (cover) {
     l.textContent = "Recipient gets $" + v + " — rail fee added on top (the quote shows your exact debit)";
+  } else if (wallet && v < 2) {
+    l.textContent = "The ~$0.95 rail cost eats most of $" + v +
+      " \u2014 tick \u201cI cover the fee\u201d so the recipient gets the full $" + v;
+  } else if (wallet) {
+    // On-chain exit pays USDG: no FX, and the ~$0.95 rail cost comes off the top.
+    l.textContent = "You send $" + v + " — recipient gets \u2248 $" +
+      (v - 0.95).toFixed(2) + " USDG after the ~$0.95 rail cost";
   } else if (v < 2 && $("coverFees")) {
     // The cheapest route carries a ~$0.95 fixed cost, so sub-$2 sends are
     // refused at the quote. Point at the real fix instead of a dead end.
@@ -1650,9 +1658,11 @@ function updateSendHelp() {
   } else {
     l.textContent = "rate loading\u2026";
   }
-  r.textContent = ngnRate
-    ? "\u20a6" + ngnRate.toLocaleString("en-US") + " per $1"
-    : "rate loading\u2026";
+  r.textContent = wallet
+    ? "on-chain USDG \u00b7 no FX"
+    : ngnRate
+      ? "\u20a6" + ngnRate.toLocaleString("en-US") + " per $1"
+      : "rate loading\u2026";
 }
 
 function setBusy(b) {
@@ -1736,9 +1746,11 @@ async function runFlow(spec) {
         `your debit is **${quote.amountInUsdg} USDG** (rail ${route.totalCostUsdg} USDG) — ` +
         "the 0.05 USDG API toll is separate.");
     }
-    // currency of the exit leg: naira exit and NGN airtime pay out naira —
-    // the currency follows the SIM on airtime
-    const outCur = payout === "naira" || (payout === "airtime" && /^air:\+234/.test(spec.recipient)) ? "NGN" : "KES";
+    // currency of the exit leg: wallet pays USDG on-chain, naira exit and NGN
+    // airtime pay out naira (the currency follows the SIM on airtime)
+    const outCur = payout === "wallet"
+      ? "USDG"
+      : payout === "naira" || (payout === "airtime" && /^air:\+234/.test(spec.recipient)) ? "NGN" : "KES";
     quoteOutCur = outCur;
     lastFx = (quote.evidence && quote.evidence.fx) || null;
     renderRoute(route, quote.routes, quote.evidence, {
@@ -2255,22 +2267,25 @@ function corridorFootHtml(c) {
     : "ng &rarr; ke &middot; corridor locked &middot; pesaroute";
 }
 
-/** Recipient-currency amount — fresh quotes carry amountOutMinor, transfers carry amountOutKes / amountOutNgn. */
-function kesOf(route, t) {
-  const v = (route && route.amountOutMinor) ?? (t && (t.amountOutNgn ?? t.amountOutKes));
+/** Recipient-currency amount — fresh quotes carry amountOutMinor, transfers
+ *  carry amountOutUsdg / amountOutKes / amountOutNgn. */
+function payoutAmount(route, t) {
+  const v = (route && route.amountOutMinor) ?? (t && (t.amountOutUsdg ?? t.amountOutNgn ?? t.amountOutKes));
   return v == null ? "—" : v;
 }
 
-/** Currency of the exit leg: NGN on the naira off-ramp and NGN airtime
- *  (air:+234), KES otherwise. Fresh quotes fall back to the last quote's
- *  currency — the route path only says "airtime", not which currency. */
+/** Currency of the exit leg: USDG on-chain, NGN on the naira off-ramp and NGN
+ *  airtime (air:+234), KES otherwise. Fresh quotes fall back to the last
+ *  quote's currency — the route path only says "airtime", not which currency. */
 function outCurrency(route, t) {
   const last = route && route.path && route.path[route.path.length - 1];
   if (t) {
+    if (t.recipientType === "wallet") return "USDG";
     if (t.recipientType === "naira") return "NGN";
     if (t.recipientType === "airtime") return t.amountOutNgn ? "NGN" : "KES";
-    return "KES"; // phone / wallet exits are corridor (KES) exits
+    return "KES"; // phone exits are corridor (KES) exits
   }
+  if (last === "onchain") return "USDG";
   if (last === "ngn") return "NGN";
   if (last === "airtime") return quoteOutCur;
   return "KES";
@@ -2329,10 +2344,10 @@ function fillTapeSections({ route, risk, preview, routes, evidence, meta }) {
              <span class="k">recipient keeps</span><span class="v">${esc(meta.requested)} USDG worth</span>`
           : ""}
         <span class="k">total cost</span><span class="v">${esc(route.totalCostUsdg)} USDG</span>
-        <span class="k">recipient gets</span><span class="v">${esc(kesOf(route, current))} ${outCurrency(route, current)}</span>
+        <span class="k">recipient gets</span><span class="v">${esc(payoutAmount(route, current))} ${outCurrency(route, current)}</span>
         <span class="k">arrives in</span><span class="v">~${esc(route.etaSeconds)}s</span>
         ${gas ? `<span class="k">gas read</span><span class="v" style="font-weight:400">${esc(gas.gwei)} gwei · ${esc(gas.source)}</span>` : ""}
-        ${fx ? `<span class="k">fx</span><span class="v" style="font-weight:400">1 USDG = ${esc(fx.usdgToKes)} KES · ${esc(fx.source)}</span>` : ""}
+        ${fx && outCurrency(route, current) !== "USDG" ? `<span class="k">fx</span><span class="v" style="font-weight:400">1 USDG = ${esc(fx.usdgToKes)} KES · ${esc(fx.source)}</span>` : ""}
       </div></div>`);
 
     // Every route the router priced, not just the winner: the agent chose the
@@ -2368,11 +2383,13 @@ function fillTapeSections({ route, risk, preview, routes, evidence, meta }) {
         <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
         <span class="k">rail</span><span class="v">${railLabel(t.recipientType)}</span>
         <span class="k">status</span><span class="v"><span class="pill ${esc(t.status)}">${esc(t.status)}</span></span>
-        ${t.amountOutNgn
-          ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutNgn)} NGN</span>`
-          : t.amountOutKes
-            ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutKes)} KES</span>`
-            : ""}
+        ${t.amountOutUsdg != null
+          ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutUsdg)} USDG</span>`
+          : t.amountOutNgn
+            ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutNgn)} NGN</span>`
+            : t.amountOutKes
+              ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutKes)} KES</span>`
+              : ""}
         ${t.approvedBy ? `<span class="k">approved by</span><span class="v">${esc(t.approvedBy)}</span>` : ""}
       </div>
       <p class="t-say">${esc(statusText(t.status, t.recipientType, "in progress"))}</p></div>`);
@@ -2708,10 +2725,12 @@ function txHashOrNull(v) {
  * The sender's one button: fund the escrow, then let the agent finish.
  *
  * Read balance → approve(escrow, principal) → createQuote(recipient,
- * principal, KES minor units, routeId, 900s) → POST /escrow → POST /settle
- * with no body. The API signs settle() and the recipient payout itself and
- * verifies both; this tape polls and flips to PAID. The x402 fee was a
- * separate treasury payment — it is never part of the escrowed principal.
+ * principal, payout amount, routeId, 900s) → POST /escrow → POST /settle
+ * with no body. The payout amount is KES minor units for a rail exit and
+ * USDG units (6 decimals) for the on-chain exit. The API signs settle() and
+ * the recipient payout itself and verifies both; this tape polls and flips to
+ * PAID. The x402 fee was a separate treasury payment — it is never part of
+ * the escrowed principal.
  */
 async function fundEscrow() {
   if (!current) return;
@@ -2727,8 +2746,13 @@ async function fundEscrow() {
 
   const recipient = String(current.recipient || "");
   const units = BigInt(Math.round(Number(current.amountUsdg) * 1e6));
+  // On-chain exit: the quote is already USDG → 6-decimal units.
+  // Rail exit: the quote is KES → 2-decimal minor units.
+  const outUsdg = Number(current.amountOutUsdg);
   const kes = Number(current.amountOutKes);
-  const amountOut = Number.isFinite(kes) ? BigInt(Math.round(kes * 100)) : 0n;
+  const amountOut = Number.isFinite(outUsdg) && outUsdg > 0
+    ? BigInt(Math.round(outUsdg * 1e6))
+    : Number.isFinite(kes) ? BigInt(Math.round(kes * 100)) : 0n;
   const routeId = bytes32Of(current.routeId);
 
   if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
@@ -2736,7 +2760,7 @@ async function fundEscrow() {
   }
   if (units <= 0n) return fail("This transfer has no principal to escrow. Nothing was sent.");
   if (amountOut <= 0n) {
-    return fail("This transfer has no locked KES payout to quote against. Nothing was sent.");
+    return fail("This transfer has no locked payout to quote against. Nothing was sent.");
   }
   if (!routeId) {
     return fail("This transfer carries no routeId — refresh the tape and try again. Nothing was sent.");
@@ -3232,7 +3256,7 @@ function pageRows() {
     rows = rows.filter((x) => x.liveRec && x.liveRec.payWith);
   } else if (actFilter === "out") {
     rows = rows.filter((x) => x.liveRec &&
-      (x.liveRec.amountOutKes != null || x.liveRec.amountOutNgn != null));
+      (x.liveRec.amountOutKes != null || x.liveRec.amountOutNgn != null || x.liveRec.amountOutUsdg != null));
   }
   if (actType) rows = rows.filter((x) => rowType(x) === actType);
   const from = actFrom ? Date.parse(actFrom + "T00:00:00") : null;
@@ -3260,6 +3284,9 @@ function activityAmount(x, mode) {
     return `<span class="arow-amt">${cur === "NGN" ? "₦" : ""}${esc(fmt(t.payWith.amountLocal))}<span>${cur}</span></span>`;
   }
   if (mode === "out") {
+    if (t.amountOutUsdg != null) {
+      return `<span class="arow-amt">${esc(fmt(t.amountOutUsdg))}<span>USDG</span></span>`;
+    }
     if (t.amountOutNgn != null) {
       return `<span class="arow-amt">₦${esc(fmt(t.amountOutNgn))}<span>NGN</span></span>`;
     }
@@ -3286,7 +3313,8 @@ function downloadActivity() {
       rowType(x),
       x.amountUsdg,
       t.payWith ? `${t.payWith.amountLocal} ${t.payWith.currency}` : "",
-      t.amountOutNgn != null ? `${t.amountOutNgn} NGN`
+      t.amountOutUsdg != null ? `${t.amountOutUsdg} USDG`
+        : t.amountOutNgn != null ? `${t.amountOutNgn} NGN`
         : t.amountOutKes != null ? `${t.amountOutKes} KES` : "",
     ].map(cell).join(","));
   }
@@ -3445,7 +3473,7 @@ function saveReceiptImage() {
   if (t.route) {
     head("ROUTE · CHEAPEST SELECTED");
     text(t.route.label, 12, "#1a1c22", 700);
-    text(`all-in ${t.route.totalCostUsdg} USDG · recipient gets ${kesOf(t.route, t)} ${outCurrency(t.route, t)} · ~${t.route.etaSeconds}s`, 10, "#55524a");
+    text(`all-in ${t.route.totalCostUsdg} USDG · recipient gets ${payoutAmount(t.route, t)} ${outCurrency(t.route, t)} · ~${t.route.etaSeconds}s`, 10, "#55524a");
   }
   if (t.risk) {
     head("RISK VERDICT");

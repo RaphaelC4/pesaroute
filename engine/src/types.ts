@@ -25,8 +25,8 @@ export interface RouteOption {
   path: string[];
   /**
    * What the recipient gets, in recipient-currency minor units (2 decimals):
-   * KES for phone/wallet exits, KES prepaid credit for the airtime exit,
-   * NGN for the naira exit (USDG-hub spokes).
+   * KES for the phone exit, KES prepaid credit for the airtime exit, NGN for
+   * the naira exit (USDG-hub spokes), USDG for the wallet exit (no FX).
    */
   amountOutMinor: number;
   /** All-in cost in USDG: bridge + slippage + gas + fx spread. */

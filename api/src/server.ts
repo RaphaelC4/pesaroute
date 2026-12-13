@@ -755,11 +755,13 @@ async function handle(
       recipient: recValue(rec),
       recipientType: rec.type,
       amountUsdg: amountNum,
-      // the exit leg's recipient currency: NGN on the naira off-ramp and on
-      // NGN airtime (air:+234), KES otherwise
-      ...(rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
-        ? { amountOutNgn: best.amountOutMinor }
-        : { amountOutKes: best.amountOutMinor }),
+      // the exit leg's recipient currency: USDG on-chain (no FX), NGN on the
+      // naira off-ramp and on NGN airtime (air:+234), KES otherwise
+      ...(rec.type === "wallet"
+        ? { amountOutUsdg: best.amountOutMinor }
+        : rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
+          ? { amountOutNgn: best.amountOutMinor }
+          : { amountOutKes: best.amountOutMinor }),
       // the escrow quote's routeId — bytes32, so the sender's wallet can
       // call createQuote() without guessing a hash from a label
       routeId: routeIdBytes32(best.id),
@@ -825,9 +827,11 @@ async function handle(
       // exit-leg amount in the recipient's currency — without it the first
       // tape render can't tell NGN airtime from KES (status refresh fixes
       // it a beat later, but the receipt should be right the first time)
-      ...(rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
-        ? { amountOutNgn: best.amountOutMinor }
-        : { amountOutKes: best.amountOutMinor }),
+      ...(rec.type === "wallet"
+        ? { amountOutUsdg: best.amountOutMinor }
+        : rec.type === "naira" || (rec.type === "airtime" && rec.currency === "NGN")
+          ? { amountOutNgn: best.amountOutMinor }
+          : { amountOutKes: best.amountOutMinor }),
       // bytes32 route id the sender's createQuote() must carry
       routeId: transfers.get(id)!.routeId ?? routeIdFor(transfers.get(id)!),
       route: best,
@@ -2226,7 +2230,20 @@ async function autoSettleTransfer(
   settlingInFlight.add(id);
   try {
     let t = initial;
+    // The escrow holds the sender's debit (principal + fee in sender-pays
+    // mode). The recipient gets the quote's NET payout; the operator keeps
+    // the rail fee. Paying the gross would silently give away that fee.
     const units = BigInt(Math.round(t.amountUsdg * 1e6));
+    const payoutUsdg = t.amountOutUsdg ?? t.amountUsdg;
+    const payoutUnits = BigInt(Math.round(payoutUsdg * 1e6));
+    if (payoutUnits <= 0n) {
+      return json(res, 503, {
+        error: "payout_amount_invalid",
+        failClosed: true,
+        reason: "the transfer has no positive net payout (amountOutUsdg)",
+        message: "Settlement not attempted — a zero payout is never signed",
+      });
+    }
     const signerCfg = { rpc: SETTLE_RPC, privateKey: SETTLE_PRIVATE_KEY, castBin: CAST_BIN };
 
     // 1. settle(quoteId) — skip signing when a previous attempt landed.
@@ -2280,10 +2297,10 @@ async function autoSettleTransfer(
       recordedAt: Date.now(),
     };
 
-    // 3. pay the recipient — the released principal, exactly.
+    // 3. pay the recipient — the quoted net, exactly.
     const paid = await castSend(signerCfg, USDG_TOKEN, "transfer(address,uint256)", [
       t.recipient,
-      units.toString(),
+      payoutUnits.toString(),
     ]);
     if (paid.status !== "0x1") {
       return json(res, 503, {
@@ -2303,7 +2320,7 @@ async function autoSettleTransfer(
         {
           ...(PAYOUT_OPERATOR ? { from: PAYOUT_OPERATOR } : {}),
           to: t.recipient,
-          amountUnits: units,
+          amountUnits: payoutUnits,
         },
       ),
     );
@@ -2323,7 +2340,7 @@ async function autoSettleTransfer(
         reason: payoutGuard.value.reason,
         settleTx,
         payoutTx: paid.txHash,
-        message: "Not marked paid — this tx does not prove the recipient received the principal",
+        message: "Not marked paid — this tx does not prove the recipient received the net payout",
       });
     }
     const payout = { ...payoutGuard.value.details, recordedAt: Date.now() };

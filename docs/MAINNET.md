@@ -20,9 +20,20 @@ open in a block explorer.
 So a full run costs **roughly $1–$2 of real spend** if you already hold a little
 ETH and USDG on Arbitrum One. Start with **$20**, not $200.
 
+**The smallest real proof (about $0.11).** A wallet exit to your own address is
+enough to exercise the whole path: approve → createQuote → settle → payout, each
+verified on-chain. Send **2 USDG**, leave the fee mode on the default (deducted):
+the quote pays the recipient **1.04 USDG** and the ~$0.95 rail cost stays on the
+operator side. The escrow and the 0.05 USDG x402 toll both land back in your own
+wallet, so the money actually spent is gas: **~$0.10 to deploy** (measured:
+0.0000652 ETH) plus ~$0.01 for the four calls. Fund **2.05 USDG + ~0.0002 ETH**;
+the 2 USDG is principal, not a fee.
+
 Tick **I cover the fee** in the Send form and the recipient gets the full $20
 (your debit is ~$21: the rail fee rides on top). Leave it unticked and the
-~$0.95 rail cost comes out of the $20 instead.
+~$0.95 rail cost comes out of the $20 instead. The wallet exit quotes and pays
+**USDG** — it is the one exit with no FX, so the tape reads "recipient gets
+19.02 USDG", not KES.
 
 Why not $1: every route carries a ~$0.95 fixed cost (the rail, bridge and
 payout), so the router refuses sends under ~$1.01 in deduct mode — that floor
@@ -124,13 +135,16 @@ chain in `PAY_NET_CHAIN`. Leave it unset and the API keeps advertising testnet.
 ```powershell
 npm run dev:api
 # http://localhost:3000 → Connect → the wallet switches to Arbitrum One
-# Send → amount 20 → pay 0.05 USDG fee → fund escrow $20.00 → PAID
+# Send → amount 20 (or 2 for the smallest proof) → recipient: your own address
+#      → pay 0.05 USDG fee → fund escrow → PAID
 ```
 
 The browser is the sender: it approves USDG and calls `createQuote`. The API
 signs `settle()` (the operator key never ships to the browser), pays the
-recipient, then verifies the `Settled` log and the token `Transfer` on-chain
-before it flips to `PAID`.
+recipient the quote's **net** USDG (the rail fee stays with the operator), then
+verifies the `Settled` log and the token `Transfer` on-chain before it flips to
+`PAID`. A payout that does not match the quoted net is refused, not marked
+paid.
 
 To send to your own account, set the recipient to your own wallet address or
 your exchange deposit address. That is the zero-onboarding cash-out: the escrow
