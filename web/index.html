@@ -1061,12 +1061,11 @@ try {
           <div class="depwrap">
             <div class="eyebrow">FUND YOUR NEXT SEND</div>
             <h1>Add money</h1>
-            <p class="lede">Pick how you'll pay and how much &mdash; we carry it straight into your
-              next transfer. Nothing is collected before that transfer exists.</p>
+            <p class="lede">Pick how the money comes in and how much &mdash; it is carried straight
+              into your next transfer. PesaRoute never holds your USDG: that stays in your wallet.</p>
 
             <div class="seg deptabs" id="depTabs" role="group" aria-label="Funding method">
               <button type="button" data-dep="NGN" class="on">Bank transfer</button>
-              <button type="button" data-dep="USDG">USDG wallet</button>
               <button type="button" data-dep="KES">M-PESA STK</button>
             </div>
 
@@ -1091,7 +1090,10 @@ try {
               <button type="submit" id="depGo" class="primary full" disabled>Continue to send</button>
             </form>
 
-            <div class="ffoot">Accepted is not funded &mdash; money moves only when the credit is confirmed.</div>
+            <div class="ffoot">Accepted is not funded &mdash; money moves only when the credit is confirmed.<br>
+              Already holding USDG? There is nothing to deposit &mdash; it stays in your wallet until you
+              <button type="button" class="linkbtn" id="depWalletSend">send from the wallet</button>.
+            </div>
           </div>
         </div>
       </section>
@@ -3316,12 +3318,6 @@ const DEP = {
     chips: [[50000, "\u20a650,000"], [100000, "\u20a6100,000"], [200000, "\u20a6200,000"], [500000, "\u20a6500,000"]],
     fund: "NGN",
   },
-  USDG: {
-    cur: "$", lab: "Amount in USDG", ph: "200",
-    intro: "Pay from your wallet on Robinhood Chain or Arbitrum \u2014 one signature, no middleman.",
-    chips: [[50, "$50"], [100, "$100"], [200, "$200"], [500, "$500"]],
-    fund: "USDG",
-  },
   KES: {
     cur: "K", lab: "Amount in shillings", ph: "5000",
     intro: "An STK push to your Safaricom number \u2014 approve it on your phone and the shillings are confirmed to the transfer.",
@@ -3370,19 +3366,15 @@ function updateDep() {
     l.textContent = ngnRate
       ? "\u2248 $" + (v / ngnRate).toFixed(2) + " USDG goes to your send"
       : "rate loading\u2026";
-  } else if (depCur === "KES") {
+  } else {
     l.textContent = kesRate
       ? "\u2248 $" + (v / kesRate).toFixed(2) + " USDG goes to your send"
-      : "rate loading\u2026";
-  } else {
-    l.textContent = ngnRate
-      ? "\u2248 \u20a6" + Math.round(v * ngnRate).toLocaleString("en-US") + " at today's rate"
       : "rate loading\u2026";
   }
   r.textContent = depCur === "KES"
     ? (kesRate ? "K" + kesRate.toFixed(2) + " per $1" : "rate loading\u2026")
     : (ngnRate ? "\u20a6" + ngnRate.toLocaleString("en-US") + " per $1" : "rate loading\u2026");
-  const rateOk = depCur === "USDG" ? true : depCur === "NGN" ? !!ngnRate : !!kesRate;
+  const rateOk = depCur === "NGN" ? !!ngnRate : !!kesRate;
   btn.disabled = busy || !ok || !rateOk;
 }
 
@@ -3445,9 +3437,7 @@ function boot() {
     if (busy) return;
     const v = Number($("depAmount").value);
     if (!Number.isFinite(v) || v <= 0) return;
-    const usdg = Math.round(
-      (depCur === "USDG" ? v : depCur === "NGN" ? v / (ngnRate || 0) : v / (kesRate || 0)) * 100,
-    ) / 100;
+    const usdg = Math.round((v / (depCur === "NGN" ? (ngnRate || 0) : (kesRate || 0))) * 100) / 100;
     if (!(usdg > 0)) return;
     setFund(DEP[depCur].fund);
     $("amount").value = usdg;
@@ -3456,10 +3446,16 @@ function boot() {
     go("send");
     scrollDown();
     say("bot", `Staged **$${usdg.toFixed(2)} USDG** from ${
-      depCur === "NGN" ? "a naira bank transfer" : depCur === "KES" ? "M-PESA STK" : "your USDG wallet"
+      depCur === "NGN" ? "a naira bank transfer" : "M-PESA STK"
     } \u2014 enter the recipient, check the details, then Continue.`);
     const rec = $("recipient");
     if (rec && !rec.value) rec.focus();
+  };
+  $("depWalletSend").onclick = () => {
+    setFund("USDG");
+    go("send");
+    scrollDown();
+    say("bot", "Sending from the wallet **that already holds USDG** \u2014 that is not a deposit, so nothing was collected. Enter the recipient and Continue; one signature pays it.");
   };
   setDepTab("NGN");
 
