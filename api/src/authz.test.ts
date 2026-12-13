@@ -91,7 +91,7 @@ describe("API_TOKEN auth gate", () => {
 
   // ── money-moving operator routes ─────────────────────────────
 
-  for (const route of ["/approve", "/payout", "/fund", "/payin-check"]) {
+  for (const route of ["/approve", "/payout", "/settle", "/fund", "/payin-check"]) {
     it(`POST /v1/transfers/:id${route} without token → 401, not 404`, async () => {
       const r = await fetch(`${base}/v1/transfers/${randomUUID()}${route}`, {
         method: "POST",

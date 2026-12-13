@@ -186,6 +186,26 @@ the same transfer produces the same id everywhere):
 Balances after: deployer 80 USDG per chain (100 faucet − 20 escrowed + 20
 released by settle), escrow 0.
 
+### The API's settlement callback
+
+A wallet transfer in the API stays `QUEUED` until the payout operator reports
+the `settle()` tx:
+
+```bash
+# one-time env: ESCROW_ADDRESS (above) + SETTLE_RPC (or PAY_RPC)
+curl -s -X POST localhost:3000/v1/transfers/<id>/settle \
+  -H "Content-Type: application/json" \
+  -d '{"txHash":"0x98172bd1ea6e54991772a2fadf338175d5818edbb1e6f2013af64c1cf7b5b2d9"}'
+# → status PAID, settlement.quoteId / amountIn / recipient
+```
+
+Verification (fail-closed on RPC failure): receipt `status == 0x1`, a
+`Settled(quoteId,routeId,amountIn,amountOut)` log from `ESCROW_ADDRESS`,
+then `quotes(quoteId)` must show the transfer's wallet as `recipient`,
+`amountIn` equal to the transfer's USDG (6 decimals), and `settled == true`.
+A well-formed tx that fails any check returns `409 settlement_not_verified`
+and the transfer stays `QUEUED`.
+
 ## M-PESA Daraja (the phone-exit payout leg)
 
 Application approved — creds go in `.env` (never committed, never chat):

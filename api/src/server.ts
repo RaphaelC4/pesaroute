@@ -23,6 +23,7 @@ import { CORRIDORS, type RiskInput, type Corridor } from "../../engine/src/types
 import { receiptHash, verifyReceipt, type TransferReceipt } from "./receipt.ts";
 import { appendReceipt, listReceipts, getReceipt, appendCallback } from "./ledger.ts";
 import { verifyPayment } from "./payments.ts";
+import { verifySettlement } from "./settle.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStkCallback } from "./mpesa.ts";
 import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
@@ -67,6 +68,16 @@ const PAY_RPC = process.env.PAY_RPC;
 /** USDG token contract on the payment chain — restricts which logs count. */
 const USDG_TOKEN = process.env.USDG_TOKEN;
 /**
+ * Wallet-exit settlement: the RemittanceEscrow address on the payment chain
+ * and the RPC used to verify the operator's settle() transaction. The
+ * default is the public testnet escrow (same address on both testnets);
+ * override it for another deployment. Without an RPC the route refuses 503 —
+ * an unreadable chain can never mark a wallet transfer PAID.
+ */
+const ESCROW_ADDRESS =
+  process.env.ESCROW_ADDRESS || "0x924bF9b5292DaA5DD415119cF909a40aEB8B812C";
+const SETTLE_RPC = process.env.SETTLE_RPC || PAY_RPC || "";
+/**
  * When set, /v1/quote reads real eth_gasPrice and labels it in the
  * response evidence. Dead RPC → 503 fail-closed, never a modelled number
  * dressed up as a chain read.
@@ -81,6 +92,18 @@ const QUOTE_RPC = process.env.QUOTE_RPC;
 function recValue(r: Recipient): string {
   return r.type === "phone" ? r.msisdn : r.type === "wallet" ? r.address : r.raw;
 }
+
+/**
+ * Sandbox SIM knowledge — the registered Daraja test MSISDNs and the SIM age
+ * the sandbox "knows" for each. +254720999999 is the fresh-balance number
+ * reserved for the big payout, so it is two days old: a plain form fill of
+ * 1,900 USDG lands on REVIEW without any client-supplied hint. An explicit
+ * body.phoneAgeDays still wins (agents and tests carry their own signals).
+ */
+const SANDBOX_SIM_AGE_DAYS: Record<string, number> = {
+  "+254720999999": 2,
+  "+254708374149": 800,
+};
 
 /**
  * Single-use payments, persisted: a consumed tx hash can never be replayed
@@ -309,7 +332,9 @@ async function handle(
             // both phone exits are SIM targets: SIM age / blocklist signals
             ...(body?.phoneAgeDays !== undefined
               ? { phoneAgeDays: Number(body.phoneAgeDays) }
-              : {}),
+              : SANDBOX_SIM_AGE_DAYS[recValue(rec)] !== undefined
+                ? { phoneAgeDays: SANDBOX_SIM_AGE_DAYS[recValue(rec)] }
+                : {}),
             ...(body?.phoneKnownBad !== undefined
               ? { phoneKnownBad: Boolean(body.phoneKnownBad) }
               : {}),
@@ -556,7 +581,9 @@ async function handle(
             // both phone exits are SIM targets: SIM age / blocklist signals
             ...(body?.phoneAgeDays !== undefined
               ? { phoneAgeDays: Number(body.phoneAgeDays) }
-              : {}),
+              : SANDBOX_SIM_AGE_DAYS[recValue(rec)] !== undefined
+                ? { phoneAgeDays: SANDBOX_SIM_AGE_DAYS[recValue(rec)] }
+                : {}),
             ...(body?.phoneKnownBad !== undefined
               ? { phoneKnownBad: Boolean(body.phoneKnownBad) }
               : {}),
@@ -1075,6 +1102,104 @@ async function handle(
     }
   }
 
+  // ── Wallet settlement callback (on-chain USDG exit) ────────
+  // The operator releases escrowed USDG with RemittanceEscrow.settle() and
+  // reports that tx here. The API verifies the Settled event AND the quote
+  // (recipient, amount, settled flag) against the chain before flipping
+  // QUEUED → PAID. Step 3 of the flow: payout operator → chain → transfer.
+  const settleMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/settle$/);
+  if (req.method === "POST" && settleMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
+    const id = settleMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (t.recipientType !== "wallet") {
+      return json(res, 409, {
+        error: "not_a_wallet_transfer",
+        message: "Only wallet exits settle through the escrow — use /payout for rail exits",
+      });
+    }
+    let body: any;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return json(res, 400, { error: "invalid JSON" });
+    }
+    const txHash = String(body?.txHash ?? "");
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+      return json(res, 400, {
+        error: "invalid_tx_hash",
+        message: "Body must carry { txHash: 0x… 64 hex characters }",
+      });
+    }
+    if (t.status === "PAID") {
+      // Idempotent for the same proof; a different tx cannot rewrite history.
+      if (t.walletSettlement?.txHash?.toLowerCase() === txHash.toLowerCase()) {
+        return json(res, 200, {
+          transfer_id: id,
+          status: "PAID",
+          settlement: t.walletSettlement,
+          note: "already processed",
+        });
+      }
+      return json(res, 409, {
+        error: "already_paid",
+        message: "Transfer is already PAID by a different settlement tx",
+      });
+    }
+    if (t.status !== "QUEUED") {
+      return json(res, 409, {
+        error: `transfer is ${t.status}`,
+        message: "Only QUEUED wallet transfers can be settled",
+      });
+    }
+    if (!SETTLE_RPC || !ESCROW_ADDRESS) {
+      return json(res, 503, {
+        error: "settlement_verification_unavailable",
+        failClosed: true,
+        reason: "ESCROW_ADDRESS and SETTLE_RPC (or PAY_RPC) are not configured",
+        message: "Settlement not recorded: the chain cannot be read",
+      });
+    }
+
+    const units = BigInt(Math.round(t.amountUsdg * 1e6));
+    const guard = await failClosed("settlement verification", () =>
+      verifySettlement(
+        {
+          rpc: createRpc(SETTLE_RPC),
+          escrow: ESCROW_ADDRESS,
+          recipient: t.recipient,
+          amountUsdgUnits: units,
+        },
+        txHash,
+      ),
+    );
+    if (!guard.ok) {
+      return json(res, 503, {
+        error: "settlement_verification_unavailable",
+        failClosed: true,
+        reason: guard.reason,
+        message: "Settlement not recorded: the chain could not be read",
+      });
+    }
+    if (!guard.value.ok) {
+      return json(res, 409, {
+        error: "settlement_not_verified",
+        reason: guard.value.reason,
+        message: "Not marked paid — this tx does not prove the escrow settled for this transfer",
+      });
+    }
+
+    const settlement = { ...guard.value.details, recordedAt: Date.now() };
+    putTransfer({ ...t, status: "PAID", walletSettlement: settlement });
+    return json(res, 200, {
+      transfer_id: id,
+      status: "PAID",
+      settlement,
+      note: "settle() verified on-chain — payout leg complete",
+    });
+  }
+
   // ── M-PESA payout (phone exit) ────────────────────────────
   // Operator-side action: submits Daraja B2C. Not x402-gated — it is our
   // own disbursement leg, called after the human-approved transfer is
@@ -1088,7 +1213,8 @@ async function handle(
     if (t.recipientType === "wallet") {
       return json(res, 409, {
         error: "wallet_transfer_settles_on_chain",
-        message: "Wallet exits settle on-chain — no M-PESA payout exists for this transfer",
+        message:
+          "Wallet exits settle through the escrow — report the settle() tx to POST /v1/transfers/:id/settle",
       });
     }
     if (t.status === "AWAITING_FUNDS") {
@@ -1802,6 +1928,7 @@ server.listen(PORT, HOST, () => {
   console.log(`  POST /v1/transfers          (402 → pay → retry)`);
   console.log(`  GET  /v1/transfers/:id`);
   console.log(`  POST /v1/transfers/:id/payout   (M-PESA B2C / NGN off-ramp / airtime)`);
+  console.log(`  POST /v1/transfers/:id/settle   (wallet exit → verified escrow settle)`);
   console.log(`  POST /v1/transfers/:id/approve  (level-B human gate)`);
   console.log(`  POST /api/daraja/callback       (ResultURL → PAID/FAILED)`);
   console.log(`  POST /api/nairaline/callback    (NGN off-ramp → PAID/FAILED)`);

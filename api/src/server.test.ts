@@ -486,6 +486,31 @@ describe("api fail-closed (RISK_RPC down)", () => {
     assert.equal(body.recipientType, "phone");
   });
 
+  it("registered fresh SIM needs no client hint → server-side age lands on REVIEW", async () => {
+    // The Send form has no example chips any more: typing the registered
+    // fresh-balance MSISDN plus 1,900 USDG must still hit REVIEW, because
+    // the API knows that sandbox SIM is two days old.
+    const a = await fetch(`${base}/v1/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: "+254720999999", amountUsdg: 1900 }),
+    });
+    assert.equal(a.status, 200);
+    const assessed = await a.json();
+    assert.equal(assessed.verdict, "REVIEW", "no phoneAgeDays in the body — the lookup supplied it");
+    assert.equal(assessed.riskScore, 45);
+
+    const create = await fetch(`${base}/v1/transfers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment-Signature": "nonce-sim-age" },
+      body: JSON.stringify({ amountUsdg: 1900, recipient: "+254720999999" }),
+    });
+    assert.equal(create.status, 202);
+    const { transfer_id: id } = await create.json();
+    const status = await (await fetch(`${base}/v1/transfers/${id}`)).json();
+    assert.equal(status.status, "REVIEW", "the created transfer waits for a human, not a guess");
+  });
+
   it("payout without DARAJA creds → 503 fail-closed, transfer stays QUEUED", async () => {
     // this server has no DARAJA_* vars — the payout leg must refuse
     const create = await fetch(`${base}/v1/transfers`, {

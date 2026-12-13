@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 450 green
+npm test                     # confirm 464 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:api              # terminal 2 — API + UI on :3000
                              # then open http://localhost:3000 in a browser
@@ -106,8 +106,14 @@ Open `http://localhost:3000` — sidebar on the left (balance card with
 today's rate, Deposit / Send, Home · Send · Activity · Receipt, wallet +
 theme toggle pinned at the bottom), the page area on the right. You land
 on **Home**: greeting, four tiles, today's rate, recent activity. Click
-**Send money**, then run the **new SIM · $1900 · review** chip:
+**Send money**. Leave the pay-with pill on **USDG · x402** and fill the form
+the way a user would:
 
+- tab **Phone · M-PESA**, amount **1900**, recipient **+254720999999**,
+  press **Continue**
+- that is a registered sandbox MSISDN; the API knows its SIM is two days old,
+  so risk lands on REVIEW without any scripted input (and it is 1,900, not
+  2,000 — Daraja caps a single payout at ~250,000 KES)
 - three tool cards fire live: `GET /v1/quote` → `POST /v1/assess` → `POST /v1/transfers`
 - the x402 card asks for 0.05 USDG → **pay 0.05 USDG · from wallet** → `202`
 - the tape (beside the form) prints: verdict REVIEW (45/100), route, payout timeline
@@ -124,12 +130,14 @@ on **Home**: greeting, four tiles, today's rate, recent activity. Click
 
 ## Beat 3d — the corridor flips (15s)
 
-Click the **$200 · KES in → ₦ out (reverse)** chip — nothing else changes,
-everything flips:
+Back on **Send**, click the **M-PESA STK · KES** pill — the pill is the
+direction: KES in means naira out. Nothing else changes, everything flips:
 
 - header chip flips to **KE → NG · reverse**, the sidebar balance card and
   the Home rate panel re-quote to **129.40 KES** ("sender pays Shilling,
   recipient gets ₦1,650"), the tape footer prints `ke → ng · reverse corridor`
+- fill the form the way a user would: tab **Bank account**, account
+  **0123456789**, bank code **033**, amount **200**, press **Continue**
 - route locked: **Naira bank payout — recipient gets 327,772.5 NGN** — the
   same rails, the direction is the only thing that changed
 - with the **M-PESA STK · KES** fund pill: sender pays **25,886.47 KES** (fee
@@ -138,7 +146,8 @@ everything flips:
   **simulate funding callback → QUEUED** (posts the real id to the real
   `/api/stk/callback`; sandbox has no handset, so the button is the
   affordance, and it says *simulate* because it is)
-- switch the fund pill to **USDG · x402** → send again → **pay 0.05 USDG · from wallet**
+- switch the fund pill to **USDG · x402** (the direction stays KE → NG) →
+  press **Continue** → **pay 0.05 USDG · from wallet**
   → `202 QUEUED` → **submit Naira payout** → NairaLine accepts
   (`NLR-MOCK-*`, accepted ≠ paid) → **simulate callback → PAID**
 
@@ -157,9 +166,10 @@ The ₦ side is real money movement: Paystack's hosted checkout, exact-amount
 confirmation, no callback URL needed. No wallet, no x402 — the fee is
 embedded in the conversion.
 
-- on **Send**, click the fund pill **₦ NGN bank**, then run the
-  **$200 · phone → M-PESA** chip (corridor snaps back to NG → KE, the
-  pill stays put) → quote → assess → `202` — no 402 card this time
+- on **Send**, click the fund pill **₦ NGN bank** (the pill sets the
+  direction back to NG → KE), then tab **Phone · M-PESA**, amount **200**,
+  recipient **+254708374149**, press **Continue** → quote → assess → `202` —
+  no 402 card this time
 - the stream prints the fund card **collect funds · NGN bank transfer** →
   click **create payment session** → **Paystack checkout ready** shows
   the exact ₦ amount and reference = transfer id
@@ -204,7 +214,17 @@ cd contracts && LEDGER_FILE=../api/data/pending-anchors.json \
   --rpc-url http://127.0.0.1:8545 --private-key <anvil-key>
 cast call <anchor-address> "isAnchored(bytes32)(bool)" <hash> --rpc-url http://127.0.0.1:8545
 # → true
+
+# wallet exit: the payout operator reports its settle() tx; the API reads the
+# chain and only then flips QUEUED → PAID (Settled event + quote recipient/amount)
+curl -s -X POST localhost:3000/v1/transfers/<wallet-transfer-id>/settle \
+  -H "Content-Type: application/json" -d '{"txHash":"0x<settle-tx>"}' | head -20
+# → status: PAID, settlement.quoteId 0x…
 ```
+
+> In the console a wallet transfer's tape shows **waiting for the payout
+> operator's settle() tx** and flips to PAID by itself when the callback's
+> proof verifies. No proof, no PAID.
 
 > "Every decision becomes a canonical receipt, hashed and anchored on-chain.
 > Change one byte and verification screams TAMPERED."

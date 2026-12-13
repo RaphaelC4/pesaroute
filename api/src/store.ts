@@ -61,6 +61,24 @@ export interface Transfer {
     resultDesc?: string;
   };
   /**
+   * Wallet exit — the verified escrow settlement that turns QUEUED into
+   * PAID. Written only after the API reads the Settled event AND the
+   * quote's recipient/amount/settled flag back from the chain.
+   */
+  walletSettlement?: {
+    txHash: string;
+    blockNumber: string;
+    quoteId: string;
+    routeId: string;
+    sender: string;
+    recipient: string;
+    /** 6-decimal USDG units, decimal string. */
+    amountIn: string;
+    /** KES minor units from the locked quote, decimal string. */
+    amountOut: string;
+    recordedAt: number;
+  };
+  /**
    * Pay-with (payer side): the sender funded in NGN or KES instead of
    * USDG. Two honest flavours behind the same record:
    *   modelled: true  — reference-rate conversion, USDG settles under the

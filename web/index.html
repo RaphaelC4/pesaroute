@@ -587,27 +587,11 @@
     text-align:center;margin-top:15px;letter-spacing:.01em;
   }
   button.full{width:100%;padding:12px 18px;border-radius:11px;font-size:14.5px}
-  .sendchips{margin-top:26px}
 
   /* ── deposit page: Add money ───────────────────────────── */
   .depwrap{max-width:640px}
   .deptabs{margin-top:22px;width:100%;flex-wrap:wrap}
   .deptabs button{font-size:13px;padding:8px 14px;white-space:nowrap;flex:1 1 auto}
-  /* example chips — grouped into labelled rows so eleven buttons don't
-     read as one undifferentiated wall */
-  .chips{display:flex;flex-direction:column;gap:7px;margin-bottom:11px}
-  .chipgroup{display:flex;gap:8px;align-items:flex-start}
-  .chipgroup .glab{
-    flex:none;width:104px;padding-top:9px;font-size:9.5px;font-weight:700;
-    letter-spacing:.1em;text-transform:uppercase;color:var(--muted);opacity:.7;
-    white-space:nowrap;
-  }
-  .chiprow{display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0}
-  .chips button{
-    font-size:12.5px;padding:7px 13px;border-radius:16px;border-color:var(--line);
-    color:var(--muted);background:var(--panel);
-  }
-  .chips button:hover{color:var(--amber);border-color:var(--amber);transform:none}
 
   /* ── receipt tape — one node, home to the Send and Receipt pages ── */
   .tape-col{min-width:0}
@@ -771,8 +755,6 @@
   @media (max-width:640px){
     .shell{grid-template-rows:52px auto auto}
     .topbar{top:52px;gap:8px;padding:0 10px}
-    .chipgroup{flex-direction:column;gap:5px}
-    .chipgroup .glab{width:auto;padding-top:0}
     .corridorChip,.health span{font-size:11.5px}
     .nav button{padding:8px 9px;font-size:13px;gap:0}
     .nav button span{display:none}
@@ -1023,10 +1005,6 @@ try {
               </form>
 
               <div class="ffoot">Nothing is sent until you check the details and approve.</div>
-
-              <div class="sendchips">
-                <div class="chips" id="chips"></div>
-              </div>
             </div>
           </section>
           <section class="outcol">
@@ -1152,8 +1130,9 @@ let fundCur = "USDG";
 /** Last quoted route — the tape keeps showing it after assess (current is
  *  still null until the transfer exists, which would otherwise wipe it). */
 let lastRoute = null;
-/** Active corridor — scenario chips switch it; quote/assess/create follow
- *  it. NGN_KES is phase 1, KES_NGN is the reverse corridor (spoke #5). */
+/** Active corridor — the pay-with pill sets it (M-PESA KES → reverse,
+ *  NGN bank → forward); quote/assess/create follow it. NGN_KES is phase 1,
+ *  KES_NGN is the reverse corridor (spoke #5). */
 let activeCorridor = "NGN_KES";
 
 function setCorridor(c) {
@@ -1162,11 +1141,15 @@ function setCorridor(c) {
   if (chip) chip.textContent = c === "KES_NGN" ? "KE → NG · reverse" : "NG → KE only";
   void loadRate(); // the rate card shows the SENDER's leg for this corridor
 }
-/** Shared by the fund-selector pills and scenario chips. */
+/** Shared by the fund-selector pills and the Deposit page's staging. The
+ *  pill IS the direction: KES in means naira out, NGN in means KES out;
+ *  USDG leaves the direction alone (x402 funds either corridor). */
 function setFund(f) {
   fundCur = f;
   document.querySelectorAll("#fundOpts button").forEach((x) =>
     x.classList.toggle("on", x.dataset.fund === f));
+  if (f === "KES") setCorridor("KES_NGN");
+  else if (f === "NGN") setCorridor("NGN_KES");
 }
 
 /** Plain-language status — every state a human should be able to read at a glance. */
@@ -1271,86 +1254,14 @@ function post(path, payload, headers) {
   });
 }
 
-/* ── flow specs (chips) ───────────────────────────────────── */
 /* M-PESA B2C recipients must be REGISTERED sandbox MSISDNs — Safaricom
    answers ResultCode 2040 ("Credit Party customer type … can't be
    supported") for anything else (docs/TESTNET.md). Two are registered:
    +254708374149 (small payouts) and +254720999999 (fresh balance for the
    big one). The sandbox also caps a single payout at ~250,000 KES
-   (ResultCode 3), which is why the review chip sends 1,900 USDG and not
-   2,000 — 258,800 KES gets declined. Risk still comes from the spec:
-   phoneAgeDays: 2 keeps the "new SIM" chip on the REVIEW path. */
-const CHIPS = [
-  {
-    label: "$200 · phone → M-PESA",
-    spec: { amountUsdg: 200, recipient: "+254708374149", phoneAgeDays: 800 },
-  },
-  {
-    label: "$200 · wallet → on-chain",
-    spec: { amountUsdg: 200, recipient: "0x2222222222222222222222222222222222222222", addressAgeDays: 800, priorTxCount: 42 },
-  },
-  {
-    label: "⚑ blocklisted SIM",
-    spec: { amountUsdg: 200, recipient: "0712345678", phoneAgeDays: 800, phoneKnownBad: true },
-  },
-  {
-    label: "garbage recipient",
-    spec: { amountUsdg: 200, recipient: "DROP TABLE recipients;" },
-  },
-  {
-    label: "new SIM · $1900 · review",
-    spec: { amountUsdg: 1900, recipient: "+254720999999", phoneAgeDays: 2 },
-  },
-  {
-    label: "$200 · USDG → Naira",
-    spec: { amountUsdg: 200, recipient: "ng:0123456789:033" },
-  },
-  {
-    label: "$25 · USDG → Airtime NGN",
-    spec: { amountUsdg: 25, recipient: "air:+2348031234567", phoneAgeDays: 800 },
-  },
-  {
-    label: "$50 · USDG → Airtime KES",
-    spec: { amountUsdg: 50, recipient: "air:+254712345678", phoneAgeDays: 800 },
-  },
-  {
-    // reverse corridor (spoke #5): sender pays Shilling, recipient gets
-    // Naira — the same pipeline with the direction flipped
-    label: "$200 · KES in → ₦ out (reverse)",
-    spec: { amountUsdg: 200, recipient: "ng:0123456789:033", corridor: "KES_NGN" },
-    fund: "KES",
-  },
-  {
-    label: "$25 · KES in → NGN airtime (reverse)",
-    spec: { amountUsdg: 25, recipient: "air:+2348031234567", corridor: "KES_NGN", phoneAgeDays: 800 },
-    fund: "KES",
-  },
-];
-
-/* Eleven chips in one flat row read as noise, so they ship as three
-   labelled rows. Labels stay byte-identical — DEMO.md scripts them by
-   name. A chip whose label isn't claimed here still renders, under a
-   fallback row, so a rename can never make an example vanish. */
-const CHIP_GROUPS = [
-  {
-    label: "Try a send",
-    keys: [
-      "$200 · phone → M-PESA",
-      "$200 · wallet → on-chain",
-      "$200 · USDG → Naira",
-      "$25 · USDG → Airtime NGN",
-      "$50 · USDG → Airtime KES",
-    ],
-  },
-  {
-    label: "Safety checks",
-    keys: ["new SIM · $1900 · review", "⚑ blocklisted SIM", "garbage recipient"],
-  },
-  {
-    label: "Other direction",
-    keys: ["$200 · KES in → ₦ out (reverse)", "$25 · KES in → NGN airtime (reverse)"],
-  },
-];
+   (ResultCode 3): 1,900 USDG (245,860 KES) passes, 2,000 (258,800 KES)
+   is declined. Risk is server knowledge — the API looks up a registered
+   MSISDN's SIM age, so a fresh SIM still lands on REVIEW from the form. */
 
 function recipientTypeOf(r) {
   const s = String(r).trim();
@@ -1470,19 +1381,10 @@ function updateSendHelp() {
     : "rate loading\u2026";
 }
 
-function fillInputs(spec) {
-  $("amount").value = spec.amountUsdg;
-  $("recipient").value = spec.recipient;
-  const t = tabForRecipient(spec.recipient);
-  if (t !== sendTab) setTab(t);
-  if (t === "bank") syncBankFromRecipient();
-  updateExitPick();
-  updateFormState();
-}
 function setBusy(b) {
   busy = b;
   updateFormState();
-  document.querySelectorAll(".chips button, .amtchips button").forEach((x) => (x.disabled = b));
+  document.querySelectorAll(".amtchips button").forEach((x) => (x.disabled = b));
 }
 
 /* ── pipeline ─────────────────────────────────────────────── */
@@ -1609,7 +1511,7 @@ async function execute(spec, paymentHeader, route) {
           ? "Next: **send the Naira payout** — one click."
           : r.body.recipientType === "airtime"
             ? "Next: **send the airtime top-up** — one click."
-            : "Next: **settle on-chain** through the escrow — one click."));
+            : "Next: **the operator settles the escrow** — report that tx here and the API verifies it on-chain before PAID."));
     return;
   }
 
@@ -2045,6 +1947,9 @@ function outCurrency(route, t) {
 
 /** Status wording — the hub rails (naira / airtime) wait on the rail, not the M-PESA carrier. */
 function statusText(status, recipientType, fallback) {
+  if (status === "QUEUED" && recipientType === "wallet") {
+    return "Waiting for the operator's settle() tx — verified on-chain";
+  }
   if (status === "PAYOUT_SUBMITTED" && recipientType === "naira") {
     return "Sent to NairaLine — waiting for settlement";
   }
@@ -2188,7 +2093,27 @@ function timelineSteps(t) {
       steps.push({ label: "funds delivered", state: "pending", note: railOff ? "rail callback" : "ResultURL callback" });
     }
   } else {
-    steps.push({ label: "escrow settlement (on-chain USDG)", state: t.status === "PAID" ? "done" : "now", note: "RemittanceEscrow · settle() by payout operator" });
+    const ws = t.walletSettlement;
+    const done = t.status === "PAID";
+    if (t.status === "REVIEW") {
+      steps.push({ label: "human approval (level-B)", state: "now", note: "payout locked until a human signs once" });
+    } else if (t.approvedBy) {
+      steps.push({ label: "human approval (level-B)", state: "done", note: `signed by ${t.approvedBy}` });
+    }
+    steps.push({
+      label: "escrow settlement (on-chain USDG)",
+      state: ws || done ? "done" : "now",
+      note: ws
+        ? `settle() verified · tx ${String(ws.txHash).slice(0, 10)}…`
+        : "waiting for the payout operator's settle() tx — verified before PAID",
+    });
+    steps.push({
+      label: "payout leg complete (operator release)",
+      state: done ? "done" : "pending",
+      note: done
+        ? "settle() releases the escrow after the wallet payout completes"
+        : "the operator reports the tx only after paying the wallet",
+    });
     steps.push({ label: "receipt anchored (MemoAnchor)", state: "pending", note: "anchor() posts the SHA-256 memo hash" });
   }
   return steps;
@@ -2262,6 +2187,9 @@ function renderActions() {
   if (t.status === "AWAITING_FUNDS") {
     btns.push(`<button class="primary" id="actFund">collect funds (pay-in)</button>`);
   }
+  if (t.recipientType === "wallet" && t.status === "REVIEW") {
+    btns.push(`<button class="green" id="actApprove">✓ human approve (level-B)</button>`);
+  }
   if (t.recipientType === "phone" || t.recipientType === "naira" || t.recipientType === "airtime") {
     const airtime = t.recipientType === "airtime";
     const naira = t.recipientType === "naira";
@@ -2286,7 +2214,12 @@ function renderActions() {
       btns.push(`<button class="primary" id="actPayout">retry payout</button>`);
     }
   } else if (t.status === "QUEUED") {
-    btns.push(`<button id="actOnchain">settlement is on-chain →</button>`);
+    btns.push(
+      `<div class="hashform" style="flex:1 1 100%">
+        <input id="settleHash" placeholder="settle() tx (0x… 64 characters)" spellcheck="false" aria-label="Escrow settlement transaction">
+        <button class="primary" id="actSettle">verify settlement</button>
+      </div>`,
+    );
   }
   btns.push(`<button id="actRefresh">refresh status</button>`);
   if (t.receiptHash) btns.push(`<button id="actVerify">verify receipt integrity</button>`);
@@ -2301,13 +2234,10 @@ function renderActions() {
   on("actApprove", doApprove);
   on("actPayout", doPayout);
   on("actCallback", doCallback);
+  on("actSettle", doSettle);
   on("actRefresh", doRefresh);
   on("actVerify", doVerify);
   on("actSaveImg", saveReceiptImage);
-  on("actOnchain", () => say("bot",
-    "Wallet exits settle through **RemittanceEscrow** (`0x924bF9b5292DaA5DD415119cF909a40aEB8B812C`, both testnets): " +
-    "operator calls `settle()` after the payout leg, and the decision memo hash goes to **MemoAnchor**. " +
-    "The tape's receipt hash is the same bytes the chain anchors."));
 }
 
 async function refreshTape() {
@@ -2350,6 +2280,42 @@ async function doApprove() {
       void loadActivity();
     } else {
       say("err", `Approval refused (${r.status}): ${r.body && r.body.message}`);
+    }
+  } finally { setBusy(false); }
+}
+
+async function doSettle() {
+  const input = document.getElementById("settleHash");
+  const txHash = String((input && input.value) || "").trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+    say("err", "Malformed settlement tx hash — expected `0x` + 64 hex characters. Nothing was recorded.");
+    return;
+  }
+  setBusy(true);
+  try {
+    const id = current.transfer_id || current.id;
+    const r = await post(`/v1/transfers/${id}/settle`, { txHash });
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/settle`, r.status, r.ms,
+      r.status === 200
+        ? `quote ${String(r.body.settlement.quoteId).slice(0, 10)}… verified`
+        : r.body && (r.body.reason || r.body.error));
+    if (r.status === 200) {
+      current = {
+        ...current,
+        ...r.body,
+        // the route returns `settlement`; the stored transfer calls it
+        // `walletSettlement` — keep one shape for the tape/timeline
+        ...(r.body.settlement ? { walletSettlement: r.body.settlement } : {}),
+        transfer_id: r.body.transfer_id || current.transfer_id,
+      };
+      say("bot",
+        `**Settled on-chain** — the escrow released **${current.amountUsdg} USDG** to the payout operator, and the quote names this wallet as the beneficiary. ` +
+        `Tx \`${txHash.slice(0, 18)}…\` was verified against the chain, so the payout leg is complete → **PAID**.`);
+      renderTape();
+      void loadActivity();
+    } else {
+      say("err",
+        `Not marked paid (${r.status}): **${(r.body && (r.body.reason || r.body.message || r.body.error)) || "refused"}**`);
     }
   } finally { setBusy(false); }
 }
@@ -3279,51 +3245,8 @@ function updateDep() {
 
 /* ── boot ─────────────────────────────────────────────────── */
 function boot() {
-  // chips — grouped rows (CHIP_GROUPS); every label is the run-of-show's
-  const chipsHost = $("chips");
-  const makeChip = (c) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = c.label;
-    b.onclick = () => {
-      if (busy) return;
-      setCorridor(c.spec.corridor || "NGN_KES");
-      if (c.fund) setFund(c.fund);
-      fillInputs(c.spec);
-      say("me",
-        `send ${c.spec.amountUsdg} USDG → ${c.spec.recipient}` +
-        (c.spec.corridor === "KES_NGN" ? " · corridor KES_NGN (reverse)" : ""));
-      runFlow({ ...c.spec });
-    };
-    return b;
-  };
-  const groupRow = (label, items) => {
-    const g = document.createElement("div");
-    g.className = "chipgroup";
-    const l = document.createElement("span");
-    l.className = "glab";
-    l.textContent = label;
-    const row = document.createElement("div");
-    row.className = "chiprow";
-    items.forEach((c) => row.appendChild(makeChip(c)));
-    g.append(l, row);
-    return g;
-  };
-  const claimed = new Set();
-  CHIP_GROUPS.forEach((g) => {
-    // order follows the group's key list, not CHIPS order, so the chip the
-    // run-of-show clicks leads its row
-    const items = g.keys
-      .map((k) => CHIPS.find((c) => c.label === k && !claimed.has(c.label)))
-      .filter(Boolean);
-    if (!items.length) return;
-    items.forEach((c) => claimed.add(c.label));
-    chipsHost.appendChild(groupRow(g.label, items));
-  });
-  const unclaimed = CHIPS.filter((c) => !claimed.has(c.label));
-  if (unclaimed.length) chipsHost.appendChild(groupRow("More", unclaimed));
-
-  // fund selector: USDG pays x402; NGN/KES collect fiat first (pay-in)
+  // fund selector: USDG pays x402; NGN/KES collect fiat first (pay-in),
+  // and the pill also sets the corridor direction (setFund).
   document.querySelectorAll("#fundOpts button").forEach((b) => {
     b.onclick = () => {
       if (busy) return;
@@ -3471,10 +3394,12 @@ function boot() {
   void loadActivity();
   setInterval(() => { if (!busy) void loadRate(); }, 120000);
 
-  // while a payout waits on the carrier callback, the tape refreshes itself —
-  // when the real ResultURL lands, PAID appears with nobody clicking anything
+  // while a payout waits on the carrier callback — or a wallet waits on the
+  // operator's settle() tx — the tape refreshes itself, so PAID appears with
+  // nobody clicking anything. Settlement still has to verify on-chain.
   setInterval(async () => {
-    if (busy || !current || current.status !== "PAYOUT_SUBMITTED") return;
+    const waitingOnChain = current && current.recipientType === "wallet" && current.status === "QUEUED";
+    if (busy || !current || (current.status !== "PAYOUT_SUBMITTED" && !waitingOnChain)) return;
     const before = current.status;
     await refreshTape();
     if (current && current.status !== before) void loadActivity();
