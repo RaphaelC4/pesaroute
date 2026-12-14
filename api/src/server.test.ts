@@ -421,6 +421,36 @@ describe("api", () => {
     assert.equal(slides, 8, "deck must have exactly 8 slides");
   });
 
+  // ── GET /fonts/*.woff2 (self-hosted type: the demo has no network) ──
+  it("GET /fonts/Geist-Variable.woff2 → 200, a real woff2, cacheable", async () => {
+    const r = await fetch(`${base}/fonts/Geist-Variable.woff2`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "font/woff2");
+    assert.match(r.headers.get("cache-control") ?? "", /immutable/);
+    const head = new Uint8Array(await r.arrayBuffer());
+    // wOF2 magic — a JSON error body would fail this instantly.
+    assert.deepEqual([...head.slice(0, 4)], [0x77, 0x4f, 0x46, 0x32]);
+  });
+
+  it("GET /fonts/GeistMono-Variable.woff2 → 200 (both families shipped)", async () => {
+    const r = await fetch(`${base}/fonts/GeistMono-Variable.woff2`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "font/woff2");
+    const head = new Uint8Array(await r.arrayBuffer());
+    assert.deepEqual([...head.slice(0, 4)], [0x77, 0x4f, 0x46, 0x32]);
+  });
+
+  it("fonts are an allowlist: unknown names and path traversal → 404", async () => {
+    assert.equal((await fetch(`${base}/fonts/Evil.woff2`)).status, 404);
+    // Encoded ../ must never resolve to a real file outside web/fonts.
+    const escape = await fetch(`${base}/fonts/..%2f..%2fpackage.json`);
+    assert.equal(escape.status, 404);
+    const body = await escape.text();
+    assert.ok(!body.includes("devDependencies"), "no repo file may leak");
+    // A malformed escape is a 404, not an uncaught URIError → 500.
+    assert.equal((await fetch(`${base}/fonts/%zz`)).status, 404);
+  });
+
   // ── POST /v1/assess (risk pre-check, free) ────────────────
   it("POST /v1/assess phone → PASS with phone-signals evidence", async () => {
     const r = await fetch(`${base}/v1/assess`, {

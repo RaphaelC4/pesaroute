@@ -5,6 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PesaRoute — NG→KE autonomous remittance</title>
 <style>
+  /* ═══ type ═══ Geist + Geist Mono, self-hosted from web/fonts so the
+     demo works with no network and no CDN. The variable files carry the
+     full charset: this UI leans on → (U+2192) and ₦ (U+20A6), which
+     latin subsets typically drop. font-display:swap keeps first paint
+     instant; the fallback chain below renders identically if a font
+     ever fails to load. */
+  @font-face{
+    font-family:"Geist";
+    src:url("/fonts/Geist-Variable.woff2") format("woff2");
+    font-weight:100 900;
+    font-style:normal;
+    font-display:swap;
+  }
+  @font-face{
+    font-family:"Geist Mono";
+    src:url("/fonts/GeistMono-Variable.woff2") format("woff2");
+    font-weight:100 900;
+    font-style:normal;
+    font-display:swap;
+  }
+
   /* ═══ theme ═══ light is the default (10kobo-style warm paper);
      html[data-theme="dark"] swaps the tokens below, nothing else.
      Accents shift per theme so text keeps its contrast: the gold reads
@@ -45,8 +66,8 @@
       radial-gradient(900px 460px at 92% 112%, rgba(11,122,79,.05), transparent 60%),
       repeating-linear-gradient(0deg, rgba(0,0,0,.022) 0 1px, transparent 1px 52px),
       repeating-linear-gradient(90deg, rgba(0,0,0,.022) 0 1px, transparent 1px 52px);
-    --mono:"Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-    --sans:"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+    --mono:"Geist Mono","Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:"Geist","Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
   }
   html[data-theme="dark"]{
     --bg:#0a0b0f;
@@ -148,6 +169,34 @@
   .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(192,57,43,.5)}
   html[data-theme="dark"] .dot.ok{box-shadow:0 0 8px rgba(61,220,151,.7)}
   html[data-theme="dark"] .dot.bad{box-shadow:0 0 8px rgba(255,97,84,.7)}
+
+  /* ── status strip ────────────────────────────────────────
+     Corridor, pricing, API health and the deck link sit at the foot of
+     the app, not in the nav: the topbar is chrome, this is readout —
+     set in the same mono voice as the decision tape. */
+  .statusbar{
+    display:flex;align-items:center;gap:9px;flex-wrap:wrap;
+    padding:8px 20px;flex:none;
+    border-top:1px solid var(--line);
+    background:var(--bg);
+    font-family:var(--mono);font-size:11px;font-weight:500;
+    letter-spacing:.05em;color:var(--muted);
+  }
+  /* the footer keeps the chip/health/decklink semantics but flattens them
+     into one quiet mono line — no pill borders, no sans */
+  .statusbar .chip{
+    border:none;background:none;padding:0;
+    font-family:var(--mono);font-size:11px;font-weight:500;
+    letter-spacing:.05em;color:var(--muted);
+  }
+  .statusbar .chip.usdg{color:var(--amber)}
+  .statusbar .health{
+    font-family:var(--mono);font-size:11px;font-weight:500;
+    letter-spacing:.05em;color:var(--muted);gap:6px;
+  }
+  .statusbar .decklink{
+    font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.05em;
+  }
 
   /* ── sidebar ──────────────────────────────────────────── */
   .sidebar{
@@ -798,6 +847,9 @@
   /* ── breakpoints ─────────────────────────────────────── */
   @media (max-width:1180px){
     .tagline{display:none}
+    /* the topbar's only remaining content was the tagline — with it gone
+       the bar would be 54px of dead space, so it folds away entirely */
+    .topbar{display:none}
     .tiles{grid-template-columns:repeat(2,1fr)}
     #receiptSlot{padding:32px 24px 56px}
     .pagein{padding:34px 26px 56px}
@@ -845,6 +897,14 @@
       grid-area:top;position:sticky;top:56px;z-index:30;
       border-top:1px solid var(--line);
     }
+    /* the topbar folded away above — the status strip takes its grid slot,
+       so corridor + API health stay pinned under the header on tablets */
+    .statusbar{
+      grid-area:top;position:sticky;top:56px;z-index:30;
+      background:var(--topbar-bg);backdrop-filter:blur(6px);
+      border-top:none;border-bottom:1px solid var(--line);
+      padding:7px 16px;
+    }
     .pages{grid-area:pages;min-height:0}
     .page{height:auto;overflow:visible}
     #page-send.on{overflow:visible}
@@ -875,6 +935,12 @@
       gap:10px;padding:0 14px;border-top:none;
     }
     .topbar .grow{display:none}
+    /* same for the status strip: static on phones, no pinned band */
+    .statusbar{
+      position:static;padding:7px 14px;
+      border-top:none;border-bottom:1px solid var(--line);
+      gap:8px;
+    }
 
     /* wallet cluster: address · copy · connect · theme on one 32px baseline.
        The avatar is decoration with no action, so it goes on phones. */
@@ -1017,10 +1083,6 @@ try {
     <header class="topbar">
       <span class="tagline">send naira &rarr; shilling &middot; ~40 seconds</span>
       <div class="grow"></div>
-      <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
-      <span class="chip" id="corridorChip">NG &rarr; KE only</span>
-      <a class="decklink" href="/deck" target="_blank" rel="noopener" title="The 8-slide pitch deck">deck &nearr;</a>
-      <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
     </header>
 
     <div class="pages">
@@ -1277,6 +1339,17 @@ try {
       </section>
 
     </div><!-- /pages -->
+
+    <!-- Status strip: machine state (corridor, pricing, API health) and the
+         deck link live at the foot of the app, never in the nav — the topbar
+         is chrome, this is readout, in the same mono voice as the tape. -->
+    <footer class="statusbar" aria-label="Status">
+      <span class="chip" id="corridorChip">NG &rarr; KE only</span>
+      <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
+      <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
+      <div class="grow"></div>
+      <a class="decklink" href="/deck" target="_blank" rel="noopener" title="The 8-slide pitch deck">deck &nearr;</a>
+    </footer>
   </div><!-- /main -->
 </div><!-- /shell -->
 

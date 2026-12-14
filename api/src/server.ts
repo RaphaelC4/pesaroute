@@ -148,6 +148,18 @@ const UI_PATH = new URL("../../web/index.html", import.meta.url);
 const DECK_PATH = new URL("../../web/deck.html", import.meta.url);
 
 /**
+ * Self-hosted variable fonts — served at GET /fonts/<name>.woff2 so the
+ * demo renders with no network (no CDN, no npm deps). Strict allowlist:
+ * a request must name one of these keys verbatim, so no encoded path
+ * (..%2f, %2e%2e, an absolute path) can reach the filesystem — there is
+ * nothing to traverse into.
+ */
+const FONTS: Record<string, URL> = {
+  "Geist-Variable.woff2": new URL("../../web/fonts/Geist-Variable.woff2", import.meta.url),
+  "GeistMono-Variable.woff2": new URL("../../web/fonts/GeistMono-Variable.woff2", import.meta.url),
+};
+
+/**
  * Working set, rehydrated from the durable store on boot — a restart never
  * loses an in-flight transfer (approvals, submitted payouts, callbacks).
  * If the store cannot open, this throws and the API refuses to start:
@@ -274,6 +286,35 @@ async function handle(
       res.end(html);
     } catch {
       return json(res, 404, { error: "Deck not found (web/deck.html missing)" });
+    }
+    return;
+  }
+
+  // ── Self-hosted fonts (the demo must render with no network) ──
+  if (req.method === "GET" && url.pathname.startsWith("/fonts/")) {
+    const raw = url.pathname.slice("/fonts/".length);
+    // A malformed escape (%zz) must be a 404, not an uncaught URIError.
+    let name: string;
+    try {
+      name = decodeURIComponent(raw);
+    } catch {
+      return json(res, 404, { error: "unknown font" });
+    }
+    const target = FONTS[name];
+    if (!target) return json(res, 404, { error: "unknown font" });
+    try {
+      const buf = await readFile(target);
+      res.writeHead(200, {
+        "Content-Type": "font/woff2",
+        "Content-Length": buf.length,
+        // The filename changes whenever the font is swapped, so the copy
+        // behind it can be immutable.
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(buf);
+    } catch {
+      return json(res, 404, { error: "Font not found (web/fonts missing)" });
     }
     return;
   }
