@@ -485,10 +485,12 @@
   }
   .arow.on .arow-ic{border-color:rgba(240,180,41,.45);color:var(--amber)}
   .arow-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-  .arow-t{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* the money is the row's headline; who/rail is the caption beneath it */
+  .arow-t{font-family:var(--sans);font-size:12.5px;font-weight:600;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .arow-s{font-family:var(--sans);font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .arow-amt{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--ink);text-align:right;flex:none}
-  .arow-amt span{display:block;font-size:10.5px;color:var(--dim);font-weight:400;letter-spacing:.06em}
+  .arow-amt{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--ink);
+    text-align:right;flex:none;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .arow-amt span{display:block;font-size:10px;color:var(--dim);font-weight:500;letter-spacing:.08em}
   .act-empty{
     font-family:var(--sans);font-size:12.5px;letter-spacing:.02em;color:var(--muted);
     border:1px dashed var(--line);border-radius:10px;padding:20px 14px;text-align:center;
@@ -772,7 +774,22 @@
   .tape .t-lab{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#8d887b;margin-bottom:6px}
   .tape .t-grid{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12px}
   .tape .t-grid .k{color:#55524a}
-  .tape .t-grid .v{text-align:right;font-weight:600;word-break:break-all}
+  .tape .t-grid .v{text-align:right;font-weight:600;word-break:break-all;
+    font-variant-numeric:tabular-nums}
+  /* hierarchy: money outranks identifiers — the two figures carry the
+     weight, the id recedes to a quiet mono footnote, and every number
+     on the tape aligns on tabular figures */
+  .tape .t-grid .v.big{font-size:15.5px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+  .tape .t-grid .v.out{color:#8c5c06;font-weight:700;white-space:nowrap}
+  .tape .t-grid .v.id{font-size:11px;font-weight:400;color:#6d6a61;
+    white-space:nowrap;letter-spacing:.03em}
+  /* the sha-256 digest: truncated to stay one line, full value on hover
+     and click-to-copy — a receipt you cannot copy is a receipt you
+     cannot verify elsewhere */
+  .tape .t-hash{font-size:11px;color:#55524a;letter-spacing:.02em;cursor:copy;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tape .t-hash:hover{color:#8c5c06}
+  .tape .t-hash.copied::after{content:" · copied";color:#0b7a4f;letter-spacing:.06em}
   .tape .t-say{
     font-size:11.5px;color:#55524a;margin-top:6px;padding:6px 9px;
     background:#ebe7dd;border-radius:3px;line-height:1.55;
@@ -2476,24 +2493,28 @@ function fillTapeSections({ route, risk, preview, routes, evidence, meta }) {
   if (current) {
     const t = current;
     parts.push(`<div class="t-rule"></div>`);
+    // hierarchy: the two money figures lead, identifiers recede — an id is
+    // for lookup (hover for the full value), not for reading first
+    const gets = t.amountOutUsdg != null
+      ? `<span class="k">recipient gets</span><span class="v out">${esc(t.amountOutUsdg)} USDG</span>`
+      : t.amountOutNgn
+        ? `<span class="k">recipient gets</span><span class="v out">${esc(t.amountOutNgn)} NGN</span>`
+        : t.amountOutKes
+          ? `<span class="k">recipient gets</span><span class="v out">${esc(t.amountOutKes)} KES</span>`
+          : "";
+    const fullId = String(t.transfer_id || t.id);
     parts.push(`<div class="t-sec"><div class="t-lab">transfer</div>
       <div class="t-grid">
-        <span class="k">id</span><span class="v">${esc(t.transfer_id || t.id)}</span>
-        <span class="k">amount</span><span class="v">${esc(t.amountUsdg)} USDG</span>
+        <span class="k">amount</span><span class="v big">${esc(t.amountUsdg)} USDG</span>
+        ${gets}
         ${t.payWith
           ? `<span class="k">paid with</span><span class="v">${t.payWith.currency === "NGN" ? "₦" : ""}${esc(t.payWith.amountLocal)} ${esc(t.payWith.currency)} · ${t.payIn ? "collected" : "modelled"}</span>`
           : ""}
         <span class="k">recipient</span><span class="v">${esc(t.recipient)}</span>
         <span class="k">rail</span><span class="v">${railLabel(t.recipientType)}</span>
         <span class="k">status</span><span class="v"><span class="pill ${esc(t.status)}">${esc(t.status)}</span></span>
-        ${t.amountOutUsdg != null
-          ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutUsdg)} USDG</span>`
-          : t.amountOutNgn
-            ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutNgn)} NGN</span>`
-            : t.amountOutKes
-              ? `<span class="k">recipient gets</span><span class="v">${esc(t.amountOutKes)} KES</span>`
-              : ""}
         ${t.approvedBy ? `<span class="k">approved by</span><span class="v">${esc(t.approvedBy)}</span>` : ""}
+        <span class="k">id</span><span class="v id" title="${esc(fullId)}">${esc(shortHex(fullId, 8, 6))}</span>
       </div>
       <p class="t-say">${esc(statusText(t.status, t.recipientType, "in progress", t.airtime && t.airtime.provider))}</p></div>`);
 
@@ -2502,12 +2523,25 @@ function fillTapeSections({ route, risk, preview, routes, evidence, meta }) {
     if (t.receiptHash) {
       parts.push(`<div class="t-rule"></div>
         <div class="t-sec"><div class="t-lab">receipt · sha-256</div>
-        <div style="font-size:10.5px;word-break:break-all;color:#33302a">${esc(t.receiptHash)}</div></div>`);
+        <div class="t-hash" data-full="${esc(t.receiptHash)}" title="${esc(t.receiptHash)} — click to copy">${esc(shortHex(t.receiptHash, 12, 8))}</div></div>`);
     }
   }
 
   body.innerHTML = parts.join("") ||
     `<div class="t-sec" style="color:#8d887b;font-size:11px">awaiting quote…</div>`;
+
+  // Truncated digest: hover shows it, click copies it — the tape stays one
+  // line while the full hash remains one action away for verification.
+  const hash = body.querySelector(".t-hash");
+  if (hash) hash.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(hash.dataset.full || "");
+      hash.classList.add("copied");
+      setTimeout(() => hash.classList.remove("copied"), 1200);
+    } catch {
+      // no clipboard (http origin / denied): the title still carries it
+    }
+  };
 }
 
 /** The payout timeline as data — rendered to HTML on the tape and to canvas in the saved image. */
@@ -3391,6 +3425,12 @@ async function loadRate() {
 function shortRecip(v) {
   v = String(v ?? "");
   return v.length > 15 ? v.slice(0, 7) + "…" + v.slice(-4) : v;
+}
+/** First…last of a hex identifier — readable at a glance; the full value
+ *  rides along in a title/attribute wherever it is shown. */
+function shortHex(v, head = 10, tail = 6) {
+  const s = String(v ?? "");
+  return s.length > head + tail + 1 ? s.slice(0, head) + "…" + s.slice(-tail) : s;
 }
 function whenLabel(ms) {
   const d = new Date(ms || Date.now());
