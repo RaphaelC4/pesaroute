@@ -12,6 +12,7 @@ import {
   isNairaConfigured,
   nairaConfigFromEnv,
   nairaPayout,
+  nairaRequery,
   NairaError,
   parseNairaCallback,
   validateNaira,
@@ -119,6 +120,136 @@ describe("isEphemeralCallbackHost — a callback the rail can never reach", () =
     assert.equal(isEphemeralCallbackHost(""), false);
     assert.equal(isEphemeralCallbackHost("not a url"), false);
     assert.equal(isEphemeralCallbackHost("/api/nairaline/callback"), false);
+  });
+});
+
+describe("nairaRequery — the pull path for a callback that never arrived", () => {
+  it("GETs the trace with the key+secret headers", async () => {
+    const { fetchImpl, calls } = recorder([jsonResponse({ traceId: "NLR-1", status: "PAID" })]);
+    const out = await nairaRequery(CFG, "NLR-1", fetchImpl);
+    assert.equal(out.status, "PAID");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://rail.test/v1/payouts/NLR-1");
+    assert.equal(calls[0].init?.method, "GET");
+    const h = calls[0].init?.headers as Record<string, string>;
+    assert.equal(h["X-Api-Key"], "k-test");
+    assert.equal(h["X-Api-Secret"], "s-test-SECRET");
+  });
+
+  it("encodes the trace so a hostile id cannot escape the path", async () => {
+    const { fetchImpl, calls } = recorder([
+      jsonResponse({ traceId: "../../admin", status: "pending" }),
+    ]);
+    await nairaRequery(CFG, "../../admin", fetchImpl);
+    assert.ok(calls[0].url.includes(encodeURIComponent("../../admin")), calls[0].url);
+  });
+
+  it("PAID carries the reference and amount back for the trail", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ traceId: "NLR-9", status: "PAID", reference: "REF-9", amountNgn: 327_526 }),
+    ]);
+    const out = await nairaRequery(CFG, "NLR-9", fetchImpl);
+    assert.equal(out.status, "PAID");
+    assert.equal(out.status === "PAID" && out.reference, "REF-9");
+    assert.equal(out.status === "PAID" && out.amountNgn, 327_526);
+  });
+
+  it("FAILED carries the rail's reason — this is a refund, not a paid", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ traceId: "NLR-9", status: "FAILED", failureReason: "Beneficiary account closed" }),
+    ]);
+    const out = await nairaRequery(CFG, "NLR-9", fetchImpl);
+    assert.equal(out.status, "FAILED");
+    assert.equal(out.status === "FAILED" && out.failureReason, "Beneficiary account closed");
+  });
+
+  it("pending AND unrecognised statuses report PENDING — garbage never settles", async () => {
+    for (const status of ["pending", "processing", "accepted", "SETTLED", null, undefined, 42]) {
+      const { fetchImpl } = recorder([jsonResponse({ traceId: "NLR-1", status })]);
+      const out = await nairaRequery(CFG, "NLR-1", fetchImpl);
+      assert.equal(out.status, "PENDING", `status ${String(status)} must not settle`);
+    }
+  });
+
+  it("a response naming a DIFFERENT trace is refused", async () => {
+    const { fetchImpl } = recorder([jsonResponse({ traceId: "NLR-STALE", status: "PAID" })]);
+    await assert.rejects(
+      () => nairaRequery(CFG, "NLR-FRESH", fetchImpl),
+      (err: Error) => {
+        assert.ok(err instanceof NairaError);
+        assert.equal((err as NairaError).stage, "requery");
+        assert.match(err.message, /NLR-STALE/);
+        assert.match(err.message, /NLR-FRESH/);
+        return true;
+      },
+    );
+  });
+
+  it("HTTP 404 (rail has no record) throws rather than reading as pending", async () => {
+    const { fetchImpl } = recorder([jsonResponse({ error: "not_found" }, 404)]);
+    await assert.rejects(
+      () => nairaRequery(CFG, "NLR-1", fetchImpl),
+      (err: Error) => {
+        assert.match(err.message, /no record/);
+        assert.match(err.message, /404/);
+        return true;
+      },
+    );
+  });
+
+  it("HTTP 500 fails closed with the rail's own detail", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ error: "UPSTREAM_TIMEOUT", message: "rail is down" }, 500),
+    ]);
+    await assert.rejects(
+      () => nairaRequery(CFG, "NLR-1", fetchImpl),
+      (err: Error) => {
+        assert.equal((err as NairaError).stage, "requery");
+        assert.match(err.message, /HTTP 500/);
+        assert.match(err.message, /UPSTREAM_TIMEOUT rail is down/);
+        return true;
+      },
+    );
+  });
+
+  it("unreadable JSON throws — a body we cannot read cannot settle anything", async () => {
+    const { fetchImpl } = recorder([new Response("<html>gateway</html>", { status: 200 })]);
+    await assert.rejects(
+      () => nairaRequery(CFG, "NLR-1", fetchImpl),
+      (err: Error) => {
+        assert.equal((err as NairaError).stage, "requery");
+        assert.match(err.message, /unreadable/);
+        return true;
+      },
+    );
+  });
+
+  it("network failure throws and the secret never appears in the message", async () => {
+    const fetchImpl = async (): Promise<Response> => {
+      throw new Error("connect ECONNREFUSED 127.0.0.1:3155");
+    };
+    await assert.rejects(
+      () => nairaRequery(CFG, "NLR-1", fetchImpl),
+      (err: Error) => {
+        assert.equal((err as NairaError).stage, "requery");
+        assert.match(err.message, /network failure/);
+        assert.ok(!err.message.includes("s-test-SECRET"), "secret must never leak");
+        return true;
+      },
+    );
+  });
+
+  it("an empty traceId throws BEFORE any network call", async () => {
+    const { fetchImpl, calls } = recorder([]);
+    await assert.rejects(
+      () => nairaRequery(CFG, "   ", fetchImpl),
+      (err: Error) => {
+        assert.equal((err as NairaError).stage, "requery");
+        assert.match(err.message, /traceId/);
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "no request may be issued without a durable key");
   });
 });
 

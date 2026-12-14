@@ -2667,14 +2667,17 @@ function renderActions() {
       );
     }
     if (t.status === "PAYOUT_SUBMITTED") {
-      // A real VTpass top-up is confirmed by requery, not a simulated callback.
+      // A real rail is confirmed by asking it, not by simulating its
+      // callback: VTpass and NairaLine both expose a requery for this state.
       const vtpass = airtime && t.airtime && t.airtime.provider === "vtpass";
       btns.push(
         vtpass
           ? `<button class="green" id="actRequery">requery VTpass → confirm delivery</button>`
-          : `<button class="green" id="actCallback">${
-              airtime || naira ? "simulate callback → PAID" : "simulate ResultURL callback → PAID"
-            }</button>`,
+          : naira
+            ? `<button class="green" id="actNairaRequery">requery NairaLine → confirm settlement</button>`
+            : `<button class="green" id="actCallback">${
+                airtime ? "simulate callback → PAID" : "simulate ResultURL callback → PAID"
+              }</button>`,
       );
     }
     if (t.status === "PAYOUT_FAILED") {
@@ -2732,6 +2735,7 @@ function renderActions() {
   on("actNewTransfer", () => startNewTransfer(t));
   on("actCallback", doCallback);
   on("actRequery", () => void doAirtimeRequery());
+  on("actNairaRequery", () => void doNairaRequery());
   on("actSettle", doSettle);
   on("actFundEscrow", () => void fundEscrow());
   on("actCheckSettle", () => void checkSettlement());
@@ -3217,6 +3221,42 @@ async function doAirtimeRequery() {
     } else if (r.status === 502 || r.status === 503) {
       await refreshTape();
       say("err", `Requery could not confirm delivery: ${esc(String(body.reason || body.message || body.error || ""))}`);
+    } else {
+      say("err", `Requery failed (${r.status}): ${body.error || body.reason}`);
+    }
+  } finally { setBusy(false); }
+}
+
+/**
+ * Recover a NairaLine payout whose callback never arrived. This is the pull
+ * path a callback-only rail needs: the rail is the source of truth, and the
+ * transfer only flips when it says PAID — pending and faults leave it alone.
+ */
+async function doNairaRequery() {
+  setBusy(true);
+  try {
+    const id = current.transfer_id || current.id;
+    const r = await post(`/v1/transfers/${id}/naira/requery`);
+    const body = r.body || {};
+    tool("POST", `/v1/transfers/${String(id).slice(0, 8)}…/naira/requery`, r.status, r.ms, body.status || body.reason || body.error);
+    if (r.status === 200 && body.status === "PAID") {
+      current.status = "PAID";
+      if (body.naira) current.naira = body.naira;
+      renderTape();
+      void loadActivity();
+      say("bot", "**Settled** — NairaLine confirms the naira reached the beneficiary account.");
+    } else if (r.status === 200 && body.status === "PAYOUT_FAILED") {
+      current.status = "PAYOUT_FAILED";
+      if (body.naira) current.naira = body.naira;
+      renderTape();
+      void loadActivity();
+      say("err", "NairaLine reports the payout failed — principal already refunded, start a new transfer.");
+    } else if (r.status === 202) {
+      await refreshTape();
+      say("bot", "Still in flight at NairaLine — requery again shortly.");
+    } else if (r.status === 502 || r.status === 503) {
+      await refreshTape();
+      say("err", `Requery could not confirm the outcome: ${esc(String(body.reason || body.message || body.error || ""))}`);
     } else {
       say("err", `Requery failed (${r.status}): ${body.error || body.reason}`);
     }

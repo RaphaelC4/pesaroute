@@ -1,10 +1,11 @@
 /**
  * Mock NairaLine rail — TEST SUPPORT ONLY (never used in production).
- * USDG-hub spoke #1 test double: emulates exactly the one endpoint the
- * naira payout leg calls, so the NGN off-ramp is fully testable today with
- * no licensed partner (real rail drops in post-submit — see api/src/naira.ts).
+ * USDG-hub spoke #1 test double: emulates the endpoints the naira payout
+ * leg calls, so the NGN off-ramp is fully testable today with no licensed
+ * partner (real rail drops in post-submit — see api/src/naira.ts).
  *
- *   POST /v1/payouts   → X-Api-Key + X-Api-Secret required
+ *   POST /v1/payouts             → X-Api-Key + X-Api-Secret required
+ *   GET  /v1/payouts/:traceId    → the outcome, for requery
  *
  * Refusal paths mirror a real PSP so fail-closed behaviour is tested
  * against realistic shapes:
@@ -13,6 +14,11 @@
  *   beneficiary "0000000000"→ 200 { status: "rejected", code: "INVALID_ACCOUNT" }
  *                             (rail-level refusal with HTTP 200 — common
  *                              shape for async payout APIs)
+ *   GET unknown traceId     → 404 { error: "not_found" }
+ *
+ * The mock accepts and then settles: an accepted payout reports PAID when
+ * requeried, which is what lets a demo reach a terminal state without a
+ * callback (the real rail reports either way — accepted ≠ paid).
  *
  * Run standalone: node src/mocks/nairaline.ts <port>
  */
@@ -23,11 +29,16 @@ export interface MockNairaLine {
   close: () => Promise<void>;
   /** Every payout request received (for assertions on body shape). */
   payoutRequests: unknown[];
+  /** Every requery received (for assertions the fallback is actually wired). */
+  requeryRequests: string[];
 }
 
 export function startMockNairaLine(port: number): Promise<MockNairaLine> {
   let counter = 0;
   const payoutRequests: unknown[] = [];
+  const requeryRequests: string[] = [];
+  /** traceId → what we accepted, so requery has a record to report. */
+  const accepted = new Map<string, { amountNgn: number; reference: string }>();
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
@@ -77,14 +88,35 @@ export function startMockNairaLine(port: number): Promise<MockNairaLine> {
         }
 
         counter += 1;
+        const traceId = `NLR-MOCK-${counter}`;
+        accepted.set(traceId, { amountNgn, reference: String(body.reference ?? "") });
         return send(200, {
           status: "accepted",
-          traceId: `NLR-MOCK-${counter}`,
+          traceId,
           reference: String(body.reference ?? ""),
           amountNgn,
         });
       });
       return;
+    }
+
+    // Requery: the pull-based fallback for a callback that never arrives.
+    // Unknown trace → 404 (the rail really has no record), known → settled.
+    if (req.method === "GET" && url.pathname.startsWith("/v1/payouts/")) {
+      const key = req.headers["x-api-key"];
+      const secret = req.headers["x-api-secret"];
+      if (!key || !secret) return send(401, { error: "invalid_api_key" });
+
+      const traceId = decodeURIComponent(url.pathname.slice("/v1/payouts/".length));
+      requeryRequests.push(traceId);
+      const rec = accepted.get(traceId);
+      if (!rec) return send(404, { error: "not_found", message: "Unknown traceId" });
+      return send(200, {
+        traceId,
+        status: "PAID",
+        reference: rec.reference,
+        amountNgn: rec.amountNgn,
+      });
     }
 
     send(404, { error: "not found" });
@@ -94,6 +126,7 @@ export function startMockNairaLine(port: number): Promise<MockNairaLine> {
     server.listen(port, "127.0.0.1", () => {
       resolve({
         payoutRequests,
+        requeryRequests,
         close: () => new Promise<void>((r) => server.close(() => r())),
       });
     });

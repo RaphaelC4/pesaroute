@@ -30,6 +30,7 @@ import { castSend, settlePrivateKeyFromEnv, SignerUnavailableError } from "./sig
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStkCallback } from "./mpesa.ts";
 import {
   nairaPayout,
+  nairaRequery,
   nairaConfigFromEnv,
   isEphemeralCallbackHost,
   parseNairaCallback,
@@ -1900,6 +1901,87 @@ async function handle(
       });
     } catch (err) {
       return await failAirtime(t, res, err);
+    }
+  }
+
+  // ── NairaLine requery (recover a payout whose callback was lost) ─
+  // A callback-only rail with no pull path strands money: the rail settles,
+  // our ledger still says submitted, and no timer anywhere reconciles them.
+  // The traceId persisted at submit is the durable key. Only an explicit
+  // "PAID" flips the transfer — pending leaves it untouched, and any fault
+  // fails closed with the state exactly as it was.
+  const nairaRequeryMatch = url.pathname.match(/^\/v1\/transfers\/([\w-]+)\/naira\/requery$/);
+  if (req.method === "POST" && nairaRequeryMatch) {
+    if (!isAuthorized(req)) return refuseAuth(res);
+    const id = nairaRequeryMatch[1];
+    const t = transfers.get(id);
+    if (!t) return json(res, 404, { error: "transfer not found" });
+    if (t.recipientType !== "naira") {
+      return json(res, 409, { error: "not_a_naira_transfer" });
+    }
+    if (t.status === "PAID") {
+      return json(res, 200, { transfer_id: id, status: "PAID", note: "already processed" });
+    }
+    if (t.status !== "PAYOUT_SUBMITTED" || !t.naira?.traceId) {
+      return json(res, 409, {
+        error: "nothing_to_requery",
+        message: "Only a submitted NairaLine payout can be requeried",
+      });
+    }
+    const ncfg = nairaConfigFromEnv();
+    if (!ncfg) {
+      return json(res, 503, {
+        error: "payout_unavailable",
+        failClosed: true,
+        reason: "NAIRALINE_* not configured",
+        message: "Requery refused: NairaLine credentials are not configured",
+      });
+    }
+    try {
+      const out = await nairaRequery(ncfg, t.naira.traceId);
+      if (out.status === "PAID") {
+        const trail = {
+          ...t.naira,
+          ...(out.reference ? { providerReference: out.reference } : {}),
+          resultDesc: "settled to beneficiary account",
+        };
+        putTransfer({ ...t, status: "PAID", naira: trail });
+        return json(res, 200, {
+          transfer_id: id,
+          status: "PAID",
+          naira: trail,
+          note: "settled by NairaLine — confirmed by requery",
+        });
+      }
+      if (out.status === "FAILED") {
+        // Same terminal verdict as a FAILED callback: principal + toll have
+        // already been refunded on-chain, so the UI offers a fresh send.
+        const trail = {
+          ...t.naira,
+          resultDesc: out.failureReason ?? "payout failed",
+        };
+        putTransfer({ ...t, status: "PAYOUT_FAILED", naira: trail });
+        return json(res, 200, {
+          transfer_id: id,
+          status: "PAYOUT_FAILED",
+          naira: trail,
+          note: "NairaLine reports the payout failed",
+        });
+      }
+      return json(res, 202, {
+        transfer_id: id,
+        status: "PAYOUT_SUBMITTED",
+        note: "still in flight at NairaLine — requery again shortly",
+      });
+    } catch (err) {
+      // Fail closed: the transfer keeps its PAYOUT_SUBMITTED state, and the
+      // callback path remains open if it lands later.
+      return json(res, 503, {
+        error: "requery_failed",
+        failClosed: true,
+        reason: (err as Error).message,
+        message: "Requery could not confirm the outcome — transfer unchanged",
+      });
     }
   }
 

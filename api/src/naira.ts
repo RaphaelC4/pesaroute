@@ -97,12 +97,12 @@ export function nairaConfigFromEnv(
 }
 
 export class NairaError extends Error {
-  readonly stage: "config" | "payout" | "callback";
+  readonly stage: "config" | "payout" | "callback" | "requery";
   readonly detail?: Record<string, unknown>;
 
   constructor(
     message: string,
-    stage: "config" | "payout" | "callback",
+    stage: "config" | "payout" | "callback" | "requery",
     detail?: Record<string, unknown>,
   ) {
     super(message);
@@ -237,6 +237,127 @@ export async function nairaPayout(
   }
 
   return { traceId: ack.traceId, reference: ack.reference ?? reference, status: "accepted" };
+}
+
+// ── Requery (pull the outcome when the callback never lands) ─────
+export type NairaRequeryResult =
+  | { status: "PAID"; traceId: string; reference?: string; amountNgn?: number }
+  | { status: "FAILED"; traceId: string; failureReason?: string }
+  /** Still in flight at the rail — nothing to report yet, ask again later. */
+  | { status: "PENDING"; traceId: string };
+
+/**
+ * Ask NairaLine for the real outcome of an already-accepted payout.
+ *
+ * This is the fallback for a callback that never arrives. Without it a
+ * PAYOUT_SUBMITTED transfer is unrecoverable: the rail has settled, our
+ * ledger says submitted, and no timer anywhere reconciles them — on mainnet
+ * that is money already gone and no way to say so.
+ *
+ * GET /v1/payouts/:traceId — same key+secret headers as the submit.
+ * Fail-closed: any network/HTTP/shape problem THROWS (the API maps it to
+ * 503 and the transfer stays exactly where it was). An unrecognised status
+ * reports PENDING rather than PAID, so garbage can never settle a transfer.
+ */
+export async function nairaRequery(
+  cfg: NairaConfig,
+  traceId: string,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<NairaRequeryResult> {
+  const id = String(traceId ?? "").trim();
+  if (!id) throw new NairaError("Requery needs the traceId persisted at submit", "requery");
+
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.baseUrl}/v1/payouts/${encodeURIComponent(id)}`, {
+      method: "GET",
+      headers: {
+        "X-Api-Key": cfg.apiKey,
+        "X-Api-Secret": cfg.apiSecret,
+        "Content-Type": "application/json",
+      },
+    });
+  } catch (err) {
+    // never echo the secret — it lives only in headers, keep the message short
+    throw new NairaError(`NairaLine requery network failure: ${(err as Error).message}`, "requery");
+  }
+
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const text = await res.text();
+      if (text) {
+        try {
+          const j = JSON.parse(text) as { error?: string; message?: string };
+          detail = [j.error, j.message].filter(Boolean).join(" ");
+        } catch {
+          detail = text.slice(0, 200);
+        }
+      }
+    } catch {
+      /* body unreadable — status alone still fails closed */
+    }
+    // 404 means the rail has no record of this trace: that is a real answer
+    // about a real query, not a transport fault — surface it as such so the
+    // operator knows to fall back to the callback rather than retry blindly.
+    if (res.status === 404) {
+      throw new NairaError(
+        `NairaLine has no record of trace ${id} (HTTP 404)`,
+        "requery",
+        { status: 404 },
+      );
+    }
+    throw new NairaError(
+      `NairaLine requery rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
+      "requery",
+      { status: res.status },
+    );
+  }
+
+  let ack: {
+    traceId?: unknown;
+    status?: unknown;
+    reference?: unknown;
+    amountNgn?: unknown;
+    failureReason?: unknown;
+  };
+  try {
+    ack = (await res.json()) as typeof ack;
+  } catch {
+    throw new NairaError("NairaLine requery returned unreadable JSON", "requery");
+  }
+
+  // Correlation guard: a response naming a DIFFERENT trace must never settle
+  // this transfer (stale cache, rail restart, wrong id echoed back).
+  const got = typeof ack.traceId === "string" ? ack.traceId.trim() : "";
+  if (got && got !== id) {
+    throw new NairaError(
+      `NairaLine requery returned trace ${got} for a query about ${id}`,
+      "requery",
+      { got, wanted: id },
+    );
+  }
+
+  if (ack.status === "PAID") {
+    return {
+      status: "PAID",
+      traceId: id,
+      ...(typeof ack.reference === "string" && ack.reference ? { reference: ack.reference } : {}),
+      ...(typeof ack.amountNgn === "number" ? { amountNgn: ack.amountNgn } : {}),
+    };
+  }
+  if (ack.status === "FAILED") {
+    return {
+      status: "FAILED",
+      traceId: id,
+      ...(typeof ack.failureReason === "string" && ack.failureReason
+        ? { failureReason: ack.failureReason }
+        : {}),
+    };
+  }
+  // "pending", "processing", "accepted", null, or anything unrecognised:
+  // the only safe reading is "not settled yet".
+  return { status: "PENDING", traceId: id };
 }
 
 // ── Callback (the real outcome) ──────────────────────────────────

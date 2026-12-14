@@ -5,7 +5,7 @@
  *   3141  API with NO NAIRALINE_* creds  → the rail must refuse (503 fail-closed)
  *   3142  API + mock NairaLine on 3140  → full accepted → callback → PAID/FAILED
  *
- * Ports 3140-3142 are exclusive to this file (3123-3131 are taken by the
+ * Ports 3140-3144 are exclusive to this file (3123-3131 are taken by the
  * other suites, which run in parallel processes under `node --test`).
  * The live NG→KE demo path is untouched: everything here runs on its own
  * temp SQLite + temp ledger directory.
@@ -323,5 +323,111 @@ describe("api naira off-ramp (NairaLine mock rail)", () => {
     const paid = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
     assert.equal(paid.status, 200, "after one human signature the rail opens");
     assert.match((await paid.json()).naira.traceId, /^NLR-MOCK-\d+$/);
+  });
+});
+
+// ── Requery: the pull path for a callback that never arrives ───────
+// Without this a PAYOUT_SUBMITTED naira transfer is unrecoverable — the rail
+// settles, our ledger says submitted, and nothing reconciles them. Each case
+// runs against its own API + mock pair so the "rail goes down" case cannot
+// poison the others.
+describe("api naira requery — recover a payout whose callback was lost", () => {
+  const apiBase = "http://localhost:3143";
+  const MOCK_BASE = "http://127.0.0.1:3144";
+  const db = freshDb("3143");
+  let apiProc: any;
+  let mockProc: any;
+
+  before(async () => {
+    const { spawn } = await import("node:child_process");
+    mockProc = spawn("node", ["src/mocks/nairaline.ts", "3144"], {
+      cwd: API_CWD(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await waitUp(`${MOCK_BASE}/v1/payouts`);
+    apiProc = await spawnApi(3143, db, {
+      NAIRALINE_API_KEY: "mock-key",
+      NAIRALINE_API_SECRET: "mock-secret",
+      NAIRALINE_PAYOUT_ACCOUNT: "0123456789",
+      NAIRALINE_BASE_URL: MOCK_BASE,
+      NAIRALINE_CALLBACK_URL: "https://example.test/cb",
+    });
+  });
+
+  after(async () => {
+    mockProc?.kill();
+    await stopAndRemove(apiProc, db);
+  });
+
+  /** Submit a payout and hand back { id, traceId } — no callback is ever sent. */
+  async function submitted(bank: string): Promise<{ id: string; traceId: string }> {
+    const id = await createTransfer(apiBase, `ng:0123456789:${bank}`);
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 200, "setup: payout must be accepted");
+    const b = await r.json();
+    assert.equal(b.status, "PAYOUT_SUBMITTED");
+    return { id, traceId: b.naira.traceId };
+  }
+
+  it("requery before a payout → 409 nothing_to_requery", async () => {
+    const id = await createTransfer(apiBase, "ng:0123456789:033");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" });
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error, "nothing_to_requery");
+  });
+
+  it("requery on a non-naira transfer → 409 not_a_naira_transfer", async () => {
+    const id = await createTransfer(apiBase, "0x2222222222222222222222222222222222222222");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" });
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error, "not_a_naira_transfer");
+  });
+
+  it("requery on an unknown transfer → 404", async () => {
+    const r = await fetch(`${apiBase}/v1/transfers/${randomUUID()}/naira/requery`, {
+      method: "POST",
+    });
+    assert.equal(r.status, 404);
+  });
+
+  it("requery settles a submitted payout with NO callback involved", async () => {
+    const { id, traceId } = await submitted("044");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.status, "PAID");
+    assert.equal(b.naira.traceId, traceId, "the durable key is the one we submitted with");
+    assert.match(b.naira.resultDesc, /settled/);
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAID", "the rail's answer is what settles us, not a callback");
+    assert.match(t.naira.resultDesc, /settled/);
+  });
+
+  it("requery on an already-settled transfer is idempotent", async () => {
+    const { id } = await submitted("055");
+    assert.equal((await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" })).status, 200);
+    const again = await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" });
+    assert.equal(again.status, 200);
+    assert.equal((await again.json()).note, "already processed");
+    assert.equal((await getTransfer(apiBase, id)).status, "PAID");
+  });
+
+  // Last: this one takes the rail away, so it must not run before the rest.
+  it("rail unreachable → 503 fail-closed, transfer state untouched", async () => {
+    const { id } = await submitted("066");
+    mockProc.kill();
+    await new Promise((r) => setTimeout(r, 300));
+
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" });
+    assert.equal(r.status, 503);
+    const b = await r.json();
+    assert.equal(b.failClosed, true);
+    assert.match(b.reason, /requery network failure/);
+    assert.match(b.message, /unchanged/);
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAYOUT_SUBMITTED", "a failed requery must never move the state");
+    assert.ok(t.naira.traceId, "the durable key survives for the next attempt");
   });
 });
