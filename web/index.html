@@ -147,56 +147,7 @@
     padding-left:14px;margin-left:2px;
   }
   .grow{flex:1}
-  .chip{
-    font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
-    border:1px solid var(--line2);color:var(--muted);padding:5px 11px;border-radius:8px;
-    white-space:nowrap;background:var(--panel);
-  }
-  /* the deck is a separate page; this is the only way to find it from the app */
-  .decklink{
-    font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.02em;
-    color:var(--muted);text-decoration:none;white-space:nowrap;
-    padding-bottom:1px;border-bottom:1px solid transparent;
-  }
-  .decklink:hover{color:var(--amber);border-bottom-color:var(--amber)}
-  .decklink:focus-visible{outline:2px solid var(--amber);outline-offset:3px;border-radius:2px}
-  .chip.usdg{color:var(--amber);border-color:rgba(168,112,11,.35);background:var(--amber-dim)}
-  html[data-theme="dark"] .chip.usdg{border-color:rgba(240,180,41,.35)}
-  .health{display:flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;
-    font-weight:600;letter-spacing:.02em;color:var(--muted)}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block}
-  .dot.ok{background:var(--green);box-shadow:0 0 8px rgba(11,122,79,.55)}
-  .dot.bad{background:var(--red);box-shadow:0 0 8px rgba(192,57,43,.5)}
-  html[data-theme="dark"] .dot.ok{box-shadow:0 0 8px rgba(61,220,151,.7)}
-  html[data-theme="dark"] .dot.bad{box-shadow:0 0 8px rgba(255,97,84,.7)}
-
-  /* ── status strip ────────────────────────────────────────
-     Corridor, pricing, API health and the deck link sit at the foot of
-     the app, not in the nav: the topbar is chrome, this is readout —
-     set in the same mono voice as the decision tape. */
-  .statusbar{
-    display:flex;align-items:center;gap:9px;flex-wrap:wrap;
-    padding:8px 20px;flex:none;
-    border-top:1px solid var(--line);
-    background:var(--bg);
-    font-family:var(--mono);font-size:11px;font-weight:500;
-    letter-spacing:.05em;color:var(--muted);
-  }
-  /* the footer keeps the chip/health/decklink semantics but flattens them
-     into one quiet mono line — no pill borders, no sans */
-  .statusbar .chip{
-    border:none;background:none;padding:0;
-    font-family:var(--mono);font-size:11px;font-weight:500;
-    letter-spacing:.05em;color:var(--muted);
-  }
-  .statusbar .chip.usdg{color:var(--amber)}
-  .statusbar .health{
-    font-family:var(--mono);font-size:11px;font-weight:500;
-    letter-spacing:.05em;color:var(--muted);gap:6px;
-  }
-  .statusbar .decklink{
-    font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.05em;
-  }
 
   /* ── sidebar ──────────────────────────────────────────── */
   .sidebar{
@@ -915,14 +866,6 @@
       grid-area:top;position:sticky;top:56px;z-index:30;
       border-top:1px solid var(--line);
     }
-    /* the topbar folded away above — the status strip takes its grid slot,
-       so corridor + API health stay pinned under the header on tablets */
-    .statusbar{
-      grid-area:top;position:sticky;top:56px;z-index:30;
-      background:var(--topbar-bg);backdrop-filter:blur(6px);
-      border-top:none;border-bottom:1px solid var(--line);
-      padding:7px 16px;
-    }
     .pages{grid-area:pages;min-height:0}
     .page{height:auto;overflow:visible}
     #page-send.on{overflow:visible}
@@ -933,7 +876,6 @@
     .formcol{border-right:none;border-bottom:1px solid var(--line);overflow:visible;padding:24px 20px 32px}
     .outcol .stream{flex:none;max-height:58vh}
     #sendTapeSlot{flex:none;overflow:visible;padding:20px 18px 30px}
-    .chip.usdg{display:none}
   }
   @media (max-width:640px){
     /* header row is brand + wallet/theme only; the nav moves to the bottom */
@@ -944,8 +886,6 @@
       padding-bottom:calc(64px + env(safe-area-inset-bottom));
     }
     .topbar{top:52px;gap:8px;padding:0 10px}
-    .corridorChip,.health span{font-size:11.5px}
-    .decklink{font-size:11.5px}
 
     /* context strip: corridor left, api health right, and it scrolls away
        instead of pinning 54px of dead space under the header */
@@ -954,12 +894,6 @@
       gap:10px;padding:0 14px;border-top:none;
     }
     .topbar .grow{display:none}
-    /* same for the status strip: static on phones, no pinned band */
-    .statusbar{
-      position:static;padding:7px 14px;
-      border-top:none;border-bottom:1px solid var(--line);
-      gap:8px;
-    }
 
     /* wallet cluster: address · copy · connect · theme on one 32px baseline.
        The avatar is decoration with no action, so it goes on phones. */
@@ -1366,17 +1300,6 @@ try {
       </section>
 
     </div><!-- /pages -->
-
-    <!-- Status strip: machine state (corridor, pricing, API health) and the
-         deck link live at the foot of the app, never in the nav — the topbar
-         is chrome, this is readout, in the same mono voice as the tape. -->
-    <footer class="statusbar" aria-label="Status">
-      <span class="chip" id="corridorChip">NG &rarr; KE only</span>
-      <span class="chip usdg">x402 &middot; 0.05 USDG / call</span>
-      <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">api</span></span>
-      <div class="grow"></div>
-      <a class="decklink" href="/deck" target="_blank" rel="noopener" title="The 8-slide pitch deck">deck &nearr;</a>
-    </footer>
   </div><!-- /main -->
 </div><!-- /shell -->
 
@@ -3387,8 +3310,11 @@ async function loadRate() {
   const fx = r.status === 200 && r.body && r.body.evidence && r.body.evidence.fx;
   if (fx && fx.usdgToNgn) ngnRate = Number(fx.usdgToNgn);
   if (fx && fx.usdgToKes) kesRate = Number(fx.usdgToKes);
+  // The Home line is evidence, not a build label: the source name stays (it
+  // is a reference rate, not a market rate) while "(modelled for demo)" is
+  // presentation — the decision tape still prints fx.source verbatim.
   const src = fx
-    ? `source: ${fx.source}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`
+    ? `source: ${String(fx.source).replace(/\s*\(modelled for demo\)/, "")}${fx.asOf ? " · as of " + new Date(fx.asOf).toLocaleTimeString() : ""}`
     : "";
   if (rev && fx && fx.usdgToKes) {
     const kes = Number(fx.usdgToKes).toFixed(2);
@@ -3920,6 +3846,10 @@ const CHAINS = {
 const DEFAULT_CHAIN = "0x66eee";
 /** Connected account, null until the user says yes. */
 let walletAddr = null;
+/** Set by an explicit Disconnect: the page forgot the account, so the
+ *  accountsChanged listener must not put it back until the user connects
+ *  again — a wallet-side account switch would otherwise reconnect silently. */
+let walletLocalOff = false;
 /** Network named by the last 402 acceptance ("arbitrum-one", …), so the
  *  escrow step lands on the same chain the node verifies. Empty until seen. */
 let payNet = "";
@@ -3952,7 +3882,7 @@ function paintWallet() {
     v.textContent = "not connected";
     v.className = "wv idle";
     v.title = "Not connected";
-    if (btn) btn.hidden = false;
+    if (btn) { btn.hidden = false; btn.textContent = "Connect"; }
     if (cp) cp.hidden = true;
     if (usd) usd.textContent = "—";
     if (ngn) ngn.textContent = "connect a wallet to see it in naira";
@@ -3962,7 +3892,7 @@ function paintWallet() {
   v.textContent = shortAddr(walletAddr);
   v.className = "wv";
   v.title = walletAddr + " — click the icon to copy";
-  if (btn) btn.hidden = true;
+  if (btn) { btn.hidden = false; btn.textContent = "Disconnect"; }
   if (cp) cp.hidden = false;
   paintAvail();
 }
@@ -4193,11 +4123,13 @@ async function connectWallet() {
   try {
     const accounts = await rpc("eth_requestAccounts");
     walletAddr = accounts && accounts[0] ? accounts[0] : null;
+    walletLocalOff = false; // an explicit connect overrides any prior disconnect
     paintWallet();
     void readBalance();
     if (window.ethereum.on && !connectWallet._bound) {
       connectWallet._bound = true;
       window.ethereum.on("accountsChanged", (a) => {
+        if (walletLocalOff) return; // the user disconnected here on purpose
         walletAddr = a && a[0] ? a[0] : null;
         paintWallet();
         void readBalance();
@@ -4205,7 +4137,25 @@ async function connectWallet() {
       window.ethereum.on("chainChanged", () => void readBalance());
     }
   } catch { /* the user declined — stay disconnected */ }
-  if (btn) { btn.disabled = false; btn.textContent = "Connect"; }
+  if (btn) { btn.disabled = false; btn.textContent = walletAddr ? "Disconnect" : "Connect"; }
+}
+
+/**
+ * Disconnect: this page forgets the address, both balance lines reset to
+ * their disconnected copy, and the wallet is asked to revoke this origin's
+ * account access (wallet_revokePermissions — MetaMask; wallets without it
+ * keep their own session and are simply never asked again). Local first:
+ * even if the revoke is unsupported, the product state is disconnected.
+ */
+function disconnectWallet() {
+  walletLocalOff = true;
+  walletAddr = null;
+  walletBalUsd = null;
+  if (window.ethereum && window.ethereum.request) {
+    window.ethereum.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] })
+      .catch(() => { /* no revoke support — the local disconnect still stands */ });
+  }
+  paintWallet();
 }
 
 function copyWallet() {
@@ -4433,7 +4383,7 @@ function boot() {
   };
 
   // wallet — connect, copy, and read the real balance off-chain
-  $("walletBtn").onclick = () => void connectWallet();
+  $("walletBtn").onclick = () => { if (walletAddr) disconnectWallet(); else void connectWallet(); };
   $("walletCopy").onclick = copyWallet;
   paintWallet();
 
@@ -4456,15 +4406,16 @@ function boot() {
   greet();
   go("home");
 
-  // health poll
+  // health poll — the API liveness also arms settlement/signing flags, so
+  // it runs even though nothing is painted when the status chrome is absent
   const dot = $("healthDot"), htext = $("healthText");
   async function ping() {
     const r = await api("/health");
     const ok = r.status === 200;
     if (ok && r.body && typeof r.body.settlement === "boolean") settlementReady = r.body.settlement;
     if (ok && r.body && typeof r.body.signing === "boolean") signingReady = r.body.signing;
-    dot.className = "dot " + (ok ? "ok" : "bad");
-    htext.textContent = ok ? "api live" : "api down";
+    if (dot) dot.className = "dot " + (ok ? "ok" : "bad");
+    if (htext) htext.textContent = ok ? "api live" : "api down";
   }
   ping();
   setInterval(ping, 15000);
