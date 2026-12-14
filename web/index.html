@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PesaRoute — NG→KE autonomous remittance</title>
+<meta name="description" content="Send naira to Kenya in about 40 seconds: an autonomous remittance agent that finds the cheapest safe route, settles in USDG, and prints a verifiable receipt for every transfer.">
+<!-- browser chrome follows the app theme (setTheme keeps it in step) -->
+<meta name="theme-color" id="themeColor" content="#f4f3ef">
+<meta property="og:type" content="website">
+<meta property="og:title" content="PesaRoute — NG→KE autonomous remittance">
+<meta property="og:description" content="Naira in, shillings out in about 40 seconds — agent-routed, USDG-settled, receipt-verified.">
+<!-- brand mark as an inline data URI: no extra request, works offline,
+     no server route to guard. Spaces are %20 and # is %23 so the SVG
+     survives URL parsing intact. -->
+<link rel="icon" href="data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2026%2026'><rect%20width='26'%20height='26'%20rx='6'%20fill='%2315161a'/><circle%20cx='5'%20cy='20'%20r='3.2'%20fill='none'%20stroke='%23f0b429'%20stroke-width='2.2'/><circle%20cx='21'%20cy='6'%20r='3.2'%20fill='none'%20stroke='%233ddc97'%20stroke-width='2.2'/><path%20d='M7.6%2017.8C12%2014%2014%2012%2018.4%208.2'%20fill='none'%20stroke='%23f4f3ef'%20stroke-width='1.9'%20stroke-dasharray='3%202.6'/></svg>">
 <style>
   /* ═══ type ═══ Geist + Geist Mono, self-hosted from web/fonts so the
      demo works with no network and no CDN. The variable files carry the
@@ -611,6 +621,9 @@
     border:none;background:none;padding:0;font:inherit;font-weight:700;cursor:pointer;
     color:var(--amber);text-decoration:underline;text-underline-offset:2px;
   }
+  /* double class: the global button:hover (amber, lifted) outranks a plain
+     .linkbtn:hover on specificity — this darkens instead of doing nothing */
+  .linkbtn.linkbtn:hover{color:var(--amber-hi)}
 
   /* pay-with selector — modelled in-leg: NGN/KES → USDG settles under the hood */
   .paywith{margin-top:11px}
@@ -3791,6 +3804,10 @@ function go(page) {
 function setTheme(t) {
   const dark = t === "dark";
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  // the browser chrome (address bar / toolbar tint) follows the app, not
+  // prefers-color-scheme — the theme is this app's own choice
+  const meta = $("themeColor");
+  if (meta) meta.content = dark ? "#0a0b0f" : "#f4f3ef";
   const btn = $("themeBtn");
   if (btn) {
     const label = dark ? "Switch to light theme" : "Switch to dark theme";
