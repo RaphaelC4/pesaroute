@@ -163,6 +163,43 @@ forge verify-contract <anchor> src/MemoAnchor.sol:MemoAnchor --chain 42161 --wat
 Etherscan V2 is the working endpoint (`api.etherscan.io/v2/api?chainid=42161`).
 A sourcify side-check warning is harmless — etherscan is the verifier of record.
 
+## 6. NGN off-ramp on mainnet (NairaLine)
+
+The wallet exit above is the on-chain proof. The **naira exit** is a
+different animal: NairaLine settles asynchronously and tells us the outcome
+afterwards, so three things must be true before a real NGN payout runs.
+
+**a. A stable, public callback URL.** `NAIRALINE_CALLBACK_URL` is where the
+rail POSTs the outcome. A `*.trycloudflare.com` Quick Tunnel hostname is
+minted per `cloudflared` run and dies with the process — the rail would be
+posting into a void while the money has already left. Use a named tunnel or
+a real domain. The API warns at startup if the host is a tunnel or loopback,
+and `isNairaConfigured()` now *requires* the URL, so a payout can never be
+attempted with nowhere for the answer to land.
+
+**b. A requery, because callbacks get lost.** If the POST never arrives, the
+transfer would otherwise be stranded at `PAYOUT_SUBMITTED` forever — settled
+at the rail, "submitted" in our ledger, nothing reconciling them.
+
+```powershell
+# ask the rail for the real outcome (the durable key is the persisted traceId)
+curl.exe -X POST http://localhost:3000/v1/transfers/<id>/naira/requery
+# 200 PAID / 200 PAYOUT_FAILED / 202 still in flight / 503 transfer unchanged
+```
+
+In the UI a submitted naira payout shows **requery NairaLine → confirm
+settlement** instead of a simulated callback. Only an explicit `PAID` flips
+the transfer; pending and every fault leave it exactly where it was.
+
+**c. A shared secret on the callback.** The URL is public and the outcome it
+carries is what says "money delivered" — so unsigned, anyone who can reach it
+can mark an unpaid transfer settled and suppress its refund. Set
+`NAIRALINE_CALLBACK_SECRET`; the rail must then send
+`x-nairaline-signature = HMAC-SHA256(raw body, secret)` (hex), verified
+fail-closed *before* the body is parsed. Refusals are audited to
+`daraja-callbacks.jsonl` and answered `401`. Left unset the legacy
+unauthenticated contract still applies (demo/mocks) and startup warns.
+
 ## Guardrails
 
 - **Do not run the demo on mainnet.** The demo is `docs/DEMO.md` on testnet; a

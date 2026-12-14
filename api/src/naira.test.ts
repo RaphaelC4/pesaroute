@@ -7,6 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import {
   isEphemeralCallbackHost,
   isNairaConfigured,
@@ -16,6 +17,7 @@ import {
   NairaError,
   parseNairaCallback,
   validateNaira,
+  verifyNairalineSignature,
   type NairaConfig,
 } from "./naira.ts";
 
@@ -250,6 +252,61 @@ describe("nairaRequery — the pull path for a callback that never arrived", () 
       },
     );
     assert.equal(calls.length, 0, "no request may be issued without a durable key");
+  });
+});
+
+describe("verifyNairalineSignature — an unsigned body must never settle money", () => {
+  const SECRET = "s3cr3t-nairaline-callback";
+  const raw = JSON.stringify({ traceId: "NLR-1", status: "PAID", amountNgn: 327_526 });
+  const sign = (body: string, secret: string): string =>
+    createHmac("sha256", secret).update(body, "utf8").digest("hex");
+
+  it("accepts a delivery signed with the shared secret", () => {
+    assert.equal(verifyNairalineSignature(raw, sign(raw, SECRET), SECRET), true);
+  });
+
+  it("rejects a missing signature", () => {
+    assert.equal(verifyNairalineSignature(raw, undefined, SECRET), false);
+  });
+
+  it("rejects an empty signature", () => {
+    assert.equal(verifyNairalineSignature(raw, "", SECRET), false);
+  });
+
+  it("rejects a header delivered more than once (string[] never passes)", () => {
+    assert.equal(verifyNairalineSignature(raw, [sign(raw, SECRET), "x"], SECRET), false);
+  });
+
+  it("rejects a signature made with the wrong secret", () => {
+    assert.equal(verifyNairalineSignature(raw, sign(raw, "not-the-secret"), SECRET), false);
+  });
+
+  it("rejects a signature over different bytes — tampering breaks it", () => {
+    const signed = sign(raw, SECRET);
+    const tampered = raw.replace('"PAID"', '"FAILED"');
+    assert.notEqual(tampered, raw);
+    assert.equal(verifyNairalineSignature(tampered, signed, SECRET), false);
+  });
+
+  it("rejects a truncated or garbage signature without throwing", () => {
+    const good = sign(raw, SECRET);
+    assert.equal(verifyNairalineSignature(raw, good.slice(0, 32), SECRET), false);
+    assert.equal(verifyNairalineSignature(raw, "zzzz", SECRET), false);
+    assert.equal(verifyNairalineSignature(raw, "!", SECRET), false);
+  });
+
+  it("fails closed when no secret is configured", () => {
+    assert.equal(verifyNairalineSignature(raw, sign(raw, ""), ""), false);
+    assert.equal(verifyNairalineSignature(raw, sign(raw, SECRET), ""), false);
+  });
+
+  it("compares in constant time and never surfaces the secret", () => {
+    // Right length, wrong content: must return false rather than throw.
+    const wrongSameLength = "0".repeat(64);
+    assert.equal(verifyNairalineSignature(raw, wrongSameLength, SECRET), false);
+    // The function returns a bare boolean — there is no path for the secret
+    // to escape into a message or a result field.
+    assert.equal(typeof verifyNairalineSignature(raw, sign(raw, SECRET), SECRET), "boolean");
   });
 });
 

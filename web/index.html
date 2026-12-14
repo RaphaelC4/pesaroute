@@ -3312,6 +3312,13 @@ async function doCallback() {
         : naira
           ? "**Delivered** — the provider confirmed the Naira reached the bank account. Nothing is ever marked delivered without that confirmation."
           : "**Delivered** — the provider confirmed the money reached M-PESA. Nothing is ever marked delivered without that confirmation.");
+    } else if (r.status === 401) {
+      await refreshTape();
+      // A signed rail: our own UI cannot know the partner's secret, so the
+      // refusal is the server working. Say what it means, not just a code.
+      say("err", naira
+        ? "Callback refused — this server requires a signed NairaLine delivery (NAIRALINE_CALLBACK_SECRET), so an unsigned POST cannot settle the transfer. Requery instead."
+        : `Callback rejected (401): ${r.body && r.body.error}`);
     } else {
       say("err", `Callback rejected (${r.status}): ${r.body && r.body.error}`);
     }

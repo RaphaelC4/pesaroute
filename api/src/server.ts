@@ -34,6 +34,7 @@ import {
   nairaConfigFromEnv,
   isEphemeralCallbackHost,
   parseNairaCallback,
+  verifyNairalineSignature,
 } from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
 import {
@@ -2308,13 +2309,45 @@ async function handle(
   }
 
   // ── NairaLine callback (the real off-ramp outcome) ─────────
-  // Same contract as the Daraja ResultURL: unauthenticated by design
-  // (the rail posts from their IPs); in production restrict by source IP /
-  // shared secret — documented limitation.
+  // The outcome this endpoint carries is the thing that says "money
+  // delivered", and the URL is public — so when NAIRALINE_CALLBACK_SECRET
+  // is set the raw body must prove the rail sent it (HMAC-SHA256, verified
+  // BEFORE parsing, exactly like x-paystack-signature). With no secret set
+  // the legacy unauthenticated contract still applies (rail posts from
+  // their IPs) and startup warns that anyone who can reach the URL can
+  // forge a settlement.
   if (req.method === "POST" && url.pathname === "/api/nairaline/callback") {
+    const raw = await readBody(req);
+    const cbSecret = process.env.NAIRALINE_CALLBACK_SECRET ?? "";
+    if (cbSecret) {
+      if (!verifyNairalineSignature(raw, req.headers["x-nairaline-signature"], cbSecret)) {
+        // Audit the refused delivery (the store stays the source of truth),
+        // then refuse without parsing — an unsigned body never reaches the
+        // state machine, so it can never mark anything paid.
+        let claimed = "unsigned";
+        try {
+          const probe = JSON.parse(raw || "{}") as { traceId?: unknown };
+          if (typeof probe?.traceId === "string" && probe.traceId.trim()) {
+            claimed = probe.traceId.trim();
+          }
+        } catch {
+          /* unparsable — "unsigned" is the honest label */
+        }
+        appendCallback({
+          rail: "nairaline",
+          conversationId: claimed,
+          resultCode: 1,
+          resultDesc: "rejected: missing or invalid x-nairaline-signature",
+        });
+        return json(res, 401, {
+          error: "invalid_signature",
+          message: "callback signature does not verify — refused",
+        });
+      }
+    }
     let body: any;
     try {
-      body = JSON.parse((await readBody(req)) || "{}");
+      body = JSON.parse(raw || "{}");
     } catch {
       return json(res, 400, { error: "invalid JSON" });
     }
@@ -2820,6 +2853,13 @@ server.listen(PORT, HOST, () => {
       `  WARNING: NAIRALINE_CALLBACK_URL is not a stable public host (${ncfg.callbackUrl}) — ` +
         "NairaLine payouts cannot auto-settle from here; the outcome would never be delivered. " +
         "Use a named tunnel or a real domain before going live.",
+    );
+  }
+  if (ncfg && !process.env.NAIRALINE_CALLBACK_SECRET) {
+    console.warn(
+      "  WARNING: NAIRALINE_CALLBACK_SECRET is unset — /api/nairaline/callback accepts " +
+        "unsigned POSTs, so anyone who can reach it can mark an unpaid transfer settled " +
+        "(and suppress its refund). Set it before mainnet.",
     );
   }
   console.log(`  GET  /                    (product UI)`);

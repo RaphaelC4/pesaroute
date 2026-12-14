@@ -10,6 +10,8 @@
  *                             (NOT yet paid — the rail settles async)
  *   2. callback             — NairaLine POSTs the real outcome later
  *                             → parseNairaCallback() → PAID / PAYOUT_FAILED
+ *   3. nairaRequery()       — GET /v1/payouts/:traceId, the pull fallback
+ *                             for a callback that never arrives
  *
  * Auth differs from Daraja on purpose: static per-partner key + secret sent
  * as X-Api-Key / X-Api-Secret headers (no OAuth hop to cache). The secret is
@@ -18,6 +20,8 @@
  * The real NGN rail partner (post-submit) drops in here: same submit →
  * traceId → async callback shape, credentials via .env (NAIRALINE_*).
  */
+import { createHmac, timingSafeEqual } from "node:crypto";
+
 export interface NairaConfig {
   /** Partner API key (header X-Api-Key). */
   apiKey: string;
@@ -358,6 +362,36 @@ export async function nairaRequery(
   // "pending", "processing", "accepted", null, or anything unrecognised:
   // the only safe reading is "not settled yet".
   return { status: "PENDING", traceId: id };
+}
+
+// ── Callback authentication ──────────────────────────────────────
+/**
+ * x-nairaline-signature = HMAC-SHA256(raw body, NAIRALINE_CALLBACK_SECRET),
+ * hex. Missing, malformed or mismatched → false (fail closed — the caller
+ * refuses the delivery before parsing it). Compared timing-safe; the secret
+ * never appears in the result or in any error.
+ *
+ * Why this exists: the callback URL is public and the outcome it carries is
+ * the thing that says "money delivered". Unsigned, anyone who can guess the
+ * URL can POST {"traceId":"…","status":"PAID"} and mark an unpaid transfer
+ * settled — which also suppresses the fail-closed refund path.
+ *
+ * Enforced only when NAIRALINE_CALLBACK_SECRET is set, so the demo and the
+ * mock rail keep working with no secret to hand; startup warns while it is
+ * unset.
+ */
+export function verifyNairalineSignature(
+  rawBody: string,
+  signature: string | string[] | undefined,
+  secret: string,
+): boolean {
+  if (!secret || typeof signature !== "string" || !signature) return false;
+  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(signature, "utf8");
+  // Length check first: timingSafeEqual throws on differing lengths, and a
+  // length oracle is not a secret leak here (both values are hex digests).
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 // ── Callback (the real outcome) ──────────────────────────────────

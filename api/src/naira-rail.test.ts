@@ -5,7 +5,7 @@
  *   3141  API with NO NAIRALINE_* creds  → the rail must refuse (503 fail-closed)
  *   3142  API + mock NairaLine on 3140  → full accepted → callback → PAID/FAILED
  *
- * Ports 3140-3144 are exclusive to this file (3123-3131 are taken by the
+ * Ports 3140-3146 are exclusive to this file (3123-3131 are taken by the
  * other suites, which run in parallel processes under `node --test`).
  * The live NG→KE demo path is untouched: everything here runs on its own
  * temp SQLite + temp ledger directory.
@@ -14,8 +14,8 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomUUID, createHmac } from "node:crypto";
+import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { stopAndRemove } from "./testutil.ts";
 
 /** Fresh SQLite file per spawned server — persisted state must not leak across runs. */
@@ -429,5 +429,137 @@ describe("api naira requery — recover a payout whose callback was lost", () =>
     const t = await getTransfer(apiBase, id);
     assert.equal(t.status, "PAYOUT_SUBMITTED", "a failed requery must never move the state");
     assert.ok(t.naira.traceId, "the durable key survives for the next attempt");
+  });
+});
+
+// ── Callback authentication: a forged settlement must be refused ───
+// The callback URL is public and the outcome it carries says "money
+// delivered". With a secret configured, an unsigned or badly signed POST
+// must never reach the state machine.
+describe("api nairaline callback — shared-secret signature", () => {
+  const apiBase = "http://localhost:3145";
+  const MOCK_BASE = "http://127.0.0.1:3146";
+  const SECRET = "test-nairaline-callback-secret";
+  const db = freshDb("3145");
+  let apiProc: any;
+  let mockProc: any;
+
+  before(async () => {
+    const { spawn } = await import("node:child_process");
+    mockProc = spawn("node", ["src/mocks/nairaline.ts", "3146"], {
+      cwd: API_CWD(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await waitUp(`${MOCK_BASE}/v1/payouts`);
+    apiProc = await spawnApi(3145, db, {
+      NAIRALINE_API_KEY: "mock-key",
+      NAIRALINE_API_SECRET: "mock-secret",
+      NAIRALINE_PAYOUT_ACCOUNT: "0123456789",
+      NAIRALINE_BASE_URL: MOCK_BASE,
+      NAIRALINE_CALLBACK_URL: "https://example.test/cb",
+      NAIRALINE_CALLBACK_SECRET: SECRET,
+    });
+  });
+
+  after(async () => {
+    mockProc?.kill();
+    await stopAndRemove(apiProc, db);
+  });
+
+  const sign = (body: string, secret = SECRET): string =>
+    createHmac("sha256", secret).update(body, "utf8").digest("hex");
+
+  async function submitted(): Promise<{ id: string; traceId: string }> {
+    const id = await createTransfer(apiBase, "ng:0123456789:033");
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 200, "setup: payout must be accepted");
+    const b = await r.json();
+    return { id, traceId: b.naira.traceId };
+  }
+
+  function deliver(body: string, signature?: string): Promise<Response> {
+    return fetch(`${apiBase}/api/nairaline/callback`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(signature ? { "x-nairaline-signature": signature } : {}),
+      },
+      body,
+    });
+  }
+
+  /** Every refused-delivery audit line this suite produced. */
+  function refusals(): any[] {
+    const p = join(LEDGER, "daraja-callbacks.jsonl");
+    if (!existsSync(p)) return [];
+    return readFileSync(p, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      .filter(
+        (e) =>
+          e.rail === "nairaline" &&
+          e.resultDesc === "rejected: missing or invalid x-nairaline-signature",
+      );
+  }
+
+  it("unsigned callback → 401, transfer untouched, attempt audited", async () => {
+    const { id, traceId } = await submitted();
+    const raw = JSON.stringify({ traceId, status: "PAID" });
+    const before = refusals().length;
+
+    const r = await deliver(raw);
+    assert.equal(r.status, 401);
+    const b = await r.json();
+    assert.equal(b.error, "invalid_signature");
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAYOUT_SUBMITTED", "an unsigned body must never settle anything");
+
+    const after = refusals();
+    assert.equal(after.length, before + 1, "the refusal must land in the audit trail");
+    assert.equal(after[after.length - 1].conversationId, traceId, "audited against the claimed trace");
+  });
+
+  it("signature made with the wrong secret → 401, transfer untouched", async () => {
+    const { id, traceId } = await submitted();
+    const raw = JSON.stringify({ traceId, status: "PAID" });
+
+    const r = await deliver(raw, sign(raw, "not-the-secret"));
+    assert.equal(r.status, 401);
+    assert.equal((await getTransfer(apiBase, id)).status, "PAYOUT_SUBMITTED");
+  });
+
+  it("signature over tampered bytes → 401 (sign A, deliver B)", async () => {
+    const { id, traceId } = await submitted();
+    const signed = JSON.stringify({ traceId, status: "PAID" });
+    const tampered = JSON.stringify({ traceId, status: "PAID", amountNgn: 999_999_999 });
+
+    const r = await deliver(tampered, sign(signed));
+    assert.equal(r.status, 401);
+    assert.equal((await getTransfer(apiBase, id)).status, "PAYOUT_SUBMITTED");
+  });
+
+  it("a correctly signed callback → 200 PAID", async () => {
+    const { id, traceId } = await submitted();
+    const raw = JSON.stringify({ traceId, status: "PAID", reference: `NLRREF-${traceId}` });
+
+    const r = await deliver(raw, sign(raw));
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).status, "PAID");
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAID");
+    assert.match(t.naira.resultDesc, /settled/);
+  });
+
+  it("requery is unaffected by the callback secret — the fallback stays open", async () => {
+    const { id, traceId } = await submitted();
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/naira/requery`, { method: "POST" });
+    assert.equal(r.status, 200, "asking the rail needs no callback signature");
+    const b = await r.json();
+    assert.equal(b.status, "PAID");
+    assert.equal(b.naira.traceId, traceId);
   });
 });
