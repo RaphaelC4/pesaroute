@@ -253,6 +253,17 @@
     display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;
   }
   .userrow .un{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12.5px}
+  /* the pitch deck: always one click away, never in the product's way.
+     Capsule + mono so it reads as chrome, not as a call to action. */
+  .decklink{
+    flex:none;font-family:var(--mono);font-size:10.5px;font-weight:700;
+    letter-spacing:.13em;text-transform:uppercase;text-decoration:none;
+    color:var(--muted);border:1px solid var(--line2);border-radius:999px;
+    padding:4px 9px;white-space:nowrap;
+    transition:color .15s ease,border-color .15s ease;
+  }
+  .decklink:hover{color:var(--amber);border-color:var(--amber)}
+  .decklink:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 
   /* ── pages ────────────────────────────────────────────── */
   .pages{flex:1;min-height:0;min-width:0;position:relative}
@@ -1036,6 +1047,7 @@ try {
       <div class="userrow">
         <span class="avatar">P</span>
         <span class="un">pesaroute &middot; demo</span>
+        <a class="decklink" href="/deck" target="_blank" rel="noopener" title="8-slide pitch deck — opens in a new tab">deck&nbsp;&#8599;</a>
         <button type="button" class="iconbtn" id="themeBtn" title="Switch to dark theme" aria-label="Switch theme">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg>
         </button>
