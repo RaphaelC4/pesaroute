@@ -3160,17 +3160,33 @@ async function doPayout() {
           : "";
       say("err", `Top-up refused by VTpass: **${esc(String(body.reason || "rail failure"))}**. ${refund}`);
     } else if (r.status === 503) {
+      /* Two very different causes share this status, and they need
+         opposite advice: the rail has no credentials, or it has them but is
+         not answering (the local mock is not running). The recipient type
+         names the rail; the reason only has to say which of the two it is.
+         Matching used to be `reason.includes("NAIRALINE")` — but a real
+         failure says "NairaLine network failure", never the uppercase env
+         prefix, so every actual failure printed with no hint at all. */
+      const why = String(body.reason || "");
+      const noCreds = /not configured/i.test(why);
+      const hint = naira
+        ? noCreds
+          ? "The naira leg runs on the local mock rail until licensed NGN partner creds (`NAIRALINE_*`) land in `.env`."
+          : "NairaLine is configured but unreachable — `npm run dev:stack` starts its mock rail on :3155."
+        : airtime
+          ? noCreds
+            ? /VTPASS/i.test(why)
+              ? "Real Nigerian airtime needs `VTPASS_API_KEY` / `VTPASS_SECRET_KEY` in `.env` (see docs/AIRTIME.md)."
+              : "The airtime leg runs on the local mock rail until aggregator creds (`AIRTIMELINE_*`) land in `.env`."
+            : /VTpass/i.test(why)
+              ? "VTpass is configured but unreachable — check `VTPASS_BASE_URL` and network egress (see docs/AIRTIME.md)."
+              : "AirtimeLine is configured but unreachable — `npm run dev:stack` starts its mock rail on :3156."
+          : noCreds
+            ? "Live payout needs `DARAJA_*` in `.env` (see docs/TESTNET.md) — the suite runs against a local Daraja sandbox instead."
+            : "Daraja is configured but unreachable — `npm run dev:stack` starts its mock sandbox on :3125.";
       say("err",
-        `Payout refused, fail-closed: **${body.reason}** — transfer stays \`QUEUED\`, nothing marked paid. ` +
-        (String(body.reason).includes("DARAJA")
-          ? "Live payout needs `DARAJA_*` in `.env` (see docs/TESTNET.md) — the suite runs against a local Daraja sandbox instead."
-          : String(body.reason).includes("VTPASS")
-            ? "Real Nigerian airtime needs `VTPASS_API_KEY` / `VTPASS_SECRET_KEY` in `.env` (see docs/AIRTIME.md)."
-            : String(body.reason).includes("NAIRALINE")
-              ? "The naira leg runs on the local mock rail until licensed NGN partner creds (`NAIRALINE_*`) land in `.env`."
-              : String(body.reason).includes("AIRTIMELINE")
-                ? "The airtime leg runs on the local mock rail until aggregator creds (`AIRTIMELINE_*`) land in `.env`."
-                : ""));
+        `Payout refused, fail-closed: **${why}** — transfer stays \`QUEUED\`, nothing marked paid. ` +
+        hint);
       await refreshTape();
     } else if (r.status === 409) {
       say("err", `Payout blocked: **${body.message}**`);
