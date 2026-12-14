@@ -28,7 +28,12 @@ import { verifySettlement } from "./settle.ts";
 import { verifyQuoteCreation, verifyErc20Transfer } from "./escrow.ts";
 import { castSend, settlePrivateKeyFromEnv, SignerUnavailableError } from "./signer.ts";
 import { b2cPayment, darajaConfigFromEnv, parseDarajaCallback, stkPush, parseStkCallback } from "./mpesa.ts";
-import { nairaPayout, nairaConfigFromEnv, parseNairaCallback } from "./naira.ts";
+import {
+  nairaPayout,
+  nairaConfigFromEnv,
+  isEphemeralCallbackHost,
+  parseNairaCallback,
+} from "./naira.ts";
 import { airtimePayout, airtimeConfigFromEnv, parseAirtimeCallback } from "./airtime.ts";
 import {
   buyAirtime,
@@ -2721,6 +2726,18 @@ server.listen(PORT, HOST, () => {
     console.warn(
       "  WARNING: HOST is non-loopback and API_TOKEN is unset — " +
         "ledger, transfers and the operator routes are OPEN to anyone who can reach this host",
+    );
+  }
+  // A naira payout is confirmed ONLY by the partner POSTing back to
+  // NAIRALINE_CALLBACK_URL. An ephemeral/loopback host means that outcome
+  // can never arrive: the transfer parks at PAYOUT_SUBMITTED forever while
+  // the money has already left the float. Loud, because it is silent money.
+  const ncfg = nairaConfigFromEnv();
+  if (ncfg && isEphemeralCallbackHost(ncfg.callbackUrl)) {
+    console.warn(
+      `  WARNING: NAIRALINE_CALLBACK_URL is not a stable public host (${ncfg.callbackUrl}) — ` +
+        "NairaLine payouts cannot auto-settle from here; the outcome would never be delivered. " +
+        "Use a named tunnel or a real domain before going live.",
     );
   }
   console.log(`  GET  /                    (product UI)`);

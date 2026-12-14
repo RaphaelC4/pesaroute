@@ -6,7 +6,7 @@ real command — nothing staged. Record top-to-bottom in one pass, then trim.
 Prep (before recording):
 
 ```bash
-npm test                     # confirm 528 green
+npm test                     # confirm 533 green
 anvil --silent               # terminal 1 — local chain for receipt anchoring (Beat 5)
 npm run dev:stack            # terminal 2 — API + UI on :3000 + every mock rail
                              # (NairaLine 3155, AirtimeLine 3156) so no payout

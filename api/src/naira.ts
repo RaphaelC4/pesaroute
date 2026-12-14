@@ -33,13 +33,53 @@ export interface NairaConfig {
 
 const SANDBOX_BASE = "https://sandbox.nairaline.test";
 
-/** All vars required before we will attempt a payout. */
+/**
+ * All vars required before we will attempt a payout.
+ *
+ * The callback URL is REQUIRED, not optional: NairaLine settles async, so a
+ * payout attempted with no callback destination can never be confirmed —
+ * it would park at PAYOUT_SUBMITTED forever with the money already gone.
+ * Refusing to start the payout is the fail-closed answer.
+ */
 export function isNairaConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return Boolean(
-    env.NAIRALINE_API_KEY && env.NAIRALINE_API_SECRET && env.NAIRALINE_PAYOUT_ACCOUNT,
+    env.NAIRALINE_API_KEY &&
+      env.NAIRALINE_API_SECRET &&
+      env.NAIRALINE_PAYOUT_ACCOUNT &&
+      env.NAIRALINE_CALLBACK_URL,
   );
+}
+
+/**
+ * Hosts that cannot be a production callback destination.
+ *
+ * A `*.trycloudflare.com` Quick Tunnel hostname is minted per `cloudflared`
+ * run and dies with the process — the rail would be POSTing the real outcome
+ * into a void while our ledger says "submitted". Also catches loopback, which
+ * a partner on the public internet cannot reach.
+ *
+ * Purely a detector: callers decide whether to warn or refuse.
+ */
+export function isEphemeralCallbackHost(callbackUrl: string): boolean {
+  let host = "";
+  try {
+    host = new URL(callbackUrl).hostname.toLowerCase();
+  } catch {
+    // Unparseable is not "ephemeral" — it's invalid, and config validation
+    // is a separate concern. Treat as not-ephemeral so we never mask the
+    // real error behind a misleading warning.
+    return false;
+  }
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+    return true;
+  }
+  if (host.endsWith(".trycloudflare.com") || host === "trycloudflare.com") return true;
+  // ngrok's legacy free subdomains rotate on restart.
+  if (host.endsWith(".ngrok.io") || host.endsWith(".ngrok-free.app")) return true;
+  if (host.endsWith(".loca.lt") || host.endsWith(".serveo.net")) return true;
+  return false;
 }
 
 /** Build config from env, or null when not fully configured. */
@@ -51,7 +91,7 @@ export function nairaConfigFromEnv(
     apiKey: env.NAIRALINE_API_KEY!,
     apiSecret: env.NAIRALINE_API_SECRET!,
     payoutAccount: env.NAIRALINE_PAYOUT_ACCOUNT!,
-    callbackUrl: env.NAIRALINE_CALLBACK_URL ?? "",
+    callbackUrl: env.NAIRALINE_CALLBACK_URL!,
     baseUrl: env.NAIRALINE_BASE_URL?.replace(/\/$/, "") || SANDBOX_BASE,
   };
 }

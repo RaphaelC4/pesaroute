@@ -8,6 +8,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  isEphemeralCallbackHost,
   isNairaConfigured,
   nairaConfigFromEnv,
   nairaPayout,
@@ -29,6 +30,7 @@ const FULL_ENV = {
   NAIRALINE_API_KEY: "k",
   NAIRALINE_API_SECRET: "s",
   NAIRALINE_PAYOUT_ACCOUNT: "0123456789",
+  NAIRALINE_CALLBACK_URL: "https://example.test/cb",
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -73,6 +75,50 @@ describe("naira config", () => {
   it("NAIRALINE_BASE_URL overrides and strips trailing slash", () => {
     const cfg = nairaConfigFromEnv({ ...FULL_ENV, NAIRALINE_BASE_URL: "http://127.0.0.1:3140/" })!;
     assert.equal(cfg.baseUrl, "http://127.0.0.1:3140");
+  });
+
+  it("callback URL is required — no payout can be confirmed without one", () => {
+    // The exact shape that used to pass: creds set, callback forgotten.
+    // The rail would accept the payout, then have nowhere to post the outcome.
+    const creds = {
+      NAIRALINE_API_KEY: "k",
+      NAIRALINE_API_SECRET: "s",
+      NAIRALINE_PAYOUT_ACCOUNT: "0123456789",
+    };
+    assert.equal(isNairaConfigured(creds), false);
+    assert.equal(nairaConfigFromEnv(creds), null);
+  });
+});
+
+describe("isEphemeralCallbackHost — a callback the rail can never reach", () => {
+  it("flags tunnel hosts that die with the process", () => {
+    // The exact URL that was in .env: minted per cloudflared run, gone after.
+    assert.equal(
+      isEphemeralCallbackHost(
+        "https://field-fig-massachusetts-composite.trycloudflare.com/api/nairaline/callback",
+      ),
+      true,
+    );
+    assert.equal(isEphemeralCallbackHost("https://abc.ngrok.io/cb"), true);
+    assert.equal(isEphemeralCallbackHost("https://abc.ngrok-free.app/cb"), true);
+    assert.equal(isEphemeralCallbackHost("https://abc.loca.lt/cb"), true);
+  });
+
+  it("flags loopback — a partner on the public internet cannot POST there", () => {
+    assert.equal(isEphemeralCallbackHost("http://127.0.0.1:3155/api/nairaline/callback"), true);
+    assert.equal(isEphemeralCallbackHost("http://localhost:3000/cb"), true);
+  });
+
+  it("accepts a stable public host", () => {
+    assert.equal(isEphemeralCallbackHost("https://api.pesaroute.app/api/nairaline/callback"), false);
+    assert.equal(isEphemeralCallbackHost("https://pay.example.test/cb"), false);
+    assert.equal(isEphemeralCallbackHost("https://1.2.3.4/cb"), false);
+  });
+
+  it("never masks an invalid URL behind a false 'ephemeral' verdict", () => {
+    assert.equal(isEphemeralCallbackHost(""), false);
+    assert.equal(isEphemeralCallbackHost("not a url"), false);
+    assert.equal(isEphemeralCallbackHost("/api/nairaline/callback"), false);
   });
 });
 
