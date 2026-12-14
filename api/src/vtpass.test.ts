@@ -226,6 +226,88 @@ describe("vtpass buyAirtime", () => {
   });
 });
 
+// A status report is not a verdict. Code 099 used to be thrown as a
+// definitive failure before the transaction status was ever read, so the
+// prepaid principal was refunded while VTpass was still processing — and a
+// later delivery would have given the recipient the airtime AND the payer
+// their refund.
+describe("vtpass in-flight — 'still processing' must never be read as 'no'", () => {
+  it("code 099 with a pending status returns pending, never a throw", async () => {
+    // The exact envelope shape observed on the live sandbox run.
+    const { fetchImpl } = recorder([
+      jsonResponse({
+        code: "099",
+        response_description: "TRANSACTION PROCESSING - PENDING",
+        content: { transactions: { status: "pending", amount: "500" } },
+      }),
+    ]);
+    const out = await buyAirtime(CFG, TOPUP, fetchImpl);
+    assert.equal(out.status, "pending");
+    assert.equal(out.code, "099");
+    assert.match(out.description, /PENDING/i);
+  });
+
+  it("code 099 with NO transaction block still reads as pending", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ code: "099", response_description: "TRANSACTION PROCESSING - PENDING" }),
+    ]);
+    const out = await buyAirtime(CFG, TOPUP, fetchImpl);
+    assert.equal(out.status, "pending");
+  });
+
+  it("a terminal status beats an in-flight code — 099 + failed still throws", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({
+        code: "099",
+        response_description: "TRANSACTION PROCESSING - PENDING",
+        content: { transactions: { status: "failed", amount: "500" } },
+      }),
+    ]);
+    await assert.rejects(
+      () => buyAirtime(CFG, TOPUP, fetchImpl),
+      (err: VtpassError) => {
+        assert.equal(err.definitive, true);
+        assert.match(err.message, /099/);
+        return true;
+      },
+    );
+  });
+
+  it("requery reading 099 stays pending — requery is the resolver", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ code: "099", response_description: "TRANSACTION PROCESSING - PENDING" }),
+    ]);
+    const out = await requeryAirtime(CFG, "202612131100abcdef1234", fetchImpl);
+    assert.equal(out.status, "pending");
+  });
+
+  it("016 remains a definitive refusal — the sandbox's simulated failure", async () => {
+    const { fetchImpl } = recorder([
+      jsonResponse({ code: "016", response_description: "TRANSACTION FAILED" }),
+    ]);
+    await assert.rejects(
+      () => buyAirtime(CFG, TOPUP, fetchImpl),
+      (err: VtpassError) => {
+        assert.equal(err.definitive, true);
+        assert.match(err.message, /016/);
+        assert.match(err.message, /TRANSACTION FAILED/);
+        return true;
+      },
+    );
+  });
+
+  it("a 000 with a terminal failed status still throws definitively", async () => {
+    const { fetchImpl } = recorder([jsonResponse(delivered({ status: "failed" }))]);
+    await assert.rejects(
+      () => buyAirtime(CFG, TOPUP, fetchImpl),
+      (err: VtpassError) => {
+        assert.equal(err.definitive, true);
+        return true;
+      },
+    );
+  });
+});
+
 describe("vtpass requeryAirtime", () => {
   it("posts request_id and resolves delivered", async () => {
     const { fetchImpl, calls } = recorder([jsonResponse(delivered())]);

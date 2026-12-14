@@ -12,7 +12,7 @@
 
 | Do this | You'll see | Time |
 |---|---|---|
-| `npm test` | **564 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/VTpass-airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
+| `npm test` | **571 tests green** — routing, fraud scoring, recipients, x402 payment verification, M-PESA/NGN/VTpass-airtime payouts, fiat pay-in, both corridors, escrow funding + agent-signed settlement, receipts, restart-survival, contracts | 1 min |
 | `npm run dev:api` → `http://localhost:3000` | **product UI** — chat console (quote → assess → execute) + fund selector (x402 / ₦ bank / M-PESA STK) + receipt tape with payout timeline | — |
 | `http://localhost:3000/deck` | **pitch deck** — 8 slides (hook, problem, agent, architecture, USDG×Arbitrum, proof, market, ask); Ctrl+P exports a PDF | 5 min |
 | `cd api && node --test src/breakit.test.ts` | **24 attacks, 24 defended** — payment forgery, replay, evidence lying, wrong-country phones, blocklisted SIMs, tampering, chain death | 30 s |
@@ -148,7 +148,7 @@ if we cannot verify, we do not send.
 
 ## Proof
 
-- **564 tests**: 100 engine + 432 API + 32 contracts — `npm test`
+- **571 tests**: 100 engine + 439 API + 32 contracts — `npm test`
 - **Restart survival**: kill the API mid-flight, boot it on the same state file —
   transfers, level-B approvals and replay protection intact (`persistence.test.ts`)
 - **Break-it matrix**: 24 end-to-end attacks against a live server + mock chain — [docs/BREAK_IT.md](docs/BREAK_IT.md)
@@ -170,7 +170,7 @@ pesaroute/
 ## Quick start
 
 ```bash
-npm test                # 564 tests — engine + api + contracts
+npm test                # 571 tests — engine + api + contracts
 cd agent && node src/index.ts        # agent demo (scripted, no key needed)
 npm run dev:stack       # API on :3000 + every mock rail .env points at
                         # → open http://localhost:3000 (the UI)
@@ -217,7 +217,7 @@ M-PESA STK), reverse corridor KES→NGN, x402 verification, receipts/anchoring, 
 suite, **product UI** (chat console + fund selector + receipt tape at `GET /`),
 **pitch deck** (8 slides at `GET /deck`, print-to-PDF),
 **durable state** (SQLite — restart-proof transfers + replay protection) —
-**564 tests green**.
+**571 tests green**.
 ✅ **Daraja live sandbox:** OAuth ✓ · B2C accepted ✓ · ResultURL callbacks ✓ ·
 **first live `ResultCode 0` payout → `PAID` (M-PESA `ULA030GWHY`, Dec 10
 2026)** — the 8006 lock was a stale SecurityCredential, fixed self-service

@@ -209,6 +209,28 @@ describe("NGN airtime via VTpass (synchronous rail)", () => {
     assert.equal((await getTransfer(apiBase, id)).status, "PAID");
   });
 
+  it("code 099 (still processing) → PAYOUT_SUBMITTED, NEVER refunded", async () => {
+    // VTpass answers an in-flight purchase with a NON-000 code that is a
+    // status report, not a verdict. Reading it as a refusal would refund the
+    // prepaid principal while the top-up can still be delivered — the
+    // recipient gets the airtime and the payer keeps their money.
+    const id = await createTransfer(apiBase, "air:+2348044444444", { phoneAgeDays: 800 });
+    const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });
+    assert.equal(r.status, 202, "in flight is a 202, not a 502 refusal");
+    const b = await r.json();
+    assert.equal(b.status, "PAYOUT_SUBMITTED");
+
+    const t = await getTransfer(apiBase, id);
+    assert.equal(t.status, "PAYOUT_SUBMITTED", "an unfinished top-up must stay submitted");
+    assert.equal(t.refund, undefined, "NO refund — VTpass may still deliver this");
+    assert.ok(t.airtime.requestId, "the durable key survives for requery");
+
+    const rq = await fetch(`${apiBase}/v1/transfers/${id}/airtime/requery`, { method: "POST" });
+    assert.equal(rq.status, 200);
+    assert.equal((await rq.json()).status, "PAID", "requery is what resolves an in-flight top-up");
+    assert.equal((await getTransfer(apiBase, id)).status, "PAID");
+  });
+
   it("a terminal refusal → PAYOUT_FAILED, never PAID", async () => {
     const id = await createTransfer(apiBase, "air:+2348070000000", { phoneAgeDays: 800 });
     const r = await fetch(`${apiBase}/v1/transfers/${id}/payout`, { method: "POST" });

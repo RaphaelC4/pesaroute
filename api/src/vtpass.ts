@@ -180,6 +180,17 @@ function shortBody(raw: string): string {
   return s.length > 200 ? s.slice(0, 200) + "…" : s;
 }
 
+/**
+ * VTpass answers a purchase it has not finished with code `099`
+ * ("TRANSACTION PROCESSING - PENDING"). That is a status report, not a
+ * verdict — it arrives before any terminal answer exists.
+ */
+const IN_FLIGHT_CODES = new Set(["099"]);
+/** Transaction statuses VTpass uses while a purchase has no verdict yet. */
+const PENDING_STATUSES = new Set(["pending", "processing", "initiated", "queued"]);
+/** Statuses that ARE a verdict of non-delivery — they beat any in-flight reading. */
+const TERMINAL_STATUSES = new Set(["failed", "reversed", "cancelled", "canceled", "expired"]);
+
 function parseEnvelope(
   env: VtpassEnvelope,
   stage: "purchase" | "requery",
@@ -190,15 +201,6 @@ function parseEnvelope(
   const description = text(env?.response_description);
   const tx = env?.content?.transactions ?? {};
   const status = text(tx.status).toLowerCase();
-
-  if (code !== "000") {
-    throw new VtpassError(
-      `VTpass rejected the top-up (${code || "no code"}${description ? `: ${description}` : ""})`,
-      stage,
-      true,
-      { code },
-    );
-  }
 
   const amountNgn = Number(tx.amount ?? env?.amount ?? expectAmountNgn);
   const transactionId = text(tx.transactionId) || undefined;
@@ -211,15 +213,31 @@ function parseEnvelope(
     ...(transactionId ? { transactionId } : {}),
   };
 
+  // "Still working on it" must never be read as "no". Any non-000 code used
+  // to throw definitively HERE, before the transaction status was ever
+  // consulted — so a 099 refunded the prepaid principal while VTpass was
+  // still processing, and a later delivery would have given the recipient
+  // the airtime AND the payer their refund: we eat the difference. Park the
+  // transfer at PAYOUT_SUBMITTED instead; requery is the honest way to
+  // resolve it. A real refusal (016, or a terminal status) still throws.
+  if ((IN_FLIGHT_CODES.has(code) || (code === "000" && PENDING_STATUSES.has(status))) &&
+      !TERMINAL_STATUSES.has(status)) {
+    return { ...base, status: "pending" };
+  }
+
+  if (code !== "000") {
+    throw new VtpassError(
+      `VTpass rejected the top-up (${code || "no code"}${description ? `: ${description}` : ""})`,
+      stage,
+      true,
+      { code },
+    );
+  }
+
   if (status === "delivered" || status === "successful") {
     return { ...base, status: "delivered" };
   }
-  if (
-    status === "pending" ||
-    status === "processing" ||
-    status === "initiated" ||
-    status === "queued"
-  ) {
+  if (PENDING_STATUSES.has(status)) {
     return { ...base, status: "pending" };
   }
 

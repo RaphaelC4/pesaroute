@@ -12,6 +12,9 @@
  *
  *   …1111111  → delivered (the documented sandbox success number)
  *   …2222222  → pending, then delivered on requery
+ *   …4444444  → IN FLIGHT: code 099 "TRANSACTION PROCESSING - PENDING",
+ *               then delivered on requery — the shape that must never be
+ *               read as a refusal and refunded
  *   anything else → failed (code 016), the terminal-refusal shape
  *
  * Run standalone: node src/mocks/vtpass.ts <port>
@@ -98,6 +101,17 @@ export function startMockVtpass(port: number): Promise<MockVtpass> {
           return send(200, {
             code: "000",
             response_description: "TRANSACTION PROCESSING",
+            content: { transactions: { status: "pending", amount: String(amount) } },
+          });
+        }
+        // VTpass's real in-flight answer: a NON-000 code that is a status
+        // report, not a verdict. Anything that reads this as a refusal would
+        // refund the principal while the top-up can still be delivered.
+        if (tail === "4444444") {
+          pendingIds.add(requestId);
+          return send(200, {
+            code: "099",
+            response_description: "TRANSACTION PROCESSING - PENDING",
             content: { transactions: { status: "pending", amount: String(amount) } },
           });
         }
