@@ -2620,7 +2620,10 @@ function renderActions() {
       );
     }
     if (t.status === "PAYOUT_FAILED") {
-      btns.push(`<button class="primary" id="actPayout">retry payout</button>`);
+      // Terminal: the server pays out only from QUEUED, and any prepaid
+      // principal has already been refunded on-chain. A "retry" could only
+      // ever come back 409, so offer the move that actually works.
+      btns.push(`<button class="primary" id="actNewTransfer">start a new transfer</button>`);
     }
   } else if (t.status === "QUEUED") {
     // Wallet exit: the sender funds the escrow with one click (approve +
@@ -2668,6 +2671,7 @@ function renderActions() {
   on("actFund", doFundFlow);
   on("actApprove", doApprove);
   on("actPayout", doPayout);
+  on("actNewTransfer", () => startNewTransfer(t));
   on("actCallback", doCallback);
   on("actRequery", () => void doAirtimeRequery());
   on("actSettle", doSettle);
@@ -3000,6 +3004,38 @@ async function doSettle() {
         `Not marked paid (${r.status}): **${(r.body && (r.body.reason || r.body.message || r.body.error)) || "refused"}**`);
     }
   } finally { setBusy(false); }
+}
+
+/**
+ * A `PAYOUT_FAILED` transfer is closed: the API pays out only from `QUEUED`,
+ * and the prepaid principal (plus toll) has already been refunded on-chain.
+ * So the honest next step is a fresh send pre-filled with the same recipient —
+ * never a retry, which the server can only reject with 409.
+ */
+function startNewTransfer(t) {
+  const tab = t.recipientType === "airtime" ? "airtime"
+    : t.recipientType === "wallet" ? "wallet"
+      : t.recipientType === "naira" ? "bank" : "phone";
+  setTab(tab);
+  const rec = $("recipient");
+  const raw = String(t.recipient || "").replace(/^air:/, "");
+  if (rec && raw) {
+    rec.value = raw;
+    rec.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const amt = $("amount");
+  if (amt && t.amountUsdg) {
+    amt.value = String(t.amountUsdg);
+    amt.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  syncBankFromRecipient();
+  updateFormState();
+  $("sendForm").scrollIntoView({ behavior: "smooth", block: "center" });
+  (tab === "bank" ? $("bankAcc") : rec || amt).focus({ preventScroll: true });
+  say("bot",
+    "That transfer is **closed** and its principal is already back in your wallet — " +
+    "payouts only start from `QUEUED`, so nothing can be re-paid on it. " +
+    "Here is a fresh send with the same recipient; check it and send again.");
 }
 
 async function doPayout() {

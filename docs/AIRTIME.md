@@ -65,6 +65,22 @@ Copy them into any integration — they are not obvious from the API docs alone.
 | `087 INVALID CREDENTIALS` (both environments) | "API Authentication Type" was not set for API-key auth | On the profile's **API Keys** tab set it to **all** or **API keys** (not *basic*) |
 | `028 PRODUCT IS NOT WHITELISTED ON YOUR ACCOUNT` | VTpass disables **all** products by default | Profile → **Product Settings** → tick MTN / Glo / Airtel / 9mobile → Submit |
 | `085 IMPROPER REQUEST ID: DOES NOT CONTAIN DATE` | `request_id` must start with **today's date** in `YYYYMMDD` (Africa/Lagos) | `vtpassRequestId()` already does this — don't hand-roll the id |
+| `016 TRANSACTION FAILED` | **Sandbox behaviour, not our bug.** The sandbox delivers only to its documented test number; every other MSISDN is *deliberately* simulated as a failed transaction | Sandbox: send to `08011111111` to see `delivered`. Any other number exercises the refusal → refund path. Real numbers only work against `https://vtpass.com/api` |
+
+### Sandbox number scenarios (verified 2026-12-14)
+
+| Number | VTpass sandbox says | What PesaRoute does |
+|---|---|---|
+| `+2348011111111` | `000` `TRANSACTION SUCCESSFUL` → `delivered` | transfer → **PAID** with a `transactionId` |
+| any other `+234…` (e.g. `+2348022222222`, `+2349160857961`) | `016 TRANSACTION FAILED` | **fail-closed + full refund**, never PAID |
+| `201000000000` (the docs' *pending* number) | pending | **blocked on purpose** — not a Nigerian MSISDN, so `buyAirtime()` rejects it before any network call (`Invalid msisdn`) |
+| `300000000000` / `400000000000` / `500000000000` (timeout / no response / unexpected) | as named | same — never sent, same reason |
+
+So the `pending → requery → PAID` path cannot be produced end-to-end on
+sandbox with a number our rail will accept. It is proven instead by the mock
+rail in `api/src/vtpass-rail.test.ts` and by a real `POST /requery` against
+sandbox (a delivered request re-reads as `delivered` with the same
+`transactionId`).
 
 Also worth knowing:
 
@@ -85,10 +101,13 @@ Also worth knowing:
    **static API key** (not `PK_`) + the `SK_` secret.
 3. **Product Settings** tab → tick **MTN · Glo · Airtel · 9mobile** → Submit.
 4. Put the three sandbox vars in `.env`, restart the API.
-5. Send airtime to **`08011111111`** (the documented success number), or
-   `08022222222` to exercise `pending → requery → delivered`.
+5. Send airtime to **`08011111111`** — the only number the sandbox delivers
+   to. Any other number returns `016 TRANSACTION FAILED`, which is the
+   sandbox's simulated-failure case: it still proves the refusal → refund path.
 6. Watch: 402 asks `principal + toll` → pay → `POST /payout` → `PAID` with a
-   VTpass `transactionId`. For a `pending` number, `POST /airtime/requery`.
+   VTpass `transactionId`. On a refusal the prepaid principal + toll come back
+   on-chain and the transfer closes as `PAYOUT_FAILED` (payouts only start from
+   `QUEUED`, so the UI offers **start a new transfer**, never a retry).
 
 **Proven:** `POST /pay` → `code 000` `TRANSACTION SUCCESSFUL` (₦50 direct, then
 ₦1,678 through the product flow), and `POST /requery` → `delivered` with the
