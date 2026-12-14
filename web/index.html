@@ -315,25 +315,27 @@
   }
   .pagein h1 + .lede{margin-top:12px}
 
-  /* quick tiles — the 10kobo action row */
-  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-top:28px}
-  .tile{
-    display:flex;flex-direction:column;align-items:flex-start;gap:9px;
-    padding:16px 16px 15px;border:1px solid var(--line);border-radius:15px;
-    background:var(--panel);cursor:pointer;text-align:left;
-    box-shadow:var(--shadow-card);transition:.15s;
+  /* ── home dashboard: money first, actions second ──────── */
+  .hero{
+    display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);
+    gap:14px;margin-top:26px;align-items:stretch;
   }
-  .tile:hover:not(:disabled){border-color:var(--amber);transform:translateY(-2px);color:var(--ink)}
-  .tile:active:not(:disabled){transform:none}
-  .tile:disabled{opacity:.45;cursor:not-allowed}
-  .tile .ti{
-    width:34px;height:34px;border-radius:11px;background:var(--panel2);
-    border:1px solid var(--line);display:grid;place-items:center;
+  .hero .panel{margin-top:0}
+  /* the loudest number in the product: the live rate, tabular figures */
+  .rate-fig{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin:6px 0 11px}
+  .rf-n{
+    font-family:var(--mono);font-weight:700;line-height:1;
+    font-size:clamp(34px,4.4vw,50px);letter-spacing:-.03em;
+    font-variant-numeric:tabular-nums;color:var(--ink);
   }
-  .tile .ti svg{width:17px;height:17px;fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-  .tile:hover:not(:disabled) .ti svg{stroke:var(--amber)}
-  .tile .tn{font-family:var(--sans);font-size:14.5px;font-weight:700;color:var(--ink);letter-spacing:-.01em}
-  .tile .td{font-family:var(--sans);font-size:12.5px;line-height:1.45;color:var(--muted)}
+  .rf-c{font-family:var(--mono);font-size:15px;font-weight:700;letter-spacing:.08em;color:var(--amber)}
+  .rf-p{font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.05em;color:var(--muted)}
+  .hero-cta{display:flex;flex-direction:column}
+  .hero-cta .panel-h{margin-bottom:14px}
+  /* the primary verb anchors to the card's bottom edge */
+  #ctaSend{width:100%;padding:13px 16px;font-size:14.5px;border-radius:11px;margin-top:auto}
+  .cta-links{display:flex;gap:9px;margin-top:10px}
+  .cta-links button{flex:1 1 0;padding:10px 12px;font-size:13px}
 
   .panel{
     border:1px solid var(--line);border-radius:16px;background:var(--panel);
@@ -850,7 +852,6 @@
     /* the topbar's only remaining content was the tagline — with it gone
        the bar would be 54px of dead space, so it folds away entirely */
     .topbar{display:none}
-    .tiles{grid-template-columns:repeat(2,1fr)}
     #receiptSlot{padding:32px 24px 56px}
     .pagein{padding:34px 26px 56px}
   }
@@ -910,6 +911,7 @@
     #page-send.on{overflow:visible}
     .pagein{padding:28px 20px 48px}
     .pagein h1{font-size:28px}
+    .hero{grid-template-columns:1fr;gap:13px}
     .sendgrid{display:flex;flex-direction:column;min-height:0}
     .formcol{border-right:none;border-bottom:1px solid var(--line);overflow:visible;padding:24px 20px 32px}
     .outcol .stream{flex:none;max-height:58vh}
@@ -981,7 +983,7 @@
     }
     .pagein{padding:24px 16px 44px}
     .pagein h1{font-size:26px}
-    .tiles{grid-template-columns:1fr}
+    .hero{grid-template-columns:1fr;gap:12px;margin-top:20px}
     .filters{gap:9px}
     .seg{width:100%}
     .seg button{flex:1;padding:9px 6px}
@@ -994,7 +996,6 @@
     #sendTapeSlot{padding:18px 14px 28px}
     #receiptSlot{padding:24px 14px 48px}
     .panel{padding:17px 16px 19px}
-    .tile{padding:14px 15px 13px}
   }
 </style>
 <script>
@@ -1092,41 +1093,50 @@ try {
         <div class="pagein">
           <div class="eyebrow" id="greetWhen">TODAY</div>
           <h1 id="greetName">Welcome &#128075;</h1>
-          <p class="lede">Send naira to Kenya in about 40 seconds. You approve once &mdash;
-            the agent finds the cheapest safe route and does the rest.</p>
+          <div class="hero">
+            <!-- the live rate: the loudest number in the product -->
+            <div class="panel">
+              <div class="panel-h">
+                <div>
+                  <h2>Today's rate</h2>
+                  <div class="sub">from the quote engine, source shown</div>
+                </div>
+              </div>
+              <div class="rate-fig">
+                <span class="rf-n" id="rateHeroNum">&mdash;</span>
+                <span class="rf-c" id="rateHeroCur">NGN</span>
+                <span class="rf-p">per 1 USDG</span>
+              </div>
+              <div class="src-line" id="rateSub">loading corridor rate&hellip;</div>
+              <div class="src-line" id="rateSrc"></div>
+            </div>
 
-          <div class="tiles">
-            <button type="button" class="tile" id="railSend">
-              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></span>
-              <span class="tn">Send money</span>
-              <span class="td">Naira in, shillings out &mdash; about 40 seconds.</span>
-            </button>
-            <button type="button" class="tile" id="tileDeposit">
-              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></svg></span>
-              <span class="tn">Add money</span>
-              <span class="td">Fund a transfer with &#8358; bank transfer or M-PESA.</span>
-            </button>
-            <button type="button" class="tile" id="railActivity">
-              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-              <span class="tn">Activity</span>
-              <span class="td">Every transfer, with its live status.</span>
-            </button>
-            <button type="button" class="tile" id="tileReceipt">
-              <span class="ti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12.5h5"/></svg></span>
-              <span class="tn">Receipt</span>
-              <span class="td">Open the last receipt, verify it, save it.</span>
-            </button>
-          </div>
-
-          <div class="panel">
-            <div class="panel-h">
-              <div>
-                <h2>Today's rate</h2>
-                <div class="sub">from the quote engine, source shown</div>
+            <!-- the product's main verb, with the two other destinations -->
+            <div class="panel hero-cta">
+              <div class="panel-h">
+                <div>
+                  <h2>Send money</h2>
+                  <div class="sub">naira in, shillings out &mdash; about 40 seconds</div>
+                </div>
+              </div>
+              <button type="button" class="primary" id="ctaSend">Start a transfer &rarr;</button>
+              <div class="cta-links">
+                <button type="button" id="ctaDeposit">Add money</button>
+                <button type="button" id="ctaReceipt">Open receipt</button>
               </div>
             </div>
-            <div class="src-line" id="rateSub">loading corridor rate&hellip;</div>
-            <div class="src-line" id="rateSrc"></div>
+          </div>
+
+          <!-- in flight: hidden until a transfer waits on funds, approval
+               or a rail callback — never an empty panel -->
+          <div class="panel" id="homeFlight" hidden>
+            <div class="panel-h">
+              <div>
+                <h2>In flight</h2>
+                <div class="sub">waiting on funds, your approval, or the rail</div>
+              </div>
+            </div>
+            <div class="activity" id="flightList"></div>
           </div>
 
           <div class="panel">
@@ -3320,6 +3330,16 @@ async function doVerify() {
 
 /* ═══ wallet rail ═══════════════════════════════════════════ */
 
+/** Both rate figures — the sidebar card and the Home hero — move together. */
+function setRateFigure(num, cur) {
+  const a = $("rateBig"), b = $("rateHeroNum");
+  if (a) a.textContent = num;
+  if (b) b.textContent = num;
+  const c = $("rateCur"), d = $("rateHeroCur");
+  if (c) c.textContent = cur;
+  if (d) d.textContent = cur;
+}
+
 /** Corridor rate card — real quote evidence, source shown with the number.
  *  NGN leads on the forward corridor (naira is the home currency of the
  *  hub); the reverse corridor shows the SENDER's KES leg, since that is
@@ -3339,28 +3359,24 @@ async function loadRate() {
   if (rev && fx && fx.usdgToKes) {
     const kes = Number(fx.usdgToKes).toFixed(2);
     const ngn = Number(fx.usdgToNgn).toLocaleString("en-US");
-    $("rateBig").textContent = kes;
-    $("rateCur").textContent = "KES";
+    setRateFigure(kes, "KES");
     $("rateSub").textContent =
       `${kes} KES per $1 · sender pays Shilling, recipient gets ₦${ngn}`;
     $("rateSrc").textContent = src;
   } else if (fx && fx.usdgToNgn) {
     const ngn = Number(fx.usdgToNgn).toLocaleString("en-US");
     const kes = Number(fx.usdgToKes).toFixed(2);
-    $("rateBig").textContent = ngn;
-    $("rateCur").textContent = "NGN";
+    setRateFigure(ngn, "NGN");
     $("rateSub").textContent =
       `₦${ngn} per $1 · ${kes} KES per $1 — naira is the home rate on this corridor`;
     $("rateSrc").textContent = src;
   } else if (fx) {
     const kes = Number(fx.usdgToKes).toFixed(2);
-    $("rateBig").textContent = kes;
-    $("rateCur").textContent = "KES";
+    setRateFigure(kes, "KES");
     $("rateSub").textContent = `${kes} KES per $1`;
     $("rateSrc").textContent = src;
   } else {
-    $("rateBig").textContent = "—";
-    $("rateCur").textContent = "";
+    setRateFigure("—", "");
     $("rateSub").textContent = r.net
       ? "API not reachable — the rate appears as soon as it is back"
       : "rate unavailable right now";
@@ -3552,6 +3568,7 @@ function activityRowHtml(x, mode) {
 }
 
 function paintActivity(errTitle, errSub) {
+  paintFlight();
   document.querySelectorAll("[data-activity]").forEach((host) => {
     if (errTitle) {
       host.innerHTML = `<div class="act-empty">${esc(errTitle)}<span>${esc(errSub || "")}</span></div>`;
@@ -3578,6 +3595,24 @@ function paintActivity(errTitle, errSub) {
     host.innerHTML = shown.map((x) => activityRowHtml(x, mode)).join("");
     host.querySelectorAll(".arow").forEach((b) => { b.onclick = () => loadTransfer(b.dataset.id); });
   });
+}
+
+/**
+ * Home "In flight" panel: transfers still waiting on funds, a human
+ * approval, or a rail callback. Hidden whenever everything is terminal —
+ * an empty status panel reads as broken. Rows reuse the activity row, so
+ * a click opens the same receipt tape. Runs on every activity repaint,
+ * which is also the cadence after payouts and status polls.
+ */
+function paintFlight() {
+  const panel = $("homeFlight");
+  const host = $("flightList");
+  if (!panel || !host) return;
+  const open = ["QUEUED", "AWAITING_FUNDS", "REVIEW", "PAYOUT_SUBMITTED"];
+  const rows = (actRows || []).filter((x) => open.includes(x.liveStatus)).slice(0, 3);
+  panel.hidden = rows.length === 0;
+  host.innerHTML = rows.map((x) => activityRowHtml(x, "all")).join("");
+  host.querySelectorAll(".arow").forEach((b) => { b.onclick = () => loadTransfer(b.dataset.id); });
 }
 
 /**
@@ -4327,18 +4362,23 @@ function boot() {
       el.select();
     }
   };
-  document.querySelectorAll(".nav button").forEach((b) => { b.onclick = () => go(b.dataset.page); });
-  $("railSend").onclick = () => openSend(false);
+  document.querySelectorAll(".nav button").forEach((b) => {
+    b.onclick = () => {
+      go(b.dataset.page);
+      // landing on Activity puts focus on the first transfer, so the
+      // keyboard starts where the data is
+      if (b.dataset.page === "activity") {
+        const host = $("activityList2");
+        const first = host && host.querySelector(".arow");
+        if (first) first.focus();
+      }
+    };
+  });
+  $("ctaSend").onclick = () => openSend(false);
   $("sbSend").onclick = () => openSend(false);
-  $("tileDeposit").onclick = () => go("deposit");
+  $("ctaDeposit").onclick = () => go("deposit");
   $("sbDeposit").onclick = () => go("deposit");
-  $("railActivity").onclick = () => {
-    go("activity");
-    const host = $("activityList2");
-    const first = host && host.querySelector(".arow");
-    if (first) first.focus();
-  };
-  $("tileReceipt").onclick = () => go("receipt");
+  $("ctaReceipt").onclick = () => go("receipt");
   $("railVerify").onclick = () => { go("receipt"); void doVerify(); };
   $("railSave").onclick = () => { go("receipt"); saveReceiptImage(); };
   $("railReload").onclick = () => { void loadRate(); void loadActivity(); };
